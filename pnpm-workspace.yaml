@@ -1,0 +1,4 @@
+allowBuilds:
+  node-llama-cpp: false
+  esbuild: true
+  '@fugood/whisper.node': false

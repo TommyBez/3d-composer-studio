@@ -1,0 +1,403 @@
+import { useEffect, useState, type CSSProperties } from "react"
+import {
+  AudioLines,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Dices,
+  Grid2x2,
+  Power,
+  RotateCcw,
+  Square,
+  Trash2,
+  Upload,
+  Volume2,
+} from "lucide-react"
+import { drumNames, arrangeTrack } from "../music/score.ts"
+import {
+  audible,
+  instruments,
+  isPitched,
+  tracks,
+  trackIds,
+  synthesis,
+  synthParams,
+  type Instrument,
+  type TrackId,
+} from "../music/session.ts"
+import { clamp, noteName } from "../music/theory.ts"
+import type { Studio } from "../studio.ts"
+import { IconButton, Range, Sheet, type Controls } from "./common.tsx"
+
+type Strip = { studio: Studio; id: TrackId }
+const sends = { reverb: "Riverbero", delay: "Delay", tone: "Filtro", pan: "Pan" }
+const sendNames = Object.keys(sends) as (keyof typeof sends)[]
+const labels = { ...sends, ...synthesis }
+function ChannelSettings({ studio: s, id, show }: Strip & Pick<Controls, "show">) {
+  const [grid, setGrid] = useState(false)
+  const [design, setDesign] = useState(false)
+  const c = s.song.tracks[id]
+  const description = tracks[id]
+  const previewing = s.engine.auditioning === id
+  useEffect(() => () => s.engine.stopAudition(), [s, id])
+  return (
+    <div className="settings">
+      <div className="instrument">
+        <select
+          aria-label={"Suono " + description.name}
+          value={c.instrument}
+          onChange={(e) => {
+            const instrument = e.target.value as Instrument
+            s.track(id, { instrument, enabled: id !== "vocal" || !!s.project.take })
+          }}
+        >
+          {description.sounds.map((sound) => (
+            <option key={sound} value={sound}>
+              {instruments[sound]}
+            </option>
+          ))}
+        </select>
+        {id !== "vocal" && !s.playing && (
+          <IconButton
+            label={(previewing ? "Interrompi preascolto " : "Ascolta timbro ") + description.name}
+            icon={previewing ? Square : Volume2}
+            size={16}
+            active={previewing}
+            disabled={!c.volume || !s.song.volume || c.notes?.length === 0}
+            onClick={() => (previewing ? s.engine.stopAudition() : void s.engine.audition(id))}
+          />
+        )}
+      </div>
+      {id === "harmony" && (
+        <div className="switches">
+          <button aria-pressed={s.song.leslie} onClick={() => s.edit({ leslie: !s.song.leslie })}>
+            Leslie
+          </button>
+          <button aria-pressed={s.song.phaser} onClick={() => s.edit({ phaser: !s.song.phaser })}>
+            Phaser
+          </button>
+        </div>
+      )}
+      {id !== "vocal" && (
+        <div className="settings-page" role="group" aria-label="Controlli strumento">
+          <button aria-pressed={!design} onClick={() => setDesign(false)}>
+            Mix
+          </button>
+          <button aria-pressed={design} onClick={() => setDesign(true)}>
+            Sintesi
+          </button>
+        </div>
+      )}
+      <div className="sends">
+        {(design ? synthParams : sendNames).map((name) => {
+          const label = labels[name]
+          const value = Math.round((c[name] ?? 0.5) * 100)
+          const display =
+            name === "pan" ? (value === 0 ? "C" : Math.abs(value) + (value < 0 ? " L" : " R")) : value + "%"
+          return (
+            <label key={name}>
+              <span className="lined">
+                {label}
+                <small>{display}</small>
+              </span>
+              <Range
+                label={label + " " + description.name}
+                color={description.color}
+                min={name === "pan" ? -100 : 0}
+                value={value}
+                display={display}
+                change={(v) => s.track(id, { [name]: v / 100 }, id + "-" + name)}
+              />
+            </label>
+          )
+        })}
+      </div>
+      {id !== "vocal" ? (
+        <>
+          <div className="clip-controls">
+            <button className="soft-action" onClick={() => setGrid(!grid)} aria-expanded={grid}>
+              <Grid2x2 size={14} /> Note
+            </button>
+            {design && (
+              <IconButton
+                icon={RotateCcw}
+                label="Ripristina timbro"
+                size={15}
+                disabled={synthParams.every((p) => (c[p] ?? 0.5) === 0.5)}
+                onClick={() =>
+                  s.track(id, { attack: undefined, release: undefined, touch: undefined, motion: undefined })
+                }
+              />
+            )}
+            <IconButton
+              icon={Dices}
+              label="Cambia pattern"
+              onClick={() => s.track(id, { enabled: true, variant: (c.variant + 1) % 12, notes: undefined })}
+            />
+            {isPitched(id) && (
+              <div className="octave">
+                <button
+                  aria-label="Ottava inferiore"
+                  disabled={c.octave <= -2}
+                  onClick={() => s.track(id, { octave: c.octave - 1 })}
+                >
+                  −
+                </button>
+                <span>
+                  {c.octave > 0 ? "+" : ""}
+                  {c.octave} ott
+                </span>
+                <button
+                  aria-label="Ottava superiore"
+                  disabled={c.octave >= 2}
+                  onClick={() => s.track(id, { octave: c.octave + 1 })}
+                >
+                  +
+                </button>
+              </div>
+            )}
+            {!design && (c.notes || c.figure || c.pattern) && (
+              <IconButton
+                icon={RotateCcw}
+                label="Ripristina accompagnamento"
+                onClick={() => s.track(id, { notes: undefined, variant: 0 })}
+              />
+            )}
+          </div>
+          {grid && <NoteEditor studio={s} id={id} />}
+        </>
+      ) : (
+        <>
+          <div className="inline">
+            <button
+              className="soft-action"
+              onClick={() => {
+                show()
+                void s.recorder.begin("vocal")
+              }}
+            >
+              <AudioLines size={15} />
+              Registra
+            </button>
+            <label className="soft-action">
+              <Upload size={15} />
+              Importa
+              <input
+                type="file"
+                className="file"
+                accept="audio/*"
+                aria-label="Importa voce"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) {
+                    void s.openFile(file, "vocal")
+                    show()
+                  }
+                }}
+              />
+            </label>
+            {s.project.take && (
+              <IconButton label="Elimina registrazione" icon={Trash2} onClick={() => s.removeTake()} />
+            )}
+          </div>
+          {c.instrument === "bright" && (
+            <small className="mode-info">Effetto di intonazione e formanti sulla presa originale.</small>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function NoteEditor({ studio: s, id }: Strip) {
+  const part = arrangeTrack(s.song, id)
+  const [position, setPosition] = useState(0)
+  const [duration, setDuration] = useState(1)
+  const [velocity, setVelocity] = useState(107)
+  const [low, setLow] = useState(() => clamp(Math.round((part[0]?.pitch ?? 60) / 12) * 12 - 7, 12, 107))
+  const bar = Math.min(position, s.song.progression.length - 1)
+  const notes = part.filter((n) => n.at >= bar * 4 && n.at < bar * 4 + 4)
+  const pitched = isPitched(id)
+  const pitches = pitched
+    ? Array.from({ length: 13 }, (_, i) => low + 12 - i)
+    : id === "drums"
+      ? [49, 46, 42, 41, 38, 36]
+      : [54, 70]
+  function toggle(pitch: number, step: number) {
+    const at = bar * 4 + step / 4
+    const here = part.filter((n) => n.pitch === pitch && Math.round(n.at * 4) === at * 4)
+    const next = part.filter((n) => !here.includes(n))
+    const note = {
+      pitch,
+      at,
+      velocity: velocity / 127,
+      length: Math.min(pitched ? duration / 4 : 0.24, 4 - step / 4),
+    }
+    if (!here.length) next.push(note)
+    s.track(id, { enabled: true, notes: next.sort((a, b) => a.at - b.at || a.pitch - b.pitch) })
+    if (!here.length && !s.playing) void s.engine.audition(id, note)
+  }
+  return (
+    <div className="editor">
+      <div className="lined">
+        <div className="inline">
+          <IconButton
+            icon={ChevronLeft}
+            size={14}
+            label="Battuta precedente"
+            disabled={bar === 0}
+            onClick={() => setPosition(bar - 1)}
+          />
+          <b>
+            {bar + 1} / {s.song.progression.length} · {s.song.progression[bar]}
+          </b>
+          <IconButton
+            icon={ChevronRight}
+            size={14}
+            label="Battuta successiva"
+            disabled={bar === s.song.progression.length - 1}
+            onClick={() => setPosition(bar + 1)}
+          />
+        </div>
+        {pitched && (
+          <select
+            aria-label="Durata nuova nota"
+            value={duration}
+            onChange={(e) => setDuration(+e.target.value)}
+          >
+            {[1, 2, 4, 8, 16].map((n) => (
+              <option key={n} value={n}>
+                {n === 16 ? "Intera" : "1/" + 16 / n}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {pitched && (
+        <div className="lined">
+          <button disabled={low === 12} onClick={() => setLow(Math.max(12, low - 12))}>
+            ↓ 12
+          </button>
+          <small>
+            {noteName(low)} – {noteName(low + 12)}
+          </small>
+          <button disabled={low === 107} onClick={() => setLow(Math.min(107, low + 12))}>
+            ↑ 12
+          </button>
+        </div>
+      )}
+      <label className="lined dynamics">
+        Intensità
+        <Range
+          label="Intensità nuova nota"
+          min={1}
+          max={127}
+          value={velocity}
+          change={setVelocity}
+          color={tracks[id].color}
+        />
+        <small>{velocity}</small>
+      </label>
+      {pitches.map((pitch) => {
+        const label = pitched ? noteName(pitch) : drumNames[pitch]
+        return (
+          <div key={pitch} className="piano-roll">
+            <small>{label}</small>
+            {Array.from({ length: 16 }, (_, i) => {
+              const at = bar * 4 + i / 4
+              const note = notes.find((n) => n.pitch === pitch && Math.round(n.at * 4) === at * 4)
+              const held = notes.some((n) => n.pitch === pitch && n.at < at && n.at + n.length > at)
+              return (
+                <button
+                  aria-label={label + " · " + (i + 1)}
+                  key={i}
+                  aria-pressed={!!note}
+                  className={held ? "held" : ""}
+                  title={note ? label + " · " + Math.round(note.velocity * 127) : label}
+                  style={note ? { opacity: 0.42 + note.velocity * 0.58 } : undefined}
+                  onClick={() => toggle(pitch, i)}
+                />
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function Mixer({ studio: s, show }: Controls) {
+  const [expanded, setExpanded] = useState<TrackId>()
+  return (
+    <Sheet title="Mixer" show={show} className="mixer">
+      <fieldset disabled={s.locked}>
+        {trackIds.map((id) => {
+          const info = tracks[id],
+            channel = s.song.tracks[id]
+          const open = expanded === id
+          return (
+            <section
+              key={id}
+              className={"channel" + (open ? " expanded" : "") + (audible(s.song, id) ? " audible" : "")}
+              style={{ "--accent": info.color } as CSSProperties}
+            >
+              <div className="channel-strip">
+                <IconButton
+                  label={(channel.enabled ? "Disattiva " : "Attiva ") + info.name}
+                  aria-pressed={channel.enabled}
+                  size={14}
+                  className="power"
+                  icon={Power}
+                  onClick={() => s.track(id, { enabled: !channel.enabled })}
+                />
+                <button
+                  type="button"
+                  className="channel-title"
+                  onClick={() => setExpanded(open ? undefined : id)}
+                  aria-expanded={open}
+                >
+                  <b>{info.name}</b>
+                  <small>
+                    {id === "vocal" && !s.project.take ? "Nessuna presa" : instruments[channel.instrument]}
+                  </small>
+                </button>
+                <Range
+                  label={"Volume " + info.name}
+                  value={Math.round(channel.volume * 100)}
+                  color={info.color}
+                  change={(n) => s.track(id, { volume: n / 100 }, "volume-" + id)}
+                />
+                <span className="percent">{Math.round(channel.volume * 100)}</span>
+                <button
+                  className="solo"
+                  aria-label={"Solo " + info.name}
+                  aria-pressed={channel.solo}
+                  onClick={() => s.track(id, { enabled: true, solo: !channel.solo })}
+                >
+                  S
+                </button>
+                <IconButton
+                  icon={ChevronDown}
+                  label={"Modifica " + info.name}
+                  aria-expanded={open}
+                  size={15}
+                  onClick={() => setExpanded(open ? undefined : id)}
+                />
+              </div>
+              {open && <ChannelSettings studio={s} id={id} show={show} />}
+            </section>
+          )
+        })}
+        <div className="master-strip">
+          <b>Master</b>
+          <Range
+            label="Volume master"
+            value={Math.round(s.song.volume * 100)}
+            change={(v) => s.edit({ volume: v / 100 }, "master")}
+          />
+          <small>{Math.round(s.song.volume * 100)}%</small>
+        </div>
+      </fieldset>
+    </Sheet>
+  )
+}

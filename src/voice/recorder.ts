@@ -1,0 +1,351 @@
+import type { Engine } from "../audio/engine.ts"
+import type { CaptureTarget } from "../music/edits.ts"
+import {
+  loopBeats,
+  secondsPerBeat,
+  type Note,
+  type PianoPattern,
+  type Song,
+  type Take,
+} from "../music/session.ts"
+import { clamp, mod } from "../music/theory.ts"
+import { PitchDetector } from "pitchy"
+import { captureWindow, connectMic, intensity, prepareRecording, SpeechGate, type Chunk } from "./input.ts"
+import { quantize, type MelodyTrack } from "./melody.ts"
+import { pianoPattern } from "./rhythm.ts"
+import { analysePhrase } from "./analysis.ts"
+import { TakeMonitor, placeInLoop } from "./monitor.ts"
+
+type Recording = {
+  start: number
+  downbeat?: number
+  duration: number
+  offset: number
+  chunks: Chunk[]
+  clicks: OscillatorNode[]
+  pending?: Chunk[]
+  rolling: boolean
+  monitor: TakeMonitor
+  target: CaptureTarget
+  song: Song
+}
+type Callbacks = {
+  changed: () => void
+  error: (message: string) => void
+  phrase: (data: Float32Array, rate: number, endAt: number) => void
+  cancelSpeech: () => void
+  take: (take: Take) => void
+  piano: (phrase: PianoPattern) => void
+  melody: (target: MelodyTrack, notes: Note[]) => void
+}
+
+// A take can start on any beat. Rotate it back to the timeline's origin so
+// that the singer always hears the same chords underneath on the next lap.
+function align(take: Float32Array, offset: number, beats: number) {
+  const pos = Math.round((take.length * offset) / beats)
+  if (!pos) return take
+  const aligned = new Float32Array(take.length)
+  aligned.set(take.subarray(0, take.length - pos), pos)
+  aligned.set(take.subarray(take.length - pos))
+  return aligned
+}
+
+export class Recorder {
+  listening = false
+  analysing = false
+  opening = false
+  recording?: Recording
+  level = 0
+  get pitch() {
+    return this.recording?.monitor.pitch ?? ""
+  }
+  get preview() {
+    const part = this.recording?.monitor.part
+    return part?.notes.length ? part : undefined
+  }
+  private release?: () => void
+  private gate?: SpeechGate
+  private revision = 0
+  private callbacks: Callbacks
+  private engine: Engine
+  private detector = PitchDetector.forFloat32Array(2048)
+  private window = new Float32Array(2048)
+  private analysis?: AbortController
+  private recent: Chunk[] = []
+
+  constructor(engine: Engine, callbacks: Callbacks) {
+    this.callbacks = callbacks
+    this.engine = engine
+  }
+
+  get status() {
+    const rec = this.recording
+    if (!rec) return undefined
+    const elapsed = (this.engine.context?.currentTime ?? 0) - rec.start
+    return {
+      count: elapsed < 0 ? Math.min(4, Math.ceil(-elapsed / secondsPerBeat(rec.song))) : 0,
+      progress: clamp(elapsed / rec.duration, 0, 1),
+      remaining: Math.ceil(rec.duration - Math.max(0, elapsed)),
+      target: rec.target,
+    }
+  }
+
+  private async open() {
+    if (this.release) return true
+    if (this.opening) return false
+    const revision = ++this.revision
+    this.opening = true
+    this.callbacks.changed()
+    try {
+      const ctx = await this.engine.unlock()
+      if (revision !== this.revision) return false
+      this.gate = new SpeechGate(ctx.sampleRate)
+      const release = await connectMic(
+        ctx,
+        (chunk) => this.input(chunk),
+        () => {
+          this.cancel()
+          this.callbacks.error("Microfono disconnesso.")
+        },
+      )
+      if (revision !== this.revision) {
+        release()
+        return false
+      }
+      this.release = release
+      return true
+    } catch (error) {
+      if (revision !== this.revision) return false
+      const code = error instanceof Error ? error.name : ""
+      const message =
+        code === "NotAllowedError"
+          ? "Microfono bloccato. Consenti l’accesso nelle impostazioni del sito."
+          : code === "NotFoundError"
+            ? "Nessun microfono collegato."
+            : "Non riesco ad aprire il microfono. Puoi importare un file audio."
+      this.callbacks.error(message)
+      return false
+    } finally {
+      if (revision === this.revision) {
+        this.opening = false
+        this.callbacks.changed()
+      }
+    }
+  }
+
+  private close() {
+    ++this.revision
+    this.release?.()
+    this.release = undefined
+    this.gate = undefined
+    this.recent = []
+    this.level = 0
+    this.opening = false
+  }
+
+  async toggleListening() {
+    if (this.recording || this.opening) {
+      this.cancel()
+      return
+    }
+    if (this.listening) {
+      const phrase = this.gate?.flush()
+      this.listening = false
+      this.close()
+      if (phrase)
+        this.callbacks.phrase(phrase, this.engine.context!.sampleRate, this.engine.context!.currentTime)
+    } else {
+      this.listening = await this.open()
+    }
+    this.callbacks.changed()
+  }
+
+  private input(chunk: Chunk) {
+    const rate = this.engine.context!.sampleRate
+    const rms = intensity(chunk.samples)
+    this.level = Math.max(this.level * 0.83, Math.min(1, Math.sqrt(rms) * 2.65))
+    const rec = this.recording
+    if (rec) {
+      // Some devices report zero output latency until the audio pipeline
+      // has warmed up. Follow it through the count-in, never during a take.
+      if (rec.downbeat !== undefined) rec.start = rec.downbeat + this.engine.monitorDelay
+      if (rec.pending && chunk.at < rec.start) {
+        this.checkEarlyStart(rec, chunk, rate)
+        if (!rec.pending) return
+      }
+      if (chunk.at + chunk.samples.length / rate <= rec.start) return
+      rec.pending = undefined
+      rec.downbeat = undefined
+      rec.chunks.push(chunk)
+      rec.monitor.push(chunk, rec.song, rec.start, rec.offset)
+      if (chunk.at + chunk.samples.length / rate >= rec.start + rec.duration) this.finish()
+    } else if (this.listening) {
+      this.recent.push(chunk)
+      while (this.recent.length > 1 && chunk.at - this.recent[0].at > 16) this.recent.shift()
+      const samples = this.gate?.push(chunk, rms)
+      if (samples) this.callbacks.phrase(samples, rate, chunk.at + chunk.samples.length / rate)
+    }
+  }
+
+  // Someone may start singing as soon as they ask to record. A short pitched
+  // onset during the model response or count-in takes precedence over clicks.
+  // This is only armed by an explicit record action while already listening.
+  private checkEarlyStart(rec: Recording, chunk: Chunk, rate: number) {
+    const pending = rec.pending!
+    pending.push(chunk)
+    if (pending.length < 6) return
+    const window = pending.slice(-6)
+    if (window.some((c) => intensity(c.samples) < 0.006)) return
+    const a = window.at(-2)!,
+      b = window.at(-1)!
+    this.window.set(a.samples)
+    this.window.set(b.samples, a.samples.length)
+    const [pitch, clarity] = this.detector.findPitch(this.window, rate)
+    if (clarity < 0.77 || pitch < 72 || pitch > 950) return
+    for (const click of rec.clicks) click.stop()
+    rec.clicks = []
+    rec.start = window[0].at - 0.035
+    rec.downbeat = undefined
+    rec.chunks = pending.slice(-8)
+    rec.pending = undefined
+    if (rec.rolling) {
+      const position =
+        (rec.start - this.engine.monitorDelay - this.engine.beatTime(0)) / secondsPerBeat(rec.song)
+      rec.offset = mod(Math.round(position * 4) / 4, loopBeats(rec.song))
+    } else {
+      rec.offset = 0
+      this.engine.seek(
+        Math.max(0, this.engine.context!.currentTime + this.engine.monitorDelay - rec.start) /
+          secondsPerBeat(rec.song),
+      )
+    }
+    for (const captured of rec.chunks) rec.monitor.push(captured, rec.song, rec.start, rec.offset)
+    this.callbacks.changed()
+  }
+
+  async begin(target: CaptureTarget, afterPhrase?: number) {
+    if (this.recording || !(await this.open())) return
+    this.gate?.reset()
+    this.callbacks.cancelSpeech()
+    const ticket = this.revision
+    try {
+      const rolling = this.engine.playing
+      if (!rolling) {
+        this.engine.seek()
+        await this.engine.play(4)
+      }
+      if (ticket !== this.revision) return
+      const song = this.engine.song
+      const step = secondsPerBeat(song)
+      const beat = rolling ? Math.ceil(this.engine.position + 0.03 / step) + 4 : 0
+      const downbeat = this.engine.beatTime(beat)
+      // Input is timestamped when received. Align it with the downbeat the
+      // musician hears, accounting for output buffering on the current device.
+      const start = downbeat + this.engine.monitorDelay
+      const clicks = Array.from({ length: 4 }, (_, i) =>
+        this.engine.countIn(downbeat - (4 - i) * step, i === 0),
+      )
+      this.window.fill(0)
+      const carry = this.listening && afterPhrase !== undefined
+      const rec: Recording = {
+        start,
+        downbeat,
+        duration: loopBeats(song) * step,
+        offset: mod(beat, loopBeats(song)),
+        target,
+        chunks: [],
+        clicks,
+        song,
+        rolling,
+        pending: carry ? [] : undefined,
+        monitor: new TakeMonitor(target, this.engine.context!.sampleRate),
+      }
+      this.recording = rec
+      if (carry)
+        for (const chunk of this.recent) {
+          if (chunk.at < afterPhrase - 0.14) continue
+          if (rec.pending) this.checkEarlyStart(rec, chunk, this.engine.context!.sampleRate)
+          else {
+            rec.chunks.push(chunk)
+            rec.monitor.push(chunk, rec.song, rec.start, rec.offset)
+          }
+        }
+      this.recent = []
+      this.callbacks.changed()
+    } catch {
+      this.cancel()
+      this.callbacks.error("Non riesco ad avviare la registrazione.")
+    }
+  }
+
+  finish() {
+    const rec = this.recording
+    if (!rec) return
+    this.endRecording()
+    if (!rec.chunks.length) {
+      if (!rec.rolling) this.engine.pause(true)
+      return
+    }
+    const rate = this.engine.context!.sampleRate
+    const samples = captureWindow(rec.chunks, rate, rec.start, rec.duration)
+    void this.insert(samples, rate, rec.target, rec.offset)
+  }
+
+  async insert(data: Float32Array, rate: number, target: CaptureTarget, offset = 0) {
+    this.analysis?.abort()
+    const controller = (this.analysis = new AbortController())
+    try {
+      const song = this.engine.song
+      const beats = loopBeats(song)
+      const length = Math.round(beats * secondsPerBeat(song) * rate)
+      const samples = new Float32Array(length)
+      samples.set(data.subarray(0, length))
+      const clean = prepareRecording(samples, rate)
+      if (target === "vocal") {
+        this.callbacks.take({ samples: align(clean, offset, beats), sampleRate: rate, bpm: song.bpm, beats })
+        return
+      }
+      this.analysing = true
+      this.callbacks.changed()
+      const { notes: raw, strikes } = await analysePhrase(clean, rate, controller.signal)
+      if (controller.signal.aborted) return
+      if (target === "piano") {
+        const chords = pianoPattern(strikes, song, offset)
+        if (chords) {
+          this.callbacks.piano(chords)
+          return
+        }
+      }
+      const notes = quantize(raw, song, target)
+      if (!notes.length)
+        throw new Error("Nessuna nota stabile. Prova a canticchiare più vicino al microfono.")
+      this.callbacks.melody(target, placeInLoop(notes, offset, beats))
+    } catch (error) {
+      if (!controller.signal.aborted)
+        this.callbacks.error(error instanceof Error ? error.message : "Registrazione non valida.")
+    } finally {
+      if (this.analysis === controller) {
+        this.analysis = undefined
+        this.analysing = false
+        this.callbacks.changed()
+      }
+    }
+  }
+
+  private endRecording() {
+    this.recording?.clicks.forEach((tone) => tone.stop())
+    this.recording = undefined
+    this.gate?.reset()
+    if (!this.listening) this.close()
+    this.callbacks.changed()
+  }
+
+  cancel(keepListening = false) {
+    if (this.recording && !this.recording.rolling) this.engine.pause(true)
+    this.analysis?.abort()
+    this.recent = []
+    this.callbacks.cancelSpeech()
+    if (!keepListening) this.listening = false
+    this.endRecording()
+  }
+}

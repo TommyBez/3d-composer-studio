@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.models/
+.vite/
+*.tsbuildinfo
+.env*
+.DS_Store
+test-results/
+playwright-report/
+coverage/
+prove/
+dsp/target/
+/README.md
+/docs/
+/benchmarks/
