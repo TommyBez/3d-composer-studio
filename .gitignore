@@ -10,6 +10,5 @@ playwright-report/
 coverage/
 prove/
 dsp/target/
-/README.md
 /docs/
 /benchmarks/
