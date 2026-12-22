@@ -21,10 +21,9 @@ Both servers listen on the local interface. Browser storage is separate for each
 
 | Song | What to try |
 | --- | --- |
-| [Disco](docs/disco.helium) · 122 BPM | Listen to the offbeat piano. In **Mixer → Chords**, turn Leslie and Phaser off and on again on the organ. |
-| [Vespers](docs/vespro.helium) · 116 BPM | Solo the electric piano, then bring the backing back to hear how the bass responds. |
-| [Nocturne](docs/notturno.helium) · 92 BPM | Isolate the flute melody and change its vibrato with **Synthesis → Motion**. |
-| [Funk](docs/sessione-funk.helium) · 120 BPM | Load the file with **Open project** in the menu. The melodic part comes from a twelve-note recognition test. |
+| Disco · 122 BPM | Listen to the offbeat piano. In **Mixer → Chords**, turn Leslie and Phaser off and on again on the organ. |
+| Vespers · 116 BPM | Solo the electric piano, then bring the backing back to hear how the bass responds. |
+| Nocturne · 92 BPM | Isolate the flute melody and change its vibrato with **Synthesis → Motion**. |
 
 In **Mixer**, open a track by its name. The speaker next to the instrument plays an excerpt while the song is stopped, even on a channel that is turned off. **S** isolates a track during playback. **Notes** lets you add or remove events, choose their length and set the accents.
 
@@ -81,9 +80,3 @@ To change the synthesizer, install Rust and the WebAssembly target. `pnpm dsp` r
 rustup target add wasm32-unknown-unknown
 pnpm dsp
 ```
-
-- `pnpm timbres` requires FFmpeg with the ebur128 filter and creates five comparisons of instruments without effects in `prove/timbri`.
-- `pnpm examples` requires Chromium and the compiled server running on port 4173. It exports the four projects and the two intermediate stages of Nocturne to `prove/esempi`. Both commands accept an empty destination folder as an argument, for example `pnpm examples prove/seconda-prova`.
-- `pnpm reports` regenerates the model reports from the saved responses. The separate `compare*.mjs` scripts can instead make paid calls if configured.
-
-[Technical choices and sources](docs/ricerca.md) · [Verification method and limits](docs/verifica.md)
