@@ -25,7 +25,8 @@ export const instruments = {
   shaker: "Shaker",
   live: "Acoustic kit",
   machine: "Drum machine",
-  natural: "Original",
+  original: "Original",
+  natural: "Natural",
   bright: "High voice",
   deep: "Deep",
   choir: "Choir",
@@ -49,7 +50,7 @@ export const tracks: Record<TrackId, Description> = {
     sounds: ["saw", "flute", "pluck", "square", "synth", "piano", "rhodes", "bell"],
   },
   drums: { name: "Drums", color: "#ffb052", sounds: ["live", "machine"] },
-  vocal: { name: "Voice", color: "#ffacdf", sounds: ["natural", "bright", "deep", "choir"] },
+  vocal: { name: "Voice", color: "#ffacdf", sounds: ["natural", "choir", "bright", "deep", "original"] },
 }
 
 // All positions and lengths in a score are measured in quarter notes.

@@ -1,132 +1,180 @@
 import { loopBeats, secondsPerBeat, type Instrument, type Song, type Take } from "../music/session.ts"
 import { mod } from "../music/theory.ts"
+import { finish, keyRate, presenceKey } from "./polish.ts"
+import type { Part } from "./tuning.ts"
+import type { VocalJob } from "./vocal.worker.ts"
 
-const cache = new WeakMap<Take, Map<string, Promise<AudioBuffer>>>()
+// The voice, and where the backing leaves room for it.
+export type Voice = { audio: AudioBuffer; key: AudioBuffer }
+const cache = new WeakMap<Take, Map<string, Promise<Voice>>>()
 
-export function prepareVocal(take: Take, sound: Instrument, bpm: number) {
-  let buffers = cache.get(take)
-  if (!buffers) {
-    buffers = new Map()
-    cache.set(take, buffers)
+// Everything in the song that changes the rendered voice. The recording as it
+// is follows only the tempo, all the others are tuned to the chords.
+export function voiceKey(song: Song) {
+  const sound = song.tracks.vocal.instrument
+  return [sound, song.bpm, ...(sound === "original" ? [] : song.progression)].join(" ")
+}
+
+export function prepareVocal(take: Take, song: Song) {
+  let voices = cache.get(take)
+  if (!voices) {
+    voices = new Map()
+    cache.set(take, voices)
   }
-  const key = sound + "@" + bpm
-  const previous = buffers.get(key)
+  const key = voiceKey(song)
+  const previous = voices.get(key)
   if (previous) return previous
-  const buffer = renderTake(take, sound, bpm)
-  if (buffers.size >= 4) buffers.delete(buffers.keys().next().value!)
-  buffers.set(key, buffer)
-  buffer.catch(() => buffers.delete(key))
-  return buffer
+  const voice = renderTake(take, song)
+  if (voices.size >= 4) voices.delete(voices.keys().next().value!)
+  voices.set(key, voice)
+  voice.catch(() => voices.delete(key))
+  return voice
+}
+
+const failure = "The voice could not be processed. Try the original version."
+
+function produce(take: Take, { bpm, progression }: Song, layers: Layer[], polished: boolean) {
+  return new Promise<Float32Array<ArrayBuffer>[]>((resolve, reject) => {
+    const worker = new Worker(new URL("./vocal.worker.ts", import.meta.url), {
+      type: "module",
+      name: "Voice",
+    })
+    worker.onmessage = (event: MessageEvent<Float32Array<ArrayBuffer>[]>) => {
+      worker.terminate()
+      resolve(event.data)
+    }
+    worker.onerror = () => {
+      worker.terminate()
+      reject(new Error(failure))
+    }
+    // The project keeps its own samples for undo, saving and other sounds.
+    const samples = take.samples.slice()
+    const parts = layers.map(({ part }) => ({ ...part, stretch: take.bpm / bpm }))
+    const job: VocalJob = {
+      samples,
+      rate: take.sampleRate,
+      bpm: take.bpm,
+      progression,
+      parts,
+      polished,
+    }
+    worker.postMessage(job, [samples.buffer])
+  })
+}
+
+// One layer of the arrangement: what it sings, then its place in the mix.
+type Layer = { part: Part; volume: number; pan: number }
+const formant = (semitones: number) => 2 ** (semitones / 12)
+const arrangements: Partial<Record<Instrument, Layer[]>> = {
+  original: [{ part: { tuning: 0 }, volume: 1, pan: 0 }],
+  // The lead stays in the center. Two quieter doubles, sung again rather than
+  // copied, give it width and disappear in mono without coloring it.
+  natural: [
+    { part: {}, volume: 1, pan: 0 },
+    { part: { looseness: 1, delay: 0.017, semitones: -0.07, seed: 1 }, volume: 0.17, pan: -0.85 },
+    { part: { looseness: 1, delay: 0.024, semitones: 0.07, seed: 2 }, volume: 0.17, pan: 0.85 },
+  ],
+  bright: [
+    { part: { semitones: 12, formant: formant(2.8) }, volume: 0.89, pan: 0 },
+    {
+      part: { looseness: 1, delay: 0.019, semitones: 11.93, formant: formant(2.35), seed: 1 },
+      volume: 0.24,
+      pan: -0.9,
+    },
+    {
+      part: { looseness: 1, delay: 0.027, semitones: 12.07, formant: formant(3.4), seed: 2 },
+      volume: 0.24,
+      pan: 0.9,
+    },
+  ],
+  deep: [
+    { part: { semitones: -12, formant: formant(-3) }, volume: 0.96, pan: 0 },
+    {
+      part: { looseness: 1, delay: 0.018, semitones: -11.93, formant: formant(-2.4), seed: 1 },
+      volume: 0.15,
+      pan: -0.7,
+    },
+    {
+      part: { looseness: 1, delay: 0.026, semitones: -12.07, formant: formant(-3.5), seed: 2 },
+      volume: 0.15,
+      pan: 0.7,
+    },
+  ],
+  // Four singers around the lead, on the chord tones above and below it.
+  choir: [
+    { part: {}, volume: 0.8, pan: 0 },
+    {
+      part: { harmony: "above", looseness: 1.2, delay: 0.014, formant: 1.04, seed: 1 },
+      volume: 0.42,
+      pan: 0.6,
+    },
+    {
+      part: { harmony: "below", looseness: 1.2, delay: 0.019, formant: 0.96, seed: 2 },
+      volume: 0.46,
+      pan: -0.6,
+    },
+    { part: { looseness: 1.4, delay: 0.026, formant: 0.93, seed: 3 }, volume: 0.32, pan: 0.95 },
+    { part: { looseness: 1.4, delay: 0.022, formant: 1.08, seed: 4 }, volume: 0.32, pan: -0.95 },
+  ],
 }
 
 // Bake once, away from the real-time graph. This way live playback, repeated
 // loops and offline bounces use identical audio and have no worklet latency.
-async function renderTake(take: Take, sound: Instrument, bpm: number) {
-  const { sampleRate, samples } = take
+async function renderTake(take: Take, song: Song): Promise<Voice> {
+  const { sampleRate } = take
+  const { bpm } = song
+  const sound = song.tracks.vocal.instrument
   const length = Math.round(((take.beats * 60) / bpm) * sampleRate)
-  if (sound === "natural" && bpm === take.bpm) {
-    const buffer = new AudioBuffer({ numberOfChannels: 1, length, sampleRate })
-    buffer.getChannelData(0).set(samples.subarray(0, length))
-    return buffer
+  const layers = arrangements[sound]!
+  let channels: Float32Array<ArrayBuffer>[]
+  if (sound === "original") {
+    const [voice] = bpm === take.bpm ? [take.samples] : await produce(take, song, layers, false)
+    if (!voice.some((x) => Math.abs(x) > 0.00001)) throw new Error(failure)
+    channels = [new Float32Array(length)]
+    channels[0].set(voice.subarray(0, length))
+  } else {
+    channels = await mixdown(layers, await produce(take, song, layers, true), length, sampleRate)
+    if (!finish(channels, sampleRate)) throw new Error(failure)
   }
+  if (!channels.every((data) => data.every(Number.isFinite))) throw new Error(failure)
+  const audio = new AudioBuffer({ numberOfChannels: channels.length, length, sampleRate })
+  for (const [c, data] of channels.entries()) audio.copyToChannel(data, c)
+  const room = presenceKey(channels, sampleRate)
+  const key = new AudioBuffer({ length: room.length, sampleRate: keyRate })
+  key.copyToChannel(room, 0)
+  return { audio, key }
+}
 
-  const { default: create } = await import("signalsmith-stretch")
-  const pre = Math.floor(sampleRate * 0.24)
-  const offline = new OfflineAudioContext(2, length + pre, sampleRate)
-  const bright = sound === "bright"
-  const output = offline.createBiquadFilter()
-  output.type = "highpass"
-  output.frequency.value = bright ? 212 : 35
-  output.Q.value = -3
-  output.connect(offline.destination)
-  // Create different performances for the two sides. Panning one copy twice
-  // would only change its level. Small independent offsets preserve the beat.
-  const layers =
-    sound === "choir"
-      ? [
-          [0, 0, 0.7, 0, 0],
-          [12.1, 3, 0.39, -0.74, 0.021],
-          [-12.11, -2, 0.34, 0.74, 0.032],
-        ]
-      : bright
-        ? [
-            [12, 2.8, 0.89, 0, 0],
-            [11.86, 2.35, 0.39, -0.94, 0.026],
-            [12.14, 3.65, 0.36, 0.94, 0.042],
-          ]
-        : sound === "deep"
-          ? [[-12, -3, 0.96, 0, 0]]
-          : [[0, 0, 1, 0, 0]]
-  const worklets = []
-  for (const [semitones, formants, volume, pan, offset] of layers) {
-    const node = await create(offline, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] })
-    worklets.push(node)
-    // Short, overlapping windows keep rapidly changing syllables intelligible.
-    if (bright) await node.configure({ blockMs: 69, intervalMs: 9 })
+async function mixdown(layers: Layer[], voices: Float32Array[], length: number, sampleRate: number) {
+  const offline = new OfflineAudioContext(2, length, sampleRate)
+  for (const [i, { volume, pan }] of layers.entries()) {
+    const source = offline.createBufferSource()
+    source.buffer = offline.createBuffer(1, voices[i].length, sampleRate)
+    source.buffer.getChannelData(0).set(voices[i])
     const amp = offline.createGain()
     amp.gain.value = volume
     const panner = offline.createStereoPanner()
     panner.pan.value = pan
-    if (bright) {
-      const body = offline.createBiquadFilter()
-      body.type = "lowpass"
-      body.frequency.value = 3440
-      body.Q.value = -3
-      node.connect(body).connect(amp)
-    } else node.connect(amp)
-    amp.connect(panner).connect(output)
-    await node.addBuffers([samples])
-    await node.schedule({
-      active: true,
-      output: pre / sampleRate + offset,
-      input: 0,
-      rate: bpm / take.bpm,
-      semitones,
-      formantSemitones: formants,
-      formantCompensation: true,
-      formantBaseHz: bright ? 130 : 0,
-      tonalityHz: bright ? 2600 : 8000,
-    })
-  }
-  // Keep the high-frequency breath and consonants in their original band.
-  if (bright) {
-    const source = offline.createBufferSource()
-    const buffer = offline.createBuffer(1, samples.length, sampleRate)
-    buffer.getChannelData(0).set(samples)
-    source.buffer = buffer
-    source.playbackRate.value = bpm / take.bpm
-    const breath = offline.createBiquadFilter()
-    breath.type = "highpass"
-    breath.frequency.value = 3200
-    breath.Q.value = -3
-    const volume = offline.createGain()
-    volume.gain.value = 0.26
-    source.connect(breath).connect(volume).connect(output)
-    source.start(pre / sampleRate)
+    source.connect(amp).connect(panner)
+    if (pan) {
+      // Only the lead pronounces the "s". Five of them, never quite together,
+      // would smear every consonant.
+      const soft = offline.createBiquadFilter()
+      soft.type = "lowpass"
+      soft.frequency.value = 6500
+      soft.Q.value = -3
+      panner.connect(soft).connect(offline.destination)
+    } else panner.connect(offline.destination)
+    source.start()
   }
   const rendered = await offline.startRendering()
-  for (const node of worklets) {
-    node.disconnect()
-    node.port.close()
-  }
-  const buffer = new AudioBuffer({ numberOfChannels: 2, length, sampleRate })
-  let peak = 0
-  for (let c = 0; c < 2; c++) {
-    const data = buffer.getChannelData(c)
-    data.set(rendered.getChannelData(c).subarray(pre))
-    for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(data[i]))
-  }
-  if (!Number.isFinite(peak) || peak < 0.00001)
-    throw new Error("The voice could not be processed. Try the original version.")
-  for (let c = 0; c < 2; c++) {
-    const data = buffer.getChannelData(c)
-    for (let i = 0; i < length; i++)
-      data[i] *= Math.min(1.7, 0.84 / peak) * Math.min(1, i / 96, (length - i) / 192)
-  }
-  return buffer
+  return [0, 1].map((c) => rendered.getChannelData(c).slice())
 }
 
-export const vocalLevel = (song: Song) => (song.tracks.vocal.instrument === "bright" ? 0.91 : 0.68)
+// The finished sounds share one loudness and sit in front of the backing. An
+// original take keeps whatever level it was recorded at.
+const loudness: Partial<Record<Instrument, number>> = { original: 0.68, bright: 0.74 }
+export const vocalLevel = (song: Song) => loudness[song.tracks.vocal.instrument] ?? 0.86
 
 export function loopVoice(ctx: BaseAudioContext, voice: AudioBuffer, song: Song, from: number, at: number) {
   const size = loopBeats(song)

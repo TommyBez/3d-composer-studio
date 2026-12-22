@@ -47,7 +47,7 @@ With a composer ready, try these requests one at a time in an empty song.
 
 **Activity** shows the text, the model, the returned instructions, the context, any rejected changes and the costs reported by the gateway. Each response depends on the model and the current score. If something fails, you can carry on with the manual controls.
 
-**Record or import** separates notes from voice. Melody, bass and piano turn singing into editable events, even without a composer. To give the chords your own rhythm, sing repeated syllables on one pitch into the **Piano** track. With **Voice**, the project keeps your take and can change its pitch, formants and space. The program does not generate speech. To record a clean tune, use headphones and sing one note at a time after the four-beat count-in.
+**Record or import** separates notes from voice. Melody, bass and piano turn singing into editable events, even without a composer. To give the chords your own rhythm, sing repeated syllables on one pitch into the **Piano** track. With **Voice**, the project keeps your take untouched and plays a finished version of it: tuned to the chords, leveled, cleaned of room noise and harsh sibilants, and placed in front of a backing that makes room for it. **Choir** adds harmonies that follow the chords, **High voice** and **Deep** change register, and **Original** plays the take as recorded. The program does not generate speech. To record a clean tune, use headphones and sing one note at a time after the four-beat count-in.
 
 ## Controls and files
 

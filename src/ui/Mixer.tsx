@@ -32,6 +32,13 @@ import { IconButton, Range, Sheet, useStudio, type Controls } from "./common.tsx
 type Strip = { studio: Studio; id: TrackId }
 const sends = { reverb: "Reverb", delay: "Delay", tone: "Filter", pan: "Pan" }
 const sendNames = Object.keys(sends) as (keyof typeof sends)[]
+const voiceNotes: Partial<Record<Instrument, string>> = {
+  natural: "Tuned to the chords, leveled and doubled.",
+  choir: "Harmonies that follow the chords.",
+  bright: "Tuned, one octave up with a lighter timbre.",
+  deep: "Tuned, one octave down with a darker timbre.",
+  original: "The take as recorded.",
+}
 const labels = { ...sends, ...synthesis }
 const ChannelSettings = memo(function ChannelSettings({
   studio: s,
@@ -216,9 +223,7 @@ const ChannelSettings = memo(function ChannelSettings({
               <IconButton label="Delete recording" icon={Trash2} onClick={() => s.removeTake()} />
             )}
           </div>
-          {c.instrument === "bright" && (
-            <small className="mode-info">Pitch and formant effect on the original take.</small>
-          )}
+          <small className="mode-info">{voiceNotes[c.instrument]}</small>
         </>
       )}
     </div>

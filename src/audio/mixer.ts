@@ -304,6 +304,11 @@ export function duckDepth(s: Song) {
   return audible(s, "drums") ? strength * s.tracks.drums.volume : 0
 }
 
+// The backing gives way to the voice in proportion to how loud it is meant to be.
+export function voiceDepth(s: Song) {
+  return audible(s, "vocal") ? Math.min(1, 1.2 * s.tracks.vocal.volume) : 0
+}
+
 export function sendLevels(s: Song, id: TrackId) {
   const { reverb, delay } = s.tracks[id]
   return {
@@ -315,8 +320,15 @@ export function sendLevels(s: Song, id: TrackId) {
 }
 
 // One channel, from the instrument to the panorama. The bounce renders each
-// of these on its own; the ducking is its only input from another track.
-export function createStrip(ctx: BaseAudioContext, id: TrackId, song: Song, sidechain: AudioNode) {
+// of these on its own; the only inputs from other tracks are the two controls
+// that duck it, under the kick and under the voice.
+export function createStrip(
+  ctx: BaseAudioContext,
+  id: TrackId,
+  song: Song,
+  sidechain: AudioNode,
+  voice: AudioNode,
+) {
   const input = ctx.createGain()
   const filter = ctx.createBiquadFilter()
   filter.type = "lowpass"
@@ -341,6 +353,9 @@ export function createStrip(ctx: BaseAudioContext, id: TrackId, song: Song, side
   const amount =
     id === "bass" ? 0.29 : id === "harmony" ? 0.18 : id === "piano" ? 0.063 : id === "arp" ? 0.11 : 0
   if (amount) sidechain.connect(gain(ctx, amount)).connect(duck.gain)
+  // Tracks in the register of the words step back the most, the rhythm never.
+  const room = id === "lead" ? 0.3 : ["harmony", "piano", "arp"].includes(id) ? 0.24 : 0
+  if (room) voice.connect(gain(ctx, room)).connect(duck.gain)
   filter.connect(lowCut).connect(body).connect(presence).connect(volume).connect(duck).connect(pan)
   const control = controls()
   function set(s: Song, at: number, immediate = false) {
@@ -467,10 +482,11 @@ export function createMixer(
   studio.output.connect(sum)
   const echo = createEcho(ctx, song, sum)
   const sidechain = gain(ctx, 0)
+  const voice = gain(ctx, 0)
   const control = controls()
 
   function channel(id: TrackId) {
-    const strip = createStrip(ctx, id, song, sidechain)
+    const strip = createStrip(ctx, id, song, sidechain, voice)
     const send = controls()
     const levels = { studio: gain(ctx, 0), room: gain(ctx, 0), echo: gain(ctx, 0) }
     strip.output.connect(sum)
@@ -495,6 +511,7 @@ export function createMixer(
     song = next
     const glide = control(at, immediate)
     glide(sidechain.gain, duckDepth(next), 0.009)
+    glide(voice.gain, voiceDepth(next), 0.03)
     glide(master.gain, next.volume, 0.012)
     echo.set(next, glide)
     for (const strip of channels.values()) strip.set(next, at, immediate)
@@ -503,6 +520,7 @@ export function createMixer(
   return {
     output: ceiling,
     sidechain,
+    voice,
     strip(id: TrackId) {
       let strip = channels.get(id)
       if (!strip) channels.set(id, (strip = channel(id)))

@@ -5,7 +5,7 @@ import { keyboardVoicings } from "../music/voicing.ts"
 
 export type MelodyTrack = "lead" | "piano" | "bass"
 export type VocalNote = { start: number; end: number; midi: number; level: number; expression?: Expression }
-type PitchFrame = { time: number; level: number; pitch: number; clarity: number }
+export type PitchFrame = { time: number; level: number; pitch: number; clarity: number }
 const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1] ?? 0
 const mean = (values: number[]) => values.reduce((sum, n) => sum + n, 0) / Math.max(1, values.length)
 
@@ -95,8 +95,7 @@ function expression(note: VocalNote, frames: PitchFrame[], peak: number): Expres
   return output
 }
 
-export function detectNotes(samples: Float32Array, rate: number) {
-  const frames = pitchFrames(samples, rate)
+export function detectNotes(samples: Float32Array, rate: number, frames = pitchFrames(samples, rate)) {
   const peak = frames.reduce((p, f) => Math.max(p, f.level), 0)
   const minLevel = Math.max(0.0014, peak * 0.11)
   const voiced = frames.map((f) =>

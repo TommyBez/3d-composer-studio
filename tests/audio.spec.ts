@@ -43,6 +43,10 @@ test("vocal transformations change pitch while preserving the original and the l
   await page.goto("/")
   const info = await page.evaluate(async () => {
     const { prepareVocal } = await import("/src/audio/vocal.ts")
+    const { trackPitch } = await import("/src/audio/pitch.ts")
+    const { session, setTrack } = await import("/src/music/session.ts")
+    const sing = (instrument: "original" | "natural" | "bright" | "deep" | "choir", bpm: number) =>
+      prepareVocal(take, { ...setTrack(session(), "vocal", { instrument }), bpm })
     const sampleRate = 44100
     const samples = Float32Array.from(
       { length: sampleRate * 2 },
@@ -52,22 +56,26 @@ test("vocal transformations change pitch while preserving the original and the l
     )
     const take = { samples, sampleRate, bpm: 120, beats: 4 }
     const result = []
-    for (const mode of ["natural", "bright", "deep", "choir"] as const) {
-      const voice = await prepareVocal(take, mode, 120)
+    for (const mode of ["original", "natural", "bright", "deep", "choir"] as const) {
+      const { audio: voice } = await sing(mode, 120)
       const wave = voice.getChannelData(0)
-      let crossings = 0
-      for (let i = 22050; i < 66150; i++) if (wave[i - 1] < 0 && wave[i] >= 0) crossings++
-      result.push({ mode, crossings, length: voice.length })
+      // Crossings of zero would follow the strongest harmonic, not the pitch.
+      const heard = trackPitch(wave.slice(22050, 66150), sampleRate).slice(10, -10)
+      const pitch = heard.reduce((sum, frame) => sum + frame.pitch, 0) / heard.length
+      result.push({ mode, hz: 440 * 2 ** ((pitch - 69) / 12), length: voice.length })
     }
-    const slower = await prepareVocal(take, "natural", 90)
+    const { audio: slower } = await sing("natural", 90)
     return { result, slower: slower.duration, original: samples[90] }
   })
   console.log(info)
   expect(info.slower).toBeCloseTo((4 * 60) / 90, 4)
   for (const item of info.result) expect(item.length).toBe(88200)
-  expect(info.result[0].crossings).toBeCloseTo(170, -1)
-  expect(info.result[1].crossings).toBeCloseTo(340, -1)
-  expect(info.result[2].crossings).toBeCloseTo(85, -1)
+  // The take sits between two notes. Every sound but the original is tuned.
+  const [original, natural, bright, deep] = info.result.map((item) => item.hz)
+  expect(original).toBeCloseTo(170, -1)
+  expect(Math.min(Math.abs(natural - 174.6), Math.abs(natural - 164.8))).toBeLessThan(2.5)
+  expect(Math.abs(bright - 2 * natural)).toBeLessThan(6)
+  expect(Math.abs(deep - natural / 2)).toBeLessThan(3)
   expect(info.original).toBeCloseTo(
     0.3 * Math.sin((90 * 2 * Math.PI * 170) / 44100) + 0.1 * Math.sin((90 * 2 * Math.PI * 340) / 44100),
     5,
@@ -350,10 +358,16 @@ test("il bounce parallelo coincide con il grafo dal vivo ed è condiviso solo pe
     const { lapEvents, loadSynth, send } = await import("/src/audio/instruments.ts")
     const { score } = await import("/src/music/score.ts")
     const { loopBeats, secondsPerBeat, session, setTrack, trackIds } = await import("/src/music/session.ts")
-    const song = session(true)
+    const { loopVoice, prepareVocal, vocalLevel } = await import("/src/audio/vocal.ts")
+    const song = setTrack(session(true), "vocal", { enabled: true })
     song.style = "House"
     const step = secondsPerBeat(song)
     const rate = 44100
+    // Half a lap of singing, so that the backing also has to come back up.
+    const samples = Float32Array.from({ length: Math.round(16 * step * rate) }, (_, i) =>
+      i < 8 * step * rate ? 0.2 * Math.sin((i * 2 * Math.PI * 215) / rate) : 0,
+    )
+    const take = { samples, sampleRate: rate, bpm: song.bpm, beats: 16 }
     const period = loopBeats(song) * step * rate
     const frames = Math.round(period)
     // The whole arrangement in one context, exactly as it plays.
@@ -372,9 +386,14 @@ test("il bounce parallelo coincide con il grafo dal vivo ed è condiviso solo pe
       control?.connect(mixer.sidechain)
       send({ input, control }, module, lapEvents(song, id, part[id], 0, 0, rate), step, period, fail)
     }
+    const voice = await prepareVocal(take, song)
+    const input = ctx.createGain()
+    input.gain.value = vocalLevel(song)
+    loopVoice(ctx, voice.audio, song, 0, 0).connect(input).connect(mixer.strip("vocal").input)
+    loopVoice(ctx, voice.key, song, 0, 0).connect(mixer.voice)
     const live = await ctx.startRendering()
     const first = frames + Math.floor(rate * 0.006) * 2
-    const bounce = await renderLoop({ song })
+    const bounce = await renderLoop({ song, take })
     let error = 0,
       energy = 0
     for (let ear = 0; ear < 2; ear++) {
@@ -385,8 +404,8 @@ test("il bounce parallelo coincide con il grafo dal vivo ed è condiviso solo pe
         energy += a[i] ** 2
       }
     }
-    const again = (await renderLoop({ song })) === bounce
-    const edited = await renderLoop({ song: setTrack(song, "bass", { volume: 0.2 }) })
+    const again = (await renderLoop({ song, take })) === bounce
+    const edited = await renderLoop({ song: setTrack(song, "bass", { volume: 0.2 }), take })
     const changed = edited.getChannelData(0).some((x, i) => Math.abs(x - bounce.getChannelData(0)[i]) > 0.01)
     return { length: bounce.length === frames, residual: 10 * Math.log10(error / energy), again, changed }
   })
