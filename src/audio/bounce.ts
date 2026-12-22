@@ -17,6 +17,7 @@ import {
   duckDepth,
   sendLevels,
   reverbSeconds,
+  voiceDepth,
 } from "./mixer.ts"
 import { compileSynth, lapEvents } from "./instruments.ts"
 import type { KernelJob } from "./kernel.worker.ts"
@@ -101,9 +102,10 @@ async function bounce({ song, take }: Project) {
   }
   const heard = trackIds.filter((id) => audible(song, id))
   const stems = new Map(heard.map((id) => [id, synthesize(id)]))
+  const singer = take && heard.includes("vocal") ? prepareVocal(take, song) : undefined
   const strips = heard.map(async (id) => {
-    const isVoice = id === "vocal" && take
-    const voice = isVoice && (await prepareVocal(take, song.tracks.vocal.instrument, song.bpm))
+    const performance = await singer
+    const voice = id === "vocal" && performance
     const [stem] = (await stems.get(id)) ?? []
     const [, pump] = (await stems.get("drums")) ?? []
     if (!stem && !voice) return
@@ -111,9 +113,12 @@ async function bounce({ song, take }: Project) {
       const sidechain = ctx.createGain()
       sidechain.gain.value = duckDepth(song)
       if (pump) clip(ctx, pump).connect(sidechain)
-      const { input, output } = createStrip(ctx, id, song, sidechain)
+      const key = ctx.createGain()
+      key.gain.value = voiceDepth(song)
+      if (performance) loopVoice(ctx, performance.key, song, 0, 0).connect(key)
+      const { input, output } = createStrip(ctx, id, song, sidechain, key)
       if (voice) input.gain.value = vocalLevel(song)
-      const source = voice ? loopVoice(ctx, voice, song, 0, 0) : clip(ctx, stem)
+      const source = voice ? loopVoice(ctx, voice.audio, song, 0, 0) : clip(ctx, stem)
       source.connect(input)
       output.connect(ctx.destination)
     })

@@ -127,7 +127,7 @@ export type Bus = {
   input: GainNode
   source?: AudioWorkletNode
   control?: GainNode
-  vocal?: AudioBufferSourceNode
+  clips?: AudioBufferSourceNode[]
 }
 
 export function send(
@@ -157,8 +157,10 @@ export function disposeBus(bus: Bus) {
     bus.source.disconnect()
     bus.source.port.close()
   }
-  bus.vocal?.stop()
-  bus.vocal?.disconnect()
+  for (const clip of bus.clips ?? []) {
+    clip.stop()
+    clip.disconnect()
+  }
   bus.control?.disconnect()
   bus.input.disconnect()
 }

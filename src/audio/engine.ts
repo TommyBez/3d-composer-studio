@@ -14,7 +14,7 @@ import { auditionNotes, score, type Score } from "../music/score.ts"
 import { mod } from "../music/theory.ts"
 import { createMixer, tailSeconds } from "./mixer.ts"
 import { lapEvents, loadSynth, send, disposeBus, type Bus } from "./instruments.ts"
-import { loopVoice, prepareVocal, vocalLevel } from "./vocal.ts"
+import { loopVoice, prepareVocal, vocalLevel, voiceKey, type Voice } from "./vocal.ts"
 
 export { renderLoop } from "./bounce.ts"
 
@@ -28,16 +28,19 @@ function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fa
     notes: Score[TrackId],
     from: number,
     time: number,
-    voice?: AudioBuffer,
+    voice?: Voice,
     once = false,
   ) {
     const bus: Bus = { input: ctx.createGain() }
     bus.input.connect(mixer.strip(id).input)
     if (id === "vocal") {
       if (voice) {
-        bus.vocal = loopVoice(ctx, voice, song, from, time)
+        const [clip, key] = [voice.audio, voice.key].map((audio) => loopVoice(ctx, audio, song, from, time))
+        bus.clips = [clip, key]
         bus.input.gain.value = vocalLevel(song)
-        bus.vocal.connect(bus.input)
+        clip.connect(bus.input)
+        bus.control = ctx.createGain()
+        key.connect(bus.control).connect(mixer.voice)
       }
       return bus
     }
@@ -105,7 +108,7 @@ export class Engine {
   private loading?: Promise<void>
   private project: Project
   private generation: Partial<Record<TrackId, Bus>> = {}
-  private voice?: AudioBuffer
+  private voice?: Voice
   private voiceRevision = 0
   private preparingVoice?: Promise<void>
   private epoch = 0
@@ -344,11 +347,7 @@ export class Engine {
           }
         }
     }
-    if (
-      old.take !== next.take ||
-      old.song.tracks.vocal.instrument !== song.tracks.vocal.instrument ||
-      old.song.bpm !== song.bpm
-    ) {
+    if (old.take !== next.take || voiceKey(old.song) !== voiceKey(song)) {
       const revision = ++this.voiceRevision
       if (old.take !== next.take) {
         this.voice = undefined
@@ -356,10 +355,10 @@ export class Engine {
       }
       this.preparingVoice = undefined
       if (next.take) {
-        this.preparingVoice = prepareVocal(next.take, song.tracks.vocal.instrument, song.bpm)
-          .then((buffer) => {
+        this.preparingVoice = prepareVocal(next.take, song)
+          .then((voice) => {
             if (revision !== this.voiceRevision) return
-            this.voice = buffer
+            this.voice = voice
             if (this.playing) {
               this.resetTrack("vocal", this.position + 0.05)
             }
