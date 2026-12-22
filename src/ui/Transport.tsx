@@ -34,7 +34,7 @@ export const Transport = memo(function Transport({ studio: s, active, show }: Co
     <div className="transport glass group">
       <IconButton
         icon={SkipBack}
-        label="Torna all’inizio · Home"
+        label="Back to start · Home"
         disabled={locked}
         onClick={() => s.engine.seek()}
         size={16}
@@ -43,13 +43,13 @@ export const Transport = memo(function Transport({ studio: s, active, show }: Co
         className="primary play"
         icon={locked ? Square : playing ? Pause : Play}
         size={17}
-        label={locked ? "Termina registrazione" : playing ? "Pausa · Spazio" : "Riproduci · Spazio"}
+        label={locked ? "Finish recording" : playing ? "Pause · Space" : "Play · Space"}
         onClick={s.toggle}
       />
       <button
         className={"tempo-toggle" + (active === "transport" ? " selected" : "")}
         onClick={() => show("transport")}
-        aria-label="Tempo, accordi e stile"
+        aria-label="Tempo, chords and style"
         aria-expanded={active === "transport"}
       >
         <span className="bpm">
@@ -97,7 +97,7 @@ export function TransportSheet({ studio: s, show }: Controls) {
       .split(/[\s,|·]+/)
       .map(parseChord)
     if (symbols.length > 8 || !symbols.length || !symbols.every((c) => c !== null)) {
-      setError("Usa da 1 a 8 accordi, per esempio Am7 D7 Gmaj7 C.")
+      setError("Use 1 to 8 chords, for example Am7 D7 Gmaj7 C.")
       return
     }
     s.edit({ progression: symbols.map((c) => c.name) })
@@ -108,10 +108,10 @@ export function TransportSheet({ studio: s, show }: Controls) {
   const key = keyName(song.progression[0])
   const minor = key.endsWith("m")
   return (
-    <Sheet title="Tempo e armonia" show={show} className="timing">
+    <Sheet title="Tempo and harmony" show={show} className="timing">
       <fieldset disabled={locked}>
         <div className="tempo-edit">
-          <IconButton icon={Minus} label="Rallenta" onClick={() => tempo(song.bpm - 1)} />
+          <IconButton icon={Minus} label="Slower" onClick={() => tempo(song.bpm - 1)} />
           <label>
             <input
               aria-label="BPM"
@@ -127,7 +127,7 @@ export function TransportSheet({ studio: s, show }: Controls) {
             />{" "}
             BPM
           </label>
-          <IconButton icon={Plus} label="Accelera" onClick={() => tempo(song.bpm + 1)} />
+          <IconButton icon={Plus} label="Faster" onClick={() => tempo(song.bpm + 1)} />
           <button className="soft-action" onClick={tap}>
             <TimerReset size={15} /> Tap
           </button>
@@ -135,7 +135,7 @@ export function TransportSheet({ studio: s, show }: Controls) {
         <Range label="Tempo" min={55} max={200} value={song.bpm} change={tempo} />
         <div className="columns">
           <label>
-            Stile
+            Style
             <select
               value={song.style}
               onChange={(e) => s.edit({ style: e.target.value as typeof song.style })}
@@ -146,7 +146,7 @@ export function TransportSheet({ studio: s, show }: Controls) {
             </select>
           </label>
           <label>
-            Tonalità
+            Key
             <select
               value={key}
               onChange={(e) => {
@@ -171,7 +171,7 @@ export function TransportSheet({ studio: s, show }: Controls) {
         />
         <form className="chord-form" onSubmit={apply}>
           <label htmlFor="chords">
-            Accordi <small>Uno per battuta</small>
+            Chords <small>One per bar</small>
           </label>
           <div>
             <input
@@ -181,7 +181,7 @@ export function TransportSheet({ studio: s, show }: Controls) {
               value={chords}
               onChange={(e) => setChords(e.currentTarget.value)}
             />
-            <IconButton type="submit" className="primary" icon={Check} label="Applica accordi" />
+            <IconButton type="submit" className="primary" icon={Check} label="Apply chords" />
           </div>
           {error && <small role="alert">{error}</small>}
         </form>

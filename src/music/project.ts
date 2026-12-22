@@ -89,7 +89,7 @@ function validateTake(take: Take) {
     Math.abs(take.samples.length - (take.sampleRate * take.beats * 60) / take.bpm) > 1 ||
     !take.samples.every((x) => Number.isFinite(x) && Math.abs(x) <= 1)
   ) {
-    throw new Error("Registrazione non valida.")
+    throw new Error("Invalid recording.")
   }
   return take
 }
@@ -108,9 +108,9 @@ export function projectText({ song, take }: Project) {
 }
 
 export function parseProject(text: string): Project {
-  if (text.length > 20_000_000) throw new Error("File troppo grande.")
+  if (text.length > 20_000_000) throw new Error("The file is too large.")
   const data = JSON.parse(text)
-  if (data?.format !== "helium-1") throw new Error("Formato progetto non riconosciuto.")
+  if (data?.format !== "helium-1") throw new Error("Unrecognized project format.")
   const song: Song = songSchema.parse(data.song)
   if (!data.vocal) return { song }
   const info = header.parse(data.vocal)
@@ -185,7 +185,7 @@ export async function loadProject() {
         const song = songSchema.parse(data.song)
         // Projects saved by earlier versions carry the take inside.
         const saved = data.takeId ? recording.result : data.take
-        if (data.takeId && !saved) throw new Error("Registrazione non valida.")
+        if (data.takeId && !saved) throw new Error("Invalid recording.")
         const take = saved ? validateTake(saved) : undefined
         if (take && data.takeId) takeIds.set(take, data.takeId)
         resolve({ song, take })

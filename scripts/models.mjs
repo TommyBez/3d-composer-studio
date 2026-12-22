@@ -18,7 +18,7 @@ async function verified(file, model) {
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(models)
 await mkdir(".models", { recursive: true })
 for (const name of names) {
-  if (!Object.hasOwn(models, name)) throw new Error("Scegli speech o composer.")
+  if (!Object.hasOwn(models, name)) throw new Error("Choose speech or composer.")
   const model = models[name]
   const target = modelPath(name)
   if (!(await verified(target, model))) {
@@ -45,9 +45,9 @@ for (const name of names) {
     )
     if (!(await verified(temp, model))) {
       await unlink(temp)
-      throw new Error("Download non valido. Riprova con pnpm models.")
+      throw new Error("Invalid download. Try again with pnpm models.")
     }
     await rename(temp, target)
   }
-  console.log("SHA-256 verificato", model.file)
+  console.log("SHA-256 verified", model.file)
 }

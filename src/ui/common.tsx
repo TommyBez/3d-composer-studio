@@ -112,7 +112,7 @@ export function Sheet({
     >
       <header>
         <h2>{title}</h2>
-        <IconButton label="Chiudi" icon={X} size={17} onClick={() => show()} />
+        <IconButton label="Close" icon={X} size={17} onClick={() => show()} />
       </header>
       <div className="contents">{children}</div>
     </section>

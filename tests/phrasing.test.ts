@@ -12,7 +12,7 @@ import { detectStrikes, pianoPattern } from "../src/voice/rhythm.ts"
 import { melody } from "./sung-input.ts"
 
 test("Vespro conserva i motivi di diversa durata e la melodia al salvataggio", () => {
-  const song = exampleSong("Vespro")
+  const song = exampleSong("Vespers")
   assert.equal(song.bpm, 116)
   assert.deepEqual(song.progression, ["Am9", "Dm9", "G13", "Cmaj9"])
   assert.equal(song.tracks.lead.notes?.length, 21)
@@ -200,7 +200,7 @@ test("le variazioni di melodia iniziano le battute su note dell'accordo e rimang
 })
 
 test("Notturno conserva gli otto accordi e passa dal piano a due mani a un quartetto", () => {
-  const full = exampleSong("Notturno")
+  const full = exampleSong("Nocturne")
   let song = full
   for (const [i, edits] of [
     ["off bass", "off drums", "off lead"],

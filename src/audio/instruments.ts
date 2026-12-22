@@ -38,7 +38,7 @@ let synth: Promise<WebAssembly.Module> | undefined
 export function compileSynth() {
   return (synth ??= fetch("/instruments.wasm")
     .then(async (response) => {
-      if (!response.ok) throw new Error("Non posso caricare il sintetizzatore.")
+      if (!response.ok) throw new Error("The synthesizer could not be loaded.")
       return WebAssembly.compile(await response.arrayBuffer())
     })
     .catch((e) => {
@@ -48,7 +48,7 @@ export function compileSynth() {
 }
 
 export async function loadSynth(ctx: BaseAudioContext) {
-  if (!ctx.audioWorklet) throw new Error("Per il sintetizzatore apri lo studio su localhost o HTTPS.")
+  if (!ctx.audioWorklet) throw new Error("To use the synthesizer, open the studio on localhost or HTTPS.")
   if (!registrations.has(ctx)) {
     const registered = ctx.audioWorklet.addModule("/synthesis.js").catch((e) => {
       registrations.delete(ctx)
@@ -77,7 +77,7 @@ export function synthEvent(
   glide: number,
 ) {
   const id = patches.indexOf(channel.instrument)
-  if (id < 0) throw new Error("Strumento non disponibile.")
+  if (id < 0) throw new Error("Instrument unavailable.")
   const key = Math.round(n.at * 960) + n.pitch * 5101 + id * 12671
   const seed = Math.imul(key ^ (key >>> 11), 1597334677) >>> 0
   return {
@@ -145,7 +145,7 @@ export function send(
     outputChannelCount: bus.control ? [2, 1] : [2],
     processorOptions: { module, events, period, step },
   })
-  node.onprocessorerror = () => fail("Sintetizzatore interrotto. Ferma e riavvia la riproduzione.")
+  node.onprocessorerror = () => fail("The synthesizer stopped. Stop and restart playback.")
   node.connect(bus.input)
   if (bus.control) node.connect(bus.control, 1, 0)
   bus.source = node

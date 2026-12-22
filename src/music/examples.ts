@@ -2,7 +2,7 @@ import { applyEdits } from "./edits.ts"
 import { session } from "./session.ts"
 
 const scores = {
-  Vespro: [
+  Vespers: [
     [
       "bpm 116",
       "chords Am9 Dm9 G13 Cmaj9",
@@ -39,7 +39,7 @@ const scores = {
         "48:74:2@92 50:72:2@96 52:74:2@88 54:72:2@90 56:71:4@100 60:72:4@106",
     ],
   ],
-  Notturno: [
+  Nocturne: [
     [
       "bpm 92",
       "chords Fm9 Dbmaj9 Bbm9 C7b9 Fm9 Abmaj7 Gm7b5 C7alt",

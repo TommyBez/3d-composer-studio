@@ -37,7 +37,7 @@ import { pianoPattern } from "./voice/rhythm.ts"
 import { quantize, type MelodyTrack } from "./voice/melody.ts"
 import { analysePhrase, evidence, type Articulation } from "./voice/analysis.ts"
 import { providerName, isCloudModel, type Provider } from "./music/models.ts"
-import { noteName } from "./music/theory.ts"
+import { noteName, plural } from "./music/theory.ts"
 
 export type LogEntry = {
   text: string
@@ -65,7 +65,7 @@ function download(blob: Blob, name: string) {
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : "Operazione non riuscita."
+  return error instanceof Error ? error.message : "The operation failed."
 }
 
 export class Studio {
@@ -182,7 +182,7 @@ export class Studio {
     clearTimeout(this.toSave)
     this.toSave = undefined
     saveProject(this.project).catch(() =>
-      this.error("Salvataggio locale non disponibile. Scarica il progetto per conservarlo."),
+      this.error("Local saving is unavailable. Download the project to keep it."),
     )
   }
   private update(next: Project) {
@@ -194,7 +194,7 @@ export class Studio {
   }
   commit(next: Project, mergeKey?: string) {
     if (this.locked) {
-      this.error("Termina la registrazione prima di modificare il brano.")
+      this.error("Finish recording before changing the song.")
       return
     }
     const now = performance.now()
@@ -217,7 +217,7 @@ export class Studio {
   }
   removeTake() {
     this.commit({ song: setTrack(this.song, "vocal", { enabled: false }) })
-    this.notify("Registrazione rimossa")
+    this.notify("Recording removed")
   }
   undo = (redo = false) => {
     if (this.locked) return
@@ -229,7 +229,7 @@ export class Studio {
     to.push(this.project)
     this.lastEdit = undefined
     this.update(target)
-    this.notify(redo ? "Modifica ripristinata" : "Modifica annullata")
+    this.notify(redo ? "Change restored" : "Change undone")
   }
   private replaceProject(project: Project) {
     this.recorder.cancel()
@@ -240,7 +240,7 @@ export class Studio {
   }
   newSession = () => {
     this.replaceProject({ song: session() })
-    this.notify("Nuova sessione", "Aggiungi il primo strumento con la voce o il mixer.")
+    this.notify("New session", "Add the first instrument with your voice or the mixer.")
   }
   example = (name: ExampleName = "Disco") => {
     this.replaceProject({ song: exampleSong(name) })
@@ -252,7 +252,7 @@ export class Studio {
     try {
       await this.engine.play()
     } catch {
-      this.error("Audio non disponibile. Controlla l’uscita e riprova.")
+      this.error("Audio is unavailable. Check the output and try again.")
     }
   }
   toggle = () => {
@@ -263,10 +263,8 @@ export class Studio {
     if (this.playing) this.engine.pause()
     else if (!this.hasSound)
       this.notify(
-        this.isNew ? "Sessione vuota" : "Nessuna traccia udibile",
-        this.isNew
-          ? "Prova «aggiungi degli accordi disco»."
-          : "Attiva una traccia con il mixer o con la voce.",
+        this.isNew ? "Empty session" : "No audible tracks",
+        this.isNew ? "Try “add some disco chords”." : "Turn on a track with the mixer or your voice.",
       )
     else void this.play()
   }
@@ -338,7 +336,7 @@ export class Studio {
     if (!this.models.speech && !this.recorder.listening) {
       this.models = await modelStatus()
       if (!this.models.speech) {
-        this.error("Per i comandi vocali installa Whisper con pnpm models speech.")
+        this.error("To use voice commands, install Whisper with pnpm models speech.")
         return
       }
     }
@@ -414,7 +412,7 @@ export class Studio {
     signal: AbortSignal,
     heard?: Promise<Transcript>,
   ) {
-    this.working = "Trascrivo…"
+    this.working = "Transcribing…"
     this.changed()
     const [transcript, { notes, strikes }] = await Promise.all([
       heard?.catch(() => recognize(samples, rate, this.language, signal)) ??
@@ -443,13 +441,13 @@ export class Studio {
     const trace = {
       state,
       provider,
-      text: raw || "Frase canticchiata",
+      text: raw || "Hummed phrase",
       source,
       transcript,
       audioSeconds,
     } as const
     const startedPlaying = this.playing
-    this.working = providerName(provider) + " sta componendo…"
+    this.working = providerName(provider) + " is composing…"
     this.changed()
     let inference: Inference
     try {
@@ -465,7 +463,7 @@ export class Studio {
     const error = scoreError(result)
     if (error) {
       this.log({ ...entry, changes: [], error })
-      this.notify(error, "Brano invariato · Vedi attività", true)
+      this.notify(error, "Song unchanged · See activity", true)
       return
     }
     if (labels.length) {
@@ -473,7 +471,7 @@ export class Studio {
       this.commit({ ...this.project, song: result.song })
     }
     if (control) labels.push(control)
-    if (capture) labels.push("Registrazione · " + tracks[capture].name)
+    if (capture) labels.push("Recording · " + tracks[capture].name)
     if (phrase && hum) {
       const detected = phrase.notes
       const start = detected[0]?.start ?? 0
@@ -484,10 +482,10 @@ export class Studio {
         hum,
       )
       if (pattern) {
-        labels.push("Piano · " + pattern.strokes.length + " accordi")
+        labels.push("Piano · " + plural(pattern.strokes.length, "chord"))
         this.insertPiano(pattern)
       } else if (notes.length) {
-        labels.push(tracks[hum].name + " · " + notes.length + " note")
+        labels.push(tracks[hum].name + " · " + plural(notes.length, "note"))
         this.insertMelody(hum, notes)
       } else result.rejected.push("hum " + hum)
     }
@@ -495,7 +493,7 @@ export class Studio {
     if (labels.length) {
       const count = result.rejected.length
       const detail = count
-        ? (count === 1 ? "Una modifica scartata" : "Modifiche scartate · " + count) + " · Vedi attività"
+        ? (count === 1 ? "One change rejected" : count + " changes rejected") + " · See activity"
         : phrase
           ? entry.text
           : undefined
@@ -506,7 +504,7 @@ export class Studio {
       await this.recorder.begin(capture, phrase?.endAt)
       return
     }
-    if (result.needsVoice) this.notify("Manca la voce", "Registra o importa una voce per sentire l’effetto.")
+    if (result.needsVoice) this.notify("No voice yet", "Record or import a voice to hear the effect.")
     if (control) {
       this.control(control)
       return
@@ -514,10 +512,10 @@ export class Studio {
     if (!labels.length) {
       if (!phrase || result.rejected.length)
         this.notify(
-          "Nessuna modifica",
+          "No changes",
           result.rejected.length
-            ? "La risposta contiene istruzioni non valide."
-            : "Prova a indicare uno strumento o a descrivere un ritmo.",
+            ? "The response contains invalid instructions."
+            : "Try naming an instrument or describing a rhythm.",
         )
       return
     }
@@ -547,34 +545,31 @@ export class Studio {
 
   private insertPiano = (pattern: PianoPattern) => {
     this.track("piano", { enabled: true, pattern, octave: 0 })
-    const detail =
-      pattern.strokes.length +
-      " accordi · " +
-      (pattern.period === 4 ? "1 battuta" : pattern.period / 4 + " battute")
-    this.log({ text: "Ritmo · Piano", changes: [detail], source: "record" })
+    const detail = plural(pattern.strokes.length, "chord") + " · " + plural(pattern.period / 4, "bar")
+    this.log({ text: "Rhythm · Piano", changes: [detail], source: "record" })
     this.notify("Piano", detail)
     if (!this.playing) void this.play()
   }
   private insertMelody = (target: MelodyTrack, notes: Note[]) => {
     this.track(target, { enabled: true, notes, octave: 0 })
     const labels = notes.map((n) => noteName(n.pitch))
-    this.log({ text: "Canto · " + tracks[target].name, changes: labels, source: "record" })
-    this.notify(tracks[target].name + " · " + notes.length + " note", labels.slice(0, 12).join("  "))
+    this.log({ text: "Singing · " + tracks[target].name, changes: labels, source: "record" })
+    this.notify(tracks[target].name + " · " + plural(notes.length, "note"), labels.slice(0, 12).join("  "))
     if (!this.playing) void this.play()
   }
   private insertTake = (take: Take) => {
     const song = setTrack(this.song, "vocal", { enabled: true })
     this.commit({ take, song })
     this.last = "vocal"
-    this.log({ text: "Registrazione", changes: ["Loop vocale"], source: "record" })
-    this.notify("Voce registrata")
+    this.log({ text: "Recording", changes: ["Vocal loop"], source: "record" })
+    this.notify("Voice recorded")
     if (!this.playing) void this.play()
   }
   async openFile(file: File, target?: CaptureTarget) {
     try {
       if (this.locked) return
       if (target) {
-        if (file.size > 60_000_000) throw new Error("Scegli un file audio più breve.")
+        if (file.size > 60_000_000) throw new Error("Choose a shorter audio file.")
         const context = await this.engine.unlock()
         const audio = await context.decodeAudioData(await file.arrayBuffer())
         const mono = new Float32Array(
@@ -589,13 +584,11 @@ export class Studio {
         if (file.size > 20_000_000) throw new Error()
         const project = parseProject(await file.text())
         this.replaceProject(project)
-        this.notify("Progetto aperto", file.name)
+        this.notify("Project opened", file.name)
       }
     } catch {
       this.error(
-        target
-          ? "Non riesco a leggere questo audio. Usa un file WAV o MP3."
-          : "Scegli un progetto .helium valido.",
+        target ? "This audio could not be read. Use a WAV or MP3 file." : "Choose a valid .helium project.",
       )
     }
   }

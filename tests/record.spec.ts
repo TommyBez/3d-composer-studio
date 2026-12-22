@@ -6,9 +6,9 @@ import { parseProject } from "../src/music/project.ts"
 
 async function save(page: Page) {
   await page.mouse.move(70, 50)
-  await page.getByRole("button", { name: "Menu progetto" }).click()
+  await page.getByRole("button", { name: "Project menu" }).click()
   const file = page.waitForEvent("download")
-  await page.getByRole("button", { name: /^Salva progetto/ }).click()
+  await page.getByRole("button", { name: /^Save project/ }).click()
   return parseProject(await readFile(await (await file).path(), "utf8"))
 }
 
@@ -26,18 +26,18 @@ test("lo stesso audio importato diventa note espressive o una presa vocale solo 
   await page.goto("/")
   const samples = melody(48000)
   const buffer = Buffer.from(encodeWav([samples], 48000))
-  for (const name of ["Melodia", "Voce"]) {
-    await page.getByRole("button", { name: "Registra o importa" }).click()
-    await page.getByRole("button", { name: "Importa un file audio" }).click()
+  for (const name of ["Melody", "Voice"]) {
+    await page.getByRole("button", { name: "Record or import" }).click()
+    await page.getByRole("button", { name: "Import an audio file" }).click()
     await page
-      .getByLabel("Importa " + name, { exact: true })
+      .getByLabel("Import " + name, { exact: true })
       .setInputFiles({ name: "intonazione.wav", mimeType: "audio/wav", buffer })
-    await expect(page.getByText(name === "Melodia" ? "Melodia · 12 note" : "Voce registrata")).toBeVisible()
+    await expect(page.getByText(name === "Melody" ? "Melody · 12 notes" : "Voice recorded")).toBeVisible()
     const project = await save(page)
     const lead = project.song.tracks.lead.notes!
     expect(lead.map((n) => n.pitch)).toEqual(pitches.map((p) => p + 12))
     expect(lead.every((n) => n.expression && n.expression.length > 3)).toBe(true)
-    if (name === "Voce") {
+    if (name === "Voice") {
       expect(project.take?.beats).toBe(16)
       expect(project.take?.samples.length).toBe(8 * project.take!.sampleRate)
       expect(project.take!.samples.some((x) => Math.abs(x) > 0.5)).toBe(true)
@@ -46,7 +46,7 @@ test("lo stesso audio importato diventa note espressive o una presa vocale solo 
       expect(project.song.tracks.vocal.enabled).toBe(false)
     }
   }
-  await page.getByRole("button", { name: "Annulla modifica" }).click()
+  await page.getByRole("button", { name: "Undo" }).click()
   expect((await save(page)).take).toBeUndefined()
   expect(sent).toEqual([])
 })
@@ -97,22 +97,22 @@ test("dal microfono iniettato al loop, il conteggio si conclude e il microfono v
   })
   await page.goto("/")
   await expect(page.locator("html")).not.toHaveAttribute("data-track", "live")
-  await page.getByLabel("Tempo, accordi e stile").click()
+  await page.getByLabel("Tempo, chords and style").click()
   await page.locator("#chords").fill("Am")
-  await page.getByRole("button", { name: "Applica accordi" }).click()
+  await page.getByRole("button", { name: "Apply chords" }).click()
   await page.keyboard.press("h")
-  await expect(page.locator(".countdown")).toContainText("Inizio fra")
+  await expect(page.locator(".countdown")).toContainText("Starting in")
   await expect(page.locator("html")).toHaveAttribute("data-track", "live")
   await expect(page.locator(".recording")).toHaveCount(0, { timeout: 8500 })
   await expect(page.locator("html")).toHaveAttribute("data-track", "ended")
-  await expect(page.locator(".notice")).toContainText("Melodia")
+  await expect(page.locator(".notice")).toContainText("Melody")
   const project = await save(page)
   expect(project.take).toBeUndefined()
   const notes = project.song.tracks.lead.notes!
   expect(notes.map((note) => note.pitch % 12)).toEqual([9, 0, 4, 2])
   await page.keyboard.press("v")
   await expect(page.locator(".recording")).toBeVisible()
-  await page.getByRole("button", { name: "Scarta registrazione" }).click()
+  await page.getByRole("button", { name: "Discard recording" }).click()
   await expect(page.locator("html")).toHaveAttribute("data-track", "ended")
   expect((await save(page)).take).toBeUndefined()
   expect(unexpected).toEqual([])
@@ -128,9 +128,9 @@ test("un rifiuto del microfono lascia disponibili i controlli manuali", async ({
   })
   await page.goto("/")
   await page.keyboard.press("h")
-  await expect(page.getByRole("alert")).toContainText("Microfono bloccato")
-  await page.getByRole("button", { name: "Ascolta la demo" }).click()
-  await expect(page.getByRole("button", { name: "Pausa · Spazio" })).toBeVisible()
+  await expect(page.getByRole("alert")).toContainText("Microphone blocked")
+  await page.getByRole("button", { name: "Play the demo" }).click()
+  await expect(page.getByRole("button", { name: "Pause · Space" })).toBeVisible()
 })
 
 test("una pausa a metà comando non applica la prima metà e la frase completa modifica il brano una volta", async ({
@@ -183,7 +183,7 @@ test("una pausa a metà comando non applica la prima metà e la frase completa m
   await page.keyboard.press("Escape")
   await page.mouse.move(70, 50)
   await expect(page.locator(".bpm")).toContainText("122")
-  await page.getByRole("button", { name: "Annulla modifica" }).click()
+  await page.getByRole("button", { name: "Undo" }).click()
   await expect(page.locator(".bpm")).toContainText("120")
-  await expect(page.getByRole("button", { name: "Annulla modifica" })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled()
 })

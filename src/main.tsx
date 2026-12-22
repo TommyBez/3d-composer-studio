@@ -15,7 +15,7 @@ const previous = await loadProject().catch(() => {
 const studio = new Studio(previous)
 const root = createRoot(document.getElementById("root")!)
 root.render(<App studio={studio} />)
-if (invalid) studio.error("Non ho potuto caricare il progetto salvato.")
+if (invalid) studio.error("The saved project could not be loaded.")
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
     root.unmount()

@@ -45,7 +45,7 @@ export async function cloudCompose(
   state: string,
   signal?: AbortSignal,
 ) {
-  if (!key) throw new GatewayError(503, "Configura AI_GATEWAY_API_KEY sul server o scegli il modello locale.")
+  if (!key) throw new GatewayError(503, "Set AI_GATEWAY_API_KEY on the server or choose the local model.")
   const start = performance.now()
   const response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
     method: "POST",
@@ -60,21 +60,18 @@ export async function cloudCompose(
     throw new GatewayError(
       status,
       status === 401 || status === 403
-        ? "La chiave AI non è valida, è scaduta o non ha accesso al modello."
+        ? "The AI key is invalid, has expired or has no access to the model."
         : status === 402
-          ? "Credito o budget esaurito. Puoi scegliere il modello locale."
+          ? "Credit or budget exhausted. You can choose the local model."
           : status === 429
-            ? "Limite di richieste raggiunto. Riprova tra poco."
-            : "Il gateway non ha elaborato la richiesta (" + status + ").",
+            ? "Request limit reached. Try again shortly."
+            : "The gateway did not process the request (" + status + ").",
     )
   }
   const reply = await response.json()
   const choice = reply.choices?.[0]
   if (choice?.finish_reason !== "stop" || typeof choice.message?.content !== "string") {
-    throw new GatewayError(
-      502,
-      "Il modello non ha completato la risposta. Prova con una richiesta più breve.",
-    )
+    throw new GatewayError(502, "The model did not complete its response. Try a shorter request.")
   }
   const edits = parseCommands(JSON.parse(choice.message.content).edits)
   return {

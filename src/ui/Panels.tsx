@@ -33,10 +33,10 @@ export const Panels = memo(function Panels(props: Controls) {
   switch (active) {
     case "project":
       return (
-        <Sheet title="Sessione" show={show} className="projects">
+        <Sheet title="Session" show={show} className="projects">
           <Item
             icon={FilePlus2}
-            title="Nuovo brano"
+            title="New song"
             onClick={() => {
               s.newSession()
               show()
@@ -44,14 +44,14 @@ export const Panels = memo(function Panels(props: Controls) {
           />
           <Item
             icon={ListMusic}
-            title="Brani di esempio"
-            detail="Disco · Vespro · Notturno"
+            title="Example songs"
+            detail="Disco · Vespers · Nocturne"
             onClick={() => show("examples")}
           />
           <label className="menu-item">
             <FolderOpen size={18} />
             <span>
-              <b>Apri progetto</b>
+              <b>Open project</b>
             </span>
             <input
               type="file"
@@ -68,25 +68,25 @@ export const Panels = memo(function Panels(props: Controls) {
           </label>
           <Item
             icon={FileDown}
-            title="Salva progetto"
-            detail="Tracce e registrazione · .helium"
+            title="Save project"
+            detail="Tracks and recording · .helium"
             onClick={() => {
               void s.export("project")
               show()
             }}
           />
           <hr />
-          <Item icon={Settings2} title="Modello e lingua" onClick={() => show("models")} />
-          <Item icon={CircleHelp} title="Guida e scorciatoie" onClick={() => show("help")} />
+          <Item icon={Settings2} title="Model and language" onClick={() => show("models")} />
+          <Item icon={CircleHelp} title="Help and shortcuts" onClick={() => show("help")} />
         </Sheet>
       )
     case "examples":
       return (
-        <Sheet title="Brani di esempio" show={show} className="projects">
+        <Sheet title="Example songs" show={show} className="projects">
           <Item
             icon={Play}
             title="Disco"
-            detail="122 BPM · Organo e house piano"
+            detail="122 BPM · Organ and house piano"
             onClick={() => {
               s.example()
               show()
@@ -94,19 +94,19 @@ export const Panels = memo(function Panels(props: Controls) {
           />
           <Item
             icon={Play}
-            title="Vespro"
-            detail="116 BPM · Piano elettrico e synth"
+            title="Vespers"
+            detail="116 BPM · Electric piano and synth"
             onClick={() => {
-              s.example("Vespro")
+              s.example("Vespers")
               show()
             }}
           />
           <Item
             icon={Play}
-            title="Notturno"
-            detail="92 BPM · Pianoforte e flauto"
+            title="Nocturne"
+            detail="92 BPM · Piano and flute"
             onClick={() => {
-              s.example("Notturno")
+              s.example("Nocturne")
               show()
             }}
           />
@@ -142,12 +142,12 @@ function Downloads({ studio: s, show }: Controls) {
     seconds: loopSeconds(s),
   }))
   return (
-    <Sheet title="Esporta" show={show} className="downloads">
+    <Sheet title="Export" show={show} className="downloads">
       <Item
         icon={Video}
-        title="Video con audio"
+        title="Video with audio"
         disabled={exporting || !hasSound}
-        detail="Proiezione 1080p · Un giro completo"
+        detail="1080p projection · One full loop"
         onClick={() => {
           void s.export("video")
           show()
@@ -157,7 +157,7 @@ function Downloads({ studio: s, show }: Controls) {
         icon={FileAudio}
         title="Audio WAV"
         disabled={exporting || !hasSound}
-        detail={"Stereo · 24 bit · 44,1 kHz · " + seconds + " s"}
+        detail={"Stereo · 24-bit · 44.1 kHz · " + seconds + " s"}
         onClick={() => {
           void s.export("wav")
           show()
@@ -165,9 +165,9 @@ function Downloads({ studio: s, show }: Controls) {
       />
       <Item
         icon={ListMusic}
-        title="MIDI multitraccia"
+        title="Multitrack MIDI"
         disabled={!hasSound || exporting}
-        detail="Note, batteria e tempo"
+        detail="Notes, drums and tempo"
         onClick={() => {
           void s.export("midi")
           show()
@@ -175,9 +175,9 @@ function Downloads({ studio: s, show }: Controls) {
       />
       <Item
         icon={FileDown}
-        title="Progetto"
+        title="Project"
         disabled={exporting}
-        detail="Tracce e registrazione · .helium"
+        detail="Tracks and recording · .helium"
         onClick={() => {
           void s.export("project")
           show()
@@ -193,7 +193,7 @@ function Volume({ studio: s, show }: Controls) {
     <Sheet title="Volume" show={show} className="master">
       <div className="inline">
         <Volume2 size={16} />
-        <Range label="Volume generale" value={volume} change={(v) => s.edit({ volume: v / 100 }, "volume")} />
+        <Range label="Main volume" value={volume} change={(v) => s.edit({ volume: v / 100 }, "volume")} />
         <b>{volume}%</b>
       </div>
     </Sheet>
@@ -210,17 +210,17 @@ export function RecorderSheet({ studio: s, show }: Controls) {
     vocal: Mic,
   }
   const detail: Record<CaptureTarget, string> = {
-    lead: "Canto → note",
-    piano: "Ritmo e melodia",
-    bass: "Canto → linea di basso",
-    vocal: "Conserva la voce",
+    lead: "Singing → notes",
+    piano: "Rhythm and melody",
+    bass: "Singing → bass line",
+    vocal: "Keeps your voice",
   }
   return (
-    <Sheet title={upload ? "Importa audio" : "Registra"} show={show} className="capture">
+    <Sheet title={upload ? "Import audio" : "Record"} show={show} className="capture">
       <p>
         {upload
-          ? "Seleziona un file audio per la traccia."
-          : "Quattro battiti di preparazione, poi canta. Il loop dura " + seconds + " s."}
+          ? "Select an audio file for the track."
+          : "Four-beat count-in, then sing. Loop length: " + seconds + "\u00a0s."}
       </p>
       <div className="tile-grid">
         {[...targets].reverse().map((id) => {
@@ -240,7 +240,7 @@ export function RecorderSheet({ studio: s, show }: Controls) {
                   className="file"
                   type="file"
                   accept="audio/*"
-                  aria-label={"Importa " + tracks[id].name}
+                  aria-label={"Import " + tracks[id].name}
                   onChange={(e) => {
                     const file = e.target.files?.[0]
                     if (file) {
@@ -267,7 +267,7 @@ export function RecorderSheet({ studio: s, show }: Controls) {
       </div>
       <Item
         icon={upload ? Mic : Upload}
-        title={upload ? "Usa il microfono" : "Importa un file audio"}
+        title={upload ? "Use the microphone" : "Import an audio file"}
         onClick={() => setUpload(!upload)}
       />
     </Sheet>
@@ -276,12 +276,12 @@ export function RecorderSheet({ studio: s, show }: Controls) {
 
 function HistoryRow({ entry }: { entry: LogEntry }) {
   const { inference, transcript, changes, error } = entry
-  const time = new Date(entry.at).toLocaleTimeString("it-IT")
+  const time = new Date(entry.at).toLocaleTimeString("en-US")
   const model = entry.provider
     ? providerName(entry.provider)
     : entry.source === "record"
-      ? "Registrazione"
-      : "Comando"
+      ? "Recording"
+      : "Command"
   return (
     <details>
       <summary>
@@ -291,8 +291,8 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
           </small>
           <time>{time}</time>
         </div>
-        <b>{entry.text || "Ingresso vocale"}</b>
-        <span>{error || changes.join(" · ") || "Nessuna modifica"}</span>
+        <b>{entry.text || "Voice input"}</b>
+        <span>{error || changes.join(" · ") || "No changes"}</span>
       </summary>
       {transcript && (
         <p>
@@ -306,17 +306,17 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
           </p>
           {inference.usage && (
             <p>
-              {inference.usage.input} token in ingresso · {inference.usage.output} in uscita
+              {inference.usage.input} input tokens · {inference.usage.output} output tokens
               {typeof inference.usage.cost === "number"
                 ? " · " + inference.usage.cost.toFixed(5) + " USD"
                 : ""}
             </p>
           )}
-          <h3>Risposta del modello</h3>
+          <h3>Model response</h3>
           <pre>{JSON.stringify(inference.edits, null, 2)}</pre>
           {!!entry.rejected?.length && (
             <>
-              <h3>Modifiche scartate</h3>
+              <h3>Rejected changes</h3>
               <pre>{entry.rejected.join("\n")}</pre>
             </>
           )}
@@ -324,7 +324,7 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
       )}
       {entry.state && (
         <>
-          <h3>Contesto inviato</h3>
+          <h3>Context sent</h3>
           <pre>{entry.state}</pre>
         </>
       )}
@@ -334,9 +334,9 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
 function History({ studio: s, show }: Controls) {
   const { history } = useStudio(s, (s) => ({ history: s.history }))
   return (
-    <Sheet title="Attività" show={show} className="history">
+    <Sheet title="Activity" show={show} className="history">
       {!history.length ? (
-        <p>Qui troverai le tue richieste, le risposte del modello e le modifiche al brano.</p>
+        <p>Your requests, the model’s responses and the changes to the song will appear here.</p>
       ) : (
         history.map((entry, i) => <HistoryRow entry={entry} key={entry.at + "-" + entry.source + "-" + i} />)
       )}
@@ -348,7 +348,7 @@ function History({ studio: s, show }: Controls) {
             s.changed()
           }}
         >
-          Cancella attività
+          Clear activity
         </button>
       )}
     </Sheet>
@@ -362,29 +362,29 @@ function Models({ studio: s, show }: Controls) {
     language: s.language,
   }))
   return (
-    <Sheet title="Modello e lingua" show={show} className="models">
+    <Sheet title="Model and language" show={show} className="models">
       <label>
-        Compositore
+        Composer
         <select value={provider} onChange={(e) => s.setProvider(e.currentTarget.value as Provider)}>
           {Object.keys(cloudModels).map((key) => (
             <option key={key} value={key} disabled={!models.cloud}>
               {cloudModels[key as CloudModel]}
             </option>
           ))}
-          <option value="local">Qwen · Locale</option>
+          <option value="local">Qwen · Local</option>
         </select>
       </label>
       <p>
         {provider === "local"
           ? models.composer
             ? models.localModel
-            : "Installa il modello locale con pnpm models composer."
-          : "Il compositore riceve testo e partitura. L’audio resta sul dispositivo. Le richieste utilizzano i crediti Vercel."}
+            : "Install the local model with pnpm models composer."
+          : "The composer receives text and the score. Audio stays on your device. Requests use Vercel credits."}
       </p>
-      {!models.cloud && <p>Per i modelli cloud configura AI_GATEWAY_API_KEY sul server.</p>}
+      {!models.cloud && <p>To use cloud models, set AI_GATEWAY_API_KEY on the server.</p>}
       <hr />
       <label>
-        Lingua del microfono
+        Microphone language
         <select
           value={language}
           onChange={(e) => {
@@ -392,30 +392,30 @@ function Models({ studio: s, show }: Controls) {
             s.changed()
           }}
         >
-          <option value="auto">Automatica</option>
-          <option value="it">Italiano</option>
+          <option value="auto">Automatic</option>
+          <option value="it">Italian</option>
           <option value="en">English</option>
         </select>
       </label>
-      <p>{models.speech ? "Whisper · Trascrizione locale" : "Installa Whisper con pnpm models speech."}</p>
-      <Item icon={ListMusic} title="Vedi attività" onClick={() => show("history")} />
+      <p>{models.speech ? "Whisper · Local transcription" : "Install Whisper with pnpm models speech."}</p>
+      <Item icon={ListMusic} title="View activity" onClick={() => show("history")} />
     </Sheet>
   )
 }
 
 function Help({ studio: s, show }: Controls) {
   const hints = [
-    "Una base funk con piano elettrico e basso sincopato a 110 BPM",
-    "Dai agli accordi il suono di un organo con effetto Leslie",
-    "Scrivi una melodia di cinque note che salga e poi si fermi",
+    "A funk groove with electric piano and syncopated bass at 110 BPM",
+    "Give the chords an organ sound with a Leslie effect",
+    "Write a five-note melody that rises and then stops",
   ]
   return (
-    <Sheet title="Guida rapida" show={show} className="guide">
+    <Sheet title="Quick guide" show={show} className="guide">
       <p>
-        Premi il microfono per parlare. Per trasformare un motivo in note o registrare la voce, usa{" "}
-        <AudioLines size={14} />. In cuffia la registrazione è più pulita.
+        Press the microphone to speak. To turn a tune into notes or record your voice, use{" "}
+        <AudioLines size={14} />. Recordings are cleaner with headphones.
       </p>
-      <h3>Prova una richiesta</h3>
+      <h3>Try a request</h3>
       {hints.map((text) => (
         <button
           key={text}
@@ -429,25 +429,25 @@ function Help({ studio: s, show }: Controls) {
         </button>
       ))}
       <h3>
-        <KeyboardMusic size={14} /> Scorciatoie
+        <KeyboardMusic size={14} /> Shortcuts
       </h3>
       {[
-        ["Riproduci o metti in pausa", "Spazio"],
-        ["Comandi vocali", "M"],
-        ["Canticchia una melodia", "H"],
-        ["Registra la voce", "V"],
-        ["Proiezione", "F"],
-        ["Annulla modifica", "⌘ Z"],
-        ["Interrompi o chiudi", "Esc"],
+        ["Play or pause", "Space"],
+        ["Voice commands", "M"],
+        ["Hum a melody", "H"],
+        ["Record your voice", "V"],
+        ["Projection", "F"],
+        ["Undo", "⌘ Z"],
+        ["Stop or close", "Esc"],
       ].map(([label, key]) => (
         <div className="lined" key={key}>
           {label}
           <kbd>{key}</kbd>
         </div>
       ))}
-      <p>Il brano corrente si salva in questo browser. Scarica il progetto per riaprirlo altrove.</p>
-      <IconButton label="Torna allo studio" icon={X} onClick={() => show()}>
-        Chiudi
+      <p>The current song is saved in this browser. Download the project to open it elsewhere.</p>
+      <IconButton label="Back to the studio" icon={X} onClick={() => show()}>
+        Close
       </IconButton>
     </Sheet>
   )

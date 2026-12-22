@@ -9,7 +9,7 @@ export async function connectMic(
   onDisconnect: () => void,
 ) {
   if (!navigator.mediaDevices?.getUserMedia || !ctx.audioWorklet)
-    throw new Error("Per il microfono apri lo studio su localhost o HTTPS.")
+    throw new Error("To use the microphone, open the studio on localhost or HTTPS.")
   let ready = captureReady.get(ctx)
   if (!ready) {
     ready = ctx.audioWorklet.addModule("/capture.js")
@@ -72,7 +72,7 @@ export function prepareRecording(samples: Float32Array, rate: number) {
   let peak = 0
   for (const value of samples) peak = Math.max(peak, Math.abs(value))
   if (peak < 0.004 || intensity(samples) < 0.00065)
-    throw new Error("Non sento la voce. Avvicinati al microfono e riprova.")
+    throw new Error("No voice detected. Move closer to the microphone and try again.")
   const scale = Math.min(24, 0.81 / peak)
   const fade = Math.round(rate * 0.009)
   return samples.map((x, i) => x * scale * Math.min(1, i / fade, (samples.length - i - 1) / fade))

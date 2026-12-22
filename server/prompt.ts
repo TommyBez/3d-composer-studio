@@ -43,7 +43,7 @@ export function parseCommands(value: unknown) {
     value.length > 24 ||
     !value.every((s) => typeof s === "string" && s.length <= 950)
   ) {
-    throw new Error("Risposta musicale non valida.")
+    throw new Error("Invalid musical response.")
   }
   return value as string[]
 }

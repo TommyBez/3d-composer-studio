@@ -27,7 +27,7 @@ export function analysePhrase(samples: Float32Array, rate: number, signal: Abort
     }
     worker.onerror = () => {
       close()
-      reject(new Error("Analisi della melodia non disponibile. Riprova."))
+      reject(new Error("Melody analysis is unavailable. Try again."))
     }
     // Never detach storage used by recognition, playback or undo.
     const copy = samples.slice()

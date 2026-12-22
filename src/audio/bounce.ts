@@ -40,7 +40,7 @@ function runKernel(job: Omit<KernelJob, "script" | "rate">) {
     }
     worker.onerror = () => {
       worker.terminate()
-      reject(new Error("Sintetizzatore interrotto. Riprova l’esportazione."))
+      reject(new Error("The synthesizer stopped. Try exporting again."))
     }
     const script = new URL("/synthesis.js", location.href).href
     worker.postMessage(

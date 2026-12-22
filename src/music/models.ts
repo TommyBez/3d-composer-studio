@@ -13,7 +13,7 @@ export const cloudModels = {
 export type CloudModel = keyof typeof cloudModels
 export type Provider = "local" | CloudModel
 export function providerName(model: Provider) {
-  return model === "local" ? "Qwen · Locale" : cloudModels[model]
+  return model === "local" ? "Qwen · Local" : cloudModels[model]
 }
 export const fastModel = "meta/muse-glimmer-1.5"
 export const fullModel = "google/gemini-helium"

@@ -459,7 +459,7 @@ export function createMixer(
     outputChannelCount: [2],
     processorOptions: { module },
   })
-  ceiling.onprocessorerror = () => fail("Uscita audio interrotta. Riapri lo studio per ripristinarla.")
+  ceiling.onprocessorerror = () => fail("Audio output was interrupted. Reopen the studio to restore it.")
   sum.connect(createCompressor(ctx)).connect(master).connect(ceiling).connect(ctx.destination)
   const room = createRoom(ctx)
   room.output.connect(sum)

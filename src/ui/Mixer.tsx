@@ -30,7 +30,7 @@ import type { Studio } from "../studio.ts"
 import { IconButton, Range, Sheet, useStudio, type Controls } from "./common.tsx"
 
 type Strip = { studio: Studio; id: TrackId }
-const sends = { reverb: "Riverbero", delay: "Delay", tone: "Filtro", pan: "Pan" }
+const sends = { reverb: "Reverb", delay: "Delay", tone: "Filter", pan: "Pan" }
 const sendNames = Object.keys(sends) as (keyof typeof sends)[]
 const labels = { ...sends, ...synthesis }
 const ChannelSettings = memo(function ChannelSettings({
@@ -60,7 +60,7 @@ const ChannelSettings = memo(function ChannelSettings({
     <div className="settings">
       <div className="instrument">
         <select
-          aria-label={"Suono " + description.name}
+          aria-label={description.name + " sound"}
           value={c.instrument}
           onChange={(e) => {
             const instrument = e.target.value as Instrument
@@ -75,7 +75,7 @@ const ChannelSettings = memo(function ChannelSettings({
         </select>
         {id !== "vocal" && !c.playing && (
           <IconButton
-            label={(previewing ? "Interrompi preascolto " : "Ascolta timbro ") + description.name}
+            label={(previewing ? "Stop previewing " : "Preview ") + description.name}
             icon={previewing ? Square : Volume2}
             size={16}
             active={previewing}
@@ -95,12 +95,12 @@ const ChannelSettings = memo(function ChannelSettings({
         </div>
       )}
       {id !== "vocal" && (
-        <div className="settings-page" role="group" aria-label="Controlli strumento">
+        <div className="settings-page" role="group" aria-label="Instrument controls">
           <button aria-pressed={!design} onClick={() => setDesign(false)}>
             Mix
           </button>
           <button aria-pressed={design} onClick={() => setDesign(true)}>
-            Sintesi
+            Synthesis
           </button>
         </div>
       )}
@@ -117,7 +117,7 @@ const ChannelSettings = memo(function ChannelSettings({
                 <small>{display}</small>
               </span>
               <Range
-                label={label + " " + description.name}
+                label={description.name + " " + label.toLowerCase()}
                 color={description.color}
                 min={name === "pan" ? -100 : 0}
                 value={value}
@@ -132,12 +132,12 @@ const ChannelSettings = memo(function ChannelSettings({
         <>
           <div className="clip-controls">
             <button className="soft-action" onClick={() => setGrid(!grid)} aria-expanded={grid}>
-              <Grid2x2 size={14} /> Note
+              <Grid2x2 size={14} /> Notes
             </button>
             {design && (
               <IconButton
                 icon={RotateCcw}
-                label="Ripristina timbro"
+                label="Reset sound"
                 size={15}
                 disabled={synthParams.every((p) => (c[p] ?? 0.5) === 0.5)}
                 onClick={() =>
@@ -147,13 +147,13 @@ const ChannelSettings = memo(function ChannelSettings({
             )}
             <IconButton
               icon={Dices}
-              label="Cambia pattern"
+              label="Change pattern"
               onClick={() => s.track(id, { enabled: true, variant: (c.variant + 1) % 12, notes: undefined })}
             />
             {isPitched(id) && (
               <div className="octave">
                 <button
-                  aria-label="Ottava inferiore"
+                  aria-label="Octave down"
                   disabled={c.octave <= -2}
                   onClick={() => s.track(id, { octave: c.octave - 1 })}
                 >
@@ -161,10 +161,10 @@ const ChannelSettings = memo(function ChannelSettings({
                 </button>
                 <span>
                   {c.octave > 0 ? "+" : ""}
-                  {c.octave} ott
+                  {c.octave} oct
                 </span>
                 <button
-                  aria-label="Ottava superiore"
+                  aria-label="Octave up"
                   disabled={c.octave >= 2}
                   onClick={() => s.track(id, { octave: c.octave + 1 })}
                 >
@@ -175,7 +175,7 @@ const ChannelSettings = memo(function ChannelSettings({
             {!design && (c.notes || c.figure || c.pattern) && (
               <IconButton
                 icon={RotateCcw}
-                label="Ripristina accompagnamento"
+                label="Reset accompaniment"
                 onClick={() => s.track(id, { notes: undefined, variant: 0 })}
               />
             )}
@@ -193,16 +193,16 @@ const ChannelSettings = memo(function ChannelSettings({
               }}
             >
               <AudioLines size={15} />
-              Registra
+              Record
             </button>
             <label className="soft-action">
               <Upload size={15} />
-              Importa
+              Import
               <input
                 type="file"
                 className="file"
                 accept="audio/*"
-                aria-label="Importa voce"
+                aria-label="Import voice"
                 onChange={(e) => {
                   const file = e.target.files?.[0]
                   if (file) {
@@ -213,11 +213,11 @@ const ChannelSettings = memo(function ChannelSettings({
               />
             </label>
             {c.hasTake && (
-              <IconButton label="Elimina registrazione" icon={Trash2} onClick={() => s.removeTake()} />
+              <IconButton label="Delete recording" icon={Trash2} onClick={() => s.removeTake()} />
             )}
           </div>
           {c.instrument === "bright" && (
-            <small className="mode-info">Effetto di intonazione e formanti sulla presa originale.</small>
+            <small className="mode-info">Pitch and formant effect on the original take.</small>
           )}
         </>
       )}
@@ -264,7 +264,7 @@ const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
           <IconButton
             icon={ChevronLeft}
             size={14}
-            label="Battuta precedente"
+            label="Previous bar"
             disabled={bar === 0}
             onClick={() => setPosition(bar - 1)}
           />
@@ -274,20 +274,20 @@ const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
           <IconButton
             icon={ChevronRight}
             size={14}
-            label="Battuta successiva"
+            label="Next bar"
             disabled={bar === progression.length - 1}
             onClick={() => setPosition(bar + 1)}
           />
         </div>
         {pitched && (
           <select
-            aria-label="Durata nuova nota"
+            aria-label="New note length"
             value={duration}
             onChange={(e) => setDuration(+e.target.value)}
           >
             {[1, 2, 4, 8, 16].map((n) => (
               <option key={n} value={n}>
-                {n === 16 ? "Intera" : "1/" + 16 / n}
+                {n === 16 ? "Whole" : "1/" + 16 / n}
               </option>
             ))}
           </select>
@@ -307,9 +307,9 @@ const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
         </div>
       )}
       <label className="lined dynamics">
-        Intensità
+        Velocity
         <Range
-          label="Intensità nuova nota"
+          label="New note velocity"
           min={1}
           max={127}
           value={velocity}
@@ -367,7 +367,7 @@ const ChannelStrip = memo(function ChannelStrip({
     >
       <div className="channel-strip">
         <IconButton
-          label={(channel.enabled ? "Disattiva " : "Attiva ") + info.name}
+          label={(channel.enabled ? "Turn off " : "Turn on ") + info.name}
           aria-pressed={channel.enabled}
           size={14}
           className="power"
@@ -381,10 +381,10 @@ const ChannelStrip = memo(function ChannelStrip({
           aria-expanded={open}
         >
           <b>{info.name}</b>
-          <small>{id === "vocal" && !hasTake ? "Nessuna presa" : instruments[channel.instrument]}</small>
+          <small>{id === "vocal" && !hasTake ? "No take" : instruments[channel.instrument]}</small>
         </button>
         <Range
-          label={"Volume " + info.name}
+          label={info.name + " volume"}
           value={volume}
           color={info.color}
           change={(n) => s.track(id, { volume: n / 100 }, "volume-" + id)}
@@ -400,7 +400,7 @@ const ChannelStrip = memo(function ChannelStrip({
         </button>
         <IconButton
           icon={ChevronDown}
-          label={"Modifica " + info.name}
+          label={"Edit " + info.name}
           aria-expanded={open}
           size={15}
           onClick={() => expand(open ? undefined : id)}
@@ -425,7 +425,7 @@ export function Mixer({ studio: s, show }: Controls) {
         ))}
         <div className="master-strip">
           <b>Master</b>
-          <Range label="Volume master" value={volume} change={(v) => s.edit({ volume: v / 100 }, "master")} />
+          <Range label="Master volume" value={volume} change={(v) => s.edit({ volume: v / 100 }, "master")} />
           <small>{volume}%</small>
         </div>
       </fieldset>

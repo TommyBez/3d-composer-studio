@@ -19,7 +19,7 @@ import {
   type Style,
   type TrackId,
 } from "./session.ts"
-import { clamp, keyName, parseChord } from "./theory.ts"
+import { clamp, keyName, parseChord, plural } from "./theory.ts"
 
 const pct = (value: number) => clamp(value, 0, 100) / 100
 const number = (arg: string) => (/^-?\d{1,3}$/.test(arg) ? Number(arg) : NaN)
@@ -119,8 +119,8 @@ function beatPattern(song: Song, lane: string, tokens: string[]) {
 const params = {
   volume: "Volume",
   pan: "Pan",
-  tone: "Filtro",
-  reverb: "Riverbero",
+  tone: "Filter",
+  reverb: "Reverb",
   delay: "Delay",
   ...synthesis,
 }
@@ -205,7 +205,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
       labels.add("Swing " + Math.round(song.swing * 100) + "%")
     } else if (op === "key" && name && parseChord(name)) {
       song = changeKey(song, name)
-      labels.add("Tonalità " + keyName(song.progression[0]))
+      labels.add("Key " + keyName(song.progression[0]))
     } else if (op === "chords" && name) {
       const chords = [name, ...(value ? [value] : []), ...more].map(parseChord)
       if (chords.length > 8 || !chords.every((c) => c !== null)) return false
@@ -218,15 +218,19 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
       labels.add((op === "leslie" ? "Leslie" : "Phaser") + (name === "off" ? " off" : ""))
     } else if (op === "unsolo") {
       for (const id of trackIds) if (song.tracks[id].solo) song = setTrack(song, id, { solo: false })
-      labels.add("Mix completo")
+      labels.add("Full mix")
     } else if (op === "rhythm" && (name === "piano" || name === "harmony") && value) {
       const pattern = comping([value, ...more])
       if (!pattern) return false
-      add(name, { enabled: true, pattern }, tracks[name].name + " · " + pattern.strokes.length + " accordi")
+      add(
+        name,
+        { enabled: true, pattern },
+        tracks[name].name + " · " + plural(pattern.strokes.length, "chord"),
+      )
     } else if (op === "rhythm" && Object.hasOwn(drums, name) && value) {
       const notes = beatPattern(song, name, [value, ...more])
       if (!notes) return false
-      add("drums", { enabled: true, notes }, "Batteria · " + name)
+      add("drums", { enabled: true, notes }, "Drums · " + name)
     } else if (trackIds.includes(name as TrackId)) {
       const id = name as TrackId
       const target = tracks[id]
@@ -257,7 +261,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
             add(
               id,
               { variant: (current.variant + 1) % 12, enabled: true, notes: undefined },
-              target.name + " · Variazione",
+              target.name + " · Variation",
             )
           break
         case "up":
@@ -266,7 +270,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
             add(
               id,
               { octave: clamp(current.octave + (op === "up" ? 1 : -1), -2, 2) },
-              target.name + " · " + (op === "up" ? "+1" : "−1") + " ottava",
+              target.name + " · " + (op === "up" ? "+1" : "−1") + " octave",
             )
           break
         case "figure": {
@@ -274,14 +278,15 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
           const bars = [value, ...more]
           const figure = bars.join("")
           if (bars.every((bar) => bar.length % 16 === 0) && validFigure(figure)) {
-            add(id, { enabled: true, figure }, target.name + " · Nuovo pattern")
+            add(id, { enabled: true, figure }, target.name + " · New pattern")
           }
           break
         }
         case "notes": {
           if (!value || !isPitched(id)) break
           const notes = noteSequence([value, ...more], loopBeats(song), id)
-          if (notes.length) add(id, { enabled: true, notes }, target.name + " · " + notes.length + " note")
+          if (notes.length)
+            add(id, { enabled: true, notes }, target.name + " · " + plural(notes.length, "note"))
           break
         }
         case "volume":
@@ -328,7 +333,7 @@ export function scoreError({ rejected }: Changes): string | undefined {
     const [op, ...fields] = edit.trim().split(/\s+/)
     if (!["chords", "key", "notes", "figure", "rhythm"].includes(op)) continue
     const bad = op === "chords" || op === "key" ? fields.find((s) => !parseChord(s)) : undefined
-    const error = bad ? "Accordo non riconosciuto · " + bad.slice(0, 20) : "Sequenza musicale non valida"
+    const error = bad ? "Unrecognized chord · " + bad.slice(0, 20) : "Invalid musical sequence"
     return error
   }
 }

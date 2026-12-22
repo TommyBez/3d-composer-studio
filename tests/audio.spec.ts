@@ -412,7 +412,7 @@ test("un bounce fallito segnala l’errore e non resta in memoria", async ({ pag
     )
   })
   expect(blocked).toBeGreaterThan(0)
-  expect(error).toContain("Sintetizzatore interrotto")
+  expect(error).toContain("The synthesizer stopped")
   await page.unroute("**/synthesis.js")
   const seconds = await page.evaluate(async () => {
     const { renderLoop } = await import("/src/audio/engine.ts")

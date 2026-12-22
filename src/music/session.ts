@@ -7,49 +7,49 @@ export type Style = (typeof styles)[number]
 
 export const instruments = {
   synth: "Poly synth",
-  organ: "Organo",
+  organ: "Organ",
   pad: "Pad",
-  strings: "Archi",
+  strings: "Strings",
   piano: "Grand piano",
   house: "House piano",
-  rhodes: "Piano elettrico",
-  electric: "Basso elettrico",
+  rhodes: "Electric piano",
+  electric: "Electric bass",
   sub: "Sub bass",
   analog: "Synth bass",
   pluck: "Pluck",
-  bell: "Cristallo",
-  flute: "Flauto",
-  saw: "Lead analogico",
+  bell: "Crystal",
+  flute: "Flute",
+  saw: "Analog lead",
   square: "Pulse",
-  tamb: "Tamburello",
+  tamb: "Tambourine",
   shaker: "Shaker",
-  live: "Kit acustico",
+  live: "Acoustic kit",
   machine: "Drum machine",
-  natural: "Originale",
-  bright: "Voce alta",
-  deep: "Profonda",
-  choir: "Coro",
+  natural: "Original",
+  bright: "High voice",
+  deep: "Deep",
+  choir: "Choir",
 }
 export type Instrument = keyof typeof instruments
 type Description = { name: string; color: string; sounds: Instrument[] }
 
 export const tracks: Record<TrackId, Description> = {
   harmony: {
-    name: "Accordi",
+    name: "Chords",
     color: "#ff976f",
     sounds: ["synth", "organ", "pad", "strings", "rhodes", "piano"],
   },
-  bass: { name: "Basso", color: "#31e4ff", sounds: ["analog", "electric", "sub"] },
+  bass: { name: "Bass", color: "#31e4ff", sounds: ["analog", "electric", "sub"] },
   piano: { name: "Piano", color: "#ffe2bb", sounds: ["house", "piano", "rhodes", "organ", "synth"] },
   arp: { name: "Arpeggio", color: "#f7f78b", sounds: ["bell", "pluck", "square", "piano", "synth"] },
-  percussion: { name: "Percussioni", color: "#ffcb81", sounds: ["tamb", "shaker"] },
+  percussion: { name: "Percussion", color: "#ffcb81", sounds: ["tamb", "shaker"] },
   lead: {
-    name: "Melodia",
+    name: "Melody",
     color: "#b69aff",
     sounds: ["saw", "flute", "pluck", "square", "synth", "piano", "rhodes", "bell"],
   },
-  drums: { name: "Batteria", color: "#ffb052", sounds: ["live", "machine"] },
-  vocal: { name: "Voce", color: "#ffacdf", sounds: ["natural", "bright", "deep", "choir"] },
+  drums: { name: "Drums", color: "#ffb052", sounds: ["live", "machine"] },
+  vocal: { name: "Voice", color: "#ffacdf", sounds: ["natural", "bright", "deep", "choir"] },
 }
 
 // All positions and lengths in a score are measured in quarter notes.
@@ -70,7 +70,7 @@ export interface LivePart {
   target: TrackId
   notes: Note[]
 }
-export const synthesis = { attack: "Attacco", release: "Rilascio", touch: "Tocco", motion: "Movimento" }
+export const synthesis = { attack: "Attack", release: "Release", touch: "Touch", motion: "Motion" }
 export const synthParams = Object.keys(synthesis) as (keyof typeof synthesis)[]
 export function validFigure(grid: string) {
   return grid.length <= 128 && /^(?:[1-8x.\-]{16}){1,8}$/.test(grid) && /[1-8x]/.test(grid)
@@ -229,7 +229,7 @@ export function setTrack(song: Song, id: TrackId, patch: Partial<Channel>): Song
     edited.notes = undefined
   }
   if (!edited.enabled) edited.solo = false
-  if (!tracks[id].sounds.includes(edited.instrument)) throw new Error("Timbro non compatibile")
+  if (!tracks[id].sounds.includes(edited.instrument)) throw new Error("Incompatible instrument")
   return { ...song, tracks: { ...song.tracks, [id]: edited } }
 }
 

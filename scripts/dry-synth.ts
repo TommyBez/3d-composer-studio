@@ -5,7 +5,7 @@ import { legato, synthEvent, type SynthEvent } from "../src/audio/instruments.ts
 import type { Song, TrackId, Note } from "../src/music/session.ts"
 
 const module = new WebAssembly.Module(readFileSync(new URL("../public/instruments.wasm", import.meta.url)))
-if (WebAssembly.Module.imports(module).length) throw new Error("Il modulo richiede dipendenze esterne.")
+if (WebAssembly.Module.imports(module).length) throw new Error("The module requires external dependencies.")
 
 type Kernel = WebAssembly.Exports & {
   memory: WebAssembly.Memory
@@ -60,7 +60,7 @@ export function drySynth(
   while (frame < count) {
     while (events[index]?.frame === frame) begin(events[index++])
     const size = Math.min(quantum, 512, (events[index]?.frame ?? count) - frame, count - frame)
-    if (size < 1) throw new Error("Sequenza di eventi non valida.")
+    if (size < 1) throw new Error("Invalid event sequence.")
     dsp.process(size)
     for (let i = 0; i < 2; i++) data[i].set(samples.subarray(i * size, (i + 1) * size), frame)
     frame += size

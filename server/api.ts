@@ -30,7 +30,7 @@ async function body(req: IncomingMessage, limit: number) {
   let total = 0
   for await (const chunk of req) {
     total += chunk.length
-    if (total > limit) throw new RangeError("Richiesta troppo grande")
+    if (total > limit) throw new RangeError("Request too large")
     buffers.push(chunk)
   }
   return Buffer.concat(buffers)
@@ -42,7 +42,7 @@ export function queue() {
   let next = Promise.resolve()
   let count = 0
   return function schedule<T>(signal: AbortSignal, fn: () => Promise<T>) {
-    if (count >= 4) throw new RangeError("Coda piena")
+    if (count >= 4) throw new RangeError("Queue full")
     count++
     let waiting = true
     // A cancelled request gives up its place at once, not when its turn comes.
@@ -78,7 +78,7 @@ function routes(key: string): Connect.NextHandleFunction {
         req.headers.origin !== "https://" + host) ||
       (req.headers["sec-fetch-site"] && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
     ) {
-      return json(res, 403, { error: "Questo studio accetta solo richieste locali." })
+      return json(res, 403, { error: "This studio only accepts local requests." })
     }
     if (path === "/studio-api/status" && req.method === "GET") {
       return json(res, 200, {
@@ -89,16 +89,16 @@ function routes(key: string): Connect.NextHandleFunction {
       })
     }
     if (req.method !== "POST" || req.headers["x-studio"] !== "1")
-      return json(res, 400, { error: "Richiesta non valida." })
+      return json(res, 400, { error: "Invalid request." })
     const signal = new AbortController()
     res.on("close", () => signal.abort())
     const timeout = setTimeout(() => signal.abort(), 25000)
     try {
       if (path === "/studio-api/transcribe") {
         if (!ready("speech"))
-          return json(res, 503, { error: "Installa il modello vocale con pnpm models speech." })
+          return json(res, 503, { error: "Install the speech model with pnpm models speech." })
         const pcm = await body(req, 32000 * 20)
-        if (!pcm.length || pcm.length % 2) return json(res, 400, { error: "Audio non valido." })
+        if (!pcm.length || pcm.length % 2) return json(res, 400, { error: "Invalid audio." })
         const code = req.headers["x-language"]
         const start = performance.now()
         const text = await speech(signal.signal, () =>
@@ -117,8 +117,8 @@ function routes(key: string): Connect.NextHandleFunction {
         const kind = input?.model
         const state = input?.state ?? ""
         if ((kind !== "speech" && kind !== "composer") || typeof state !== "string" || state.length > 4000)
-          return json(res, 400, { error: "Richiesta non valida." })
-        if (!ready(kind)) return json(res, 503, { error: "Modello locale non installato." })
+          return json(res, 400, { error: "Invalid request." })
+        if (!ready(kind)) return json(res, 503, { error: "Local model not installed." })
         if (kind === "speech") await loadSpeech()
         else {
           warming?.abort()
@@ -135,7 +135,7 @@ function routes(key: string): Connect.NextHandleFunction {
           typeof input.state !== "string" ||
           input.state.length > 4000
         )
-          return json(res, 400, { error: "Comando non valido." })
+          return json(res, 400, { error: "Invalid command." })
         if (isCloudModel(input.provider)) {
           return json(
             res,
@@ -145,19 +145,19 @@ function routes(key: string): Connect.NextHandleFunction {
             ),
           )
         }
-        if (input.provider !== "local") return json(res, 400, { error: "Modello non disponibile." })
+        if (input.provider !== "local") return json(res, 400, { error: "Model unavailable." })
         if (!ready("composer"))
-          return json(res, 503, { error: "Installa il compositore con pnpm models composer." })
+          return json(res, 503, { error: "Install the composer with pnpm models composer." })
         const result = await composer(signal.signal, () => compose(input.prompt, input.state, signal.signal))
         return json(res, 200, result)
       }
-      json(res, 404, { error: "Richiesta sconosciuta." })
+      json(res, 404, { error: "Unknown request." })
     } catch (error) {
       if (error instanceof GatewayError) return json(res, error.code, { error: error.message })
       if (!signal.signal.aborted)
         console.warn("[Studio]", error instanceof Error ? error.name : "Model error")
       json(res, error instanceof RangeError ? 429 : 500, {
-        error: "Non ho potuto elaborare il comando. Riprova con una frase più breve.",
+        error: "The command could not be processed. Try again with a shorter phrase.",
       })
     } finally {
       clearTimeout(timeout)

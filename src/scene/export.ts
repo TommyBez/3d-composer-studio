@@ -69,7 +69,7 @@ async function codecs(sampleRate: number) {
       audio: { codec: "opus", ...audio },
     } as const
   }
-  throw new Error("Per esportare il video usa un browser con WebCodecs e codifica H.264 o VP9.")
+  throw new Error("To export video, use a browser with WebCodecs and H.264 or VP9 encoding.")
 }
 
 type Packet = { packet: EncodedPacket; meta?: EncodedAudioChunkMetadata }
@@ -237,7 +237,7 @@ export async function renderVideo(
     signal.throwIfAborted()
     await output.finalize()
     const file = output.target.buffer
-    if (!file) throw new Error("Video non disponibile.")
+    if (!file) throw new Error("Video unavailable.")
     if (media.ext === "webm") media.finish(file, seconds)
     return { blob: new Blob([file], { type: "video/" + media.ext }), extension: media.ext }
   } catch (error) {

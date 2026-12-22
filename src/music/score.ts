@@ -14,12 +14,12 @@ import { chordAt, clamp, inRegister, mod, voiceChord, type Chord } from "./theor
 
 export type Score = Record<TrackId, Note[]>
 export const drumNames: Record<number, string> = {
-  36: "Cassa",
-  38: "Rullante",
+  36: "Kick",
+  38: "Snare",
   37: "Rim",
   41: "Tom",
   42: "Hi-hat",
-  46: "Aperto",
+  46: "Open",
   49: "Crash",
   54: "Tamb.",
   70: "Shaker",

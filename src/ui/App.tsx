@@ -47,7 +47,7 @@ const Scene = memo(function Scene({ studio: s, wake }: { studio: Studio; wake: (
       stop()
     }
   }, [s])
-  return <canvas ref={element} id="stage" aria-label="Partitura tridimensionale" onClick={wake} />
+  return <canvas ref={element} id="stage" aria-label="Three-dimensional score" onClick={wake} />
 })
 
 export function App({ studio: s }: { studio: Studio }) {
@@ -146,7 +146,7 @@ export function App({ studio: s }: { studio: Studio }) {
           className="brand"
           onClick={() => show("project")}
           aria-expanded={active === "project" || active === "examples"}
-          aria-label="Menu progetto"
+          aria-label="Project menu"
         >
           <img src="/mark.svg" alt="" width="34" height="34" />
           <span>
@@ -168,42 +168,37 @@ export function App({ studio: s }: { studio: Studio }) {
           <span className="divider" />
           <IconButton
             icon={Download}
-            label="Esporta"
+            label="Export"
             onClick={() => show("download")}
             active={active === "download"}
           />
-          <IconButton icon={Maximize} label="Proiezione · F" onClick={s.toggleProjection} />
+          <IconButton icon={Maximize} label="Projection · F" onClick={s.toggleProjection} />
         </div>
       </header>
       {empty && !hide && !active && !view.working && !listening && !view.opening && (
         <div className="start">
-          <button className="start-mic" aria-label="Inizia con la voce" onClick={() => void s.listen()}>
+          <button className="start-mic" aria-label="Start with your voice" onClick={() => void s.listen()}>
             <Mic size={31} strokeWidth={1.7} />
-            <span>Parla per iniziare</span>
+            <span>Speak to start</span>
           </button>
           <button className="demo-link" onClick={() => s.example()}>
-            <Play size={12} fill="currentColor" /> Ascolta la demo
+            <Play size={12} fill="currentColor" /> Play the demo
           </button>
         </div>
       )}
       <footer className="bottom hud" inert={hide}>
         <div className="undo glass group">
-          <IconButton
-            icon={Undo2}
-            label="Annulla modifica"
-            disabled={!view.canUndo || locked}
-            onClick={() => s.undo()}
-          />
+          <IconButton icon={Undo2} label="Undo" disabled={!view.canUndo || locked} onClick={() => s.undo()} />
           <IconButton
             icon={Redo2}
-            label="Ripristina modifica"
+            label="Redo"
             disabled={!view.canRedo || locked}
             onClick={() => s.undo(true)}
           />
           <span className="divider" />
           <IconButton
             icon={History}
-            label="Attività"
+            label="Activity"
             active={active === "history"}
             onClick={() => show("history")}
           />
@@ -218,7 +213,7 @@ export function App({ studio: s }: { studio: Studio }) {
           />
           <IconButton
             icon={CircleHelp}
-            label="Guida"
+            label="Help"
             active={active === "help"}
             onClick={() => show("help")}
           />
@@ -231,9 +226,9 @@ export function App({ studio: s }: { studio: Studio }) {
       {projection && !still && (
         <div className="exit glass group">
           {!locked && !listening && (
-            <IconButton label="Attiva comandi vocali" icon={Mic} onClick={() => void s.listen()} />
+            <IconButton label="Turn on voice commands" icon={Mic} onClick={() => void s.listen()} />
           )}
-          <IconButton icon={Minimize} label="Esci dalla proiezione" onClick={s.toggleProjection} />
+          <IconButton icon={Minimize} label="Exit projection" onClick={s.toggleProjection} />
         </div>
       )}
       {!hide && <Panels {...controls} />}

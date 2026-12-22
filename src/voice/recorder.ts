@@ -110,7 +110,7 @@ export class Recorder {
         (chunk) => this.input(chunk),
         () => {
           this.cancel()
-          this.callbacks.error("Microfono disconnesso.")
+          this.callbacks.error("Microphone disconnected.")
         },
       )
       if (revision !== this.revision) {
@@ -124,10 +124,10 @@ export class Recorder {
       const code = error instanceof Error ? error.name : ""
       const message =
         code === "NotAllowedError"
-          ? "Microfono bloccato. Consenti l’accesso nelle impostazioni del sito."
+          ? "Microphone blocked. Allow access in the site settings."
           : code === "NotFoundError"
-            ? "Nessun microfono collegato."
-            : "Non riesco ad aprire il microfono. Puoi importare un file audio."
+            ? "No microphone connected."
+            : "The microphone could not be opened. You can import an audio file."
       this.callbacks.error(message)
       return false
     } finally {
@@ -308,7 +308,7 @@ export class Recorder {
       this.callbacks.changed()
     } catch {
       this.cancel()
-      this.callbacks.error("Non riesco ad avviare la registrazione.")
+      this.callbacks.error("Recording could not start.")
     }
   }
 
@@ -351,12 +351,11 @@ export class Recorder {
         }
       }
       const notes = quantize(raw, song, target)
-      if (!notes.length)
-        throw new Error("Nessuna nota stabile. Prova a canticchiare più vicino al microfono.")
+      if (!notes.length) throw new Error("No steady notes detected. Try humming closer to the microphone.")
       this.callbacks.melody(target, placeInLoop(notes, offset, beats))
     } catch (error) {
       if (!controller.signal.aborted)
-        this.callbacks.error(error instanceof Error ? error.message : "Registrazione non valida.")
+        this.callbacks.error(error instanceof Error ? error.message : "Invalid recording.")
     } finally {
       if (this.analysis === controller) {
         this.analysis = undefined

@@ -112,7 +112,7 @@ export function parseChord(input: string): Chord | null {
 
 export function chordAt(name: string) {
   const chord = parseChord(name)
-  if (!chord) throw new Error("Accordo non riconosciuto · " + name)
+  if (!chord) throw new Error("Unrecognized chord · " + name)
   return chord
 }
 export function transposed(name: string, delta: number) {
@@ -133,3 +133,4 @@ export function inRegister(midi: number, low: number) {
 export function voiceChord(chord: Chord, low = 53) {
   return chord.tones.map((interval) => inRegister(chord.root + interval, low)).sort((a, b) => a - b)
 }
+export const plural = (count: number, noun: string) => count + " " + noun + (count === 1 ? "" : "s")

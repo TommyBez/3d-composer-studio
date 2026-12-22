@@ -271,8 +271,7 @@ export class Engine {
       this.auditionBus = { id, timer, bus }
       this.onState()
     } catch {
-      if (ticket === this.auditionRequest)
-        this.onError("Preascolto non disponibile. Controlla l’uscita audio.")
+      if (ticket === this.auditionRequest) this.onError("Preview is unavailable. Check the audio output.")
     }
   }
 

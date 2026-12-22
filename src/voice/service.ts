@@ -39,9 +39,9 @@ async function send(path: string, body: BodyInit, signal: AbortSignal, headers: 
     signal: AbortSignal.any([signal, AbortSignal.timeout(32000)]),
   })
   const data = await response.json().catch(() => {
-    throw new Error("Avvia lo studio con pnpm dev o pnpm start.")
+    throw new Error("Start the studio with pnpm dev or pnpm start.")
   })
-  if (!response.ok) throw new Error(data.error ?? "Il servizio locale non risponde.")
+  if (!response.ok) throw new Error(data.error ?? "The local service is not responding.")
   return data
 }
 

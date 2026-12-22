@@ -29,8 +29,8 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
       <button
         type="button"
         className={"voice-button" + (listening ? " live" : "")}
-        title={listening ? "Interrompi ascolto · M" : "Ascolta i comandi vocali · M"}
-        aria-label={listening ? "Interrompi ascolto" : "Attiva comandi vocali"}
+        title={listening ? "Stop listening · M" : "Listen for voice commands · M"}
+        aria-label={listening ? "Stop listening" : "Turn on voice commands"}
         onClick={() => {
           show()
           void s.listen()
@@ -48,13 +48,13 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
         {listening && !text && (
           <span className="hearing">
             <Meter studio={s} count={12} />
-            In ascolto
+            Listening
           </span>
         )}
         <input
           ref={focus}
           type="text"
-          aria-label="Richiesta musicale"
+          aria-label="Music request"
           spellCheck="false"
           autoComplete="off"
           maxLength={500}
@@ -67,14 +67,14 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
             listening
               ? ""
               : hasSound
-                ? "Come vuoi cambiare il brano?"
-                : "Descrivi la musica che hai in mente…"
+                ? "How do you want to change the song?"
+                : "Describe the music you have in mind…"
           }
         />
         <button
           type="button"
           className="model-label"
-          aria-label="Scegli modello e lingua"
+          aria-label="Choose model and language"
           onClick={() => show("models")}
         >
           <span className={"status-dot " + (offline ? "offline" : "")} />
@@ -82,7 +82,7 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
         </button>
       </div>
       <IconButton
-        label="Registra o importa"
+        label="Record or import"
         icon={AudioLines}
         size={21}
         active={active === "record"}
@@ -93,7 +93,7 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
         className="send"
         icon={ArrowUp}
         size={21}
-        label="Invia richiesta"
+        label="Send request"
         disabled={!text.trim()}
       />
     </form>
@@ -102,12 +102,12 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
 
 export function SmallMic({ studio: s }: { studio: Studio }) {
   const { busy } = useStudio(s, (s) => ({
-    busy: s.working || (s.recorder.analysing ? "Riconosco le note…" : ""),
+    busy: s.working || (s.recorder.analysing ? "Detecting notes…" : ""),
   }))
   return (
     <button
-      aria-label="Interrompi ascolto"
-      title="Interrompi ascolto · M"
+      aria-label="Stop listening"
+      title="Stop listening · M"
       className="small-mic glass"
       onClick={() => void s.listen()}
     >
@@ -134,15 +134,15 @@ export const Activity = memo(function Activity({ studio: s, show }: Pick<Control
         <LoaderCircle size={16} className="spin" />
         {working ||
           (progress !== undefined
-            ? "Esporto il video · " + progress + "%"
+            ? "Exporting video · " + progress + "%"
             : exporting
-              ? "Esporto…"
-              : "Riconosco le note…")}
+              ? "Exporting…"
+              : "Detecting notes…")}
         {working && (
-          <IconButton icon={X} size={15} label="Annulla richiesta" onClick={() => s.abortCommands()} />
+          <IconButton icon={X} size={15} label="Cancel request" onClick={() => s.abortCommands()} />
         )}
         {!working && progress !== undefined && (
-          <IconButton icon={X} size={15} label="Annulla esportazione" onClick={s.cancelExport} />
+          <IconButton icon={X} size={15} label="Cancel export" onClick={s.cancelExport} />
         )}
       </div>
     )
@@ -154,7 +154,7 @@ export const Activity = memo(function Activity({ studio: s, show }: Pick<Control
         if (s.projection) s.toggleProjection()
         show("history")
       }}
-      aria-label="Apri attività"
+      aria-label="Open activity"
     >
       <span role={notice.error ? "alert" : "status"}>{notice.message}</span>
       {notice.detail && <small>{notice.detail}</small>}
@@ -170,7 +170,7 @@ function Recording({ studio: s, target }: { studio: Studio; target: TrackId }) {
     const state = r.status
     if (!state || !value.current || !line.current) return
     const text = state.count
-      ? "Inizio fra " + state.count
+      ? "Starting in " + state.count
       : (r.pitch ? r.pitch + "   ·   " : "") + state.remaining + " s"
     if (value.current.textContent !== text) value.current.textContent = text
     line.current.style.transform = "scaleX(" + state.progress + ")"
@@ -181,8 +181,8 @@ function Recording({ studio: s, target }: { studio: Studio; target: TrackId }) {
       <strong>{tracks[target].name}</strong>
       <Meter studio={s} count={11} />
       <span ref={value} className="countdown" />
-      <IconButton icon={CircleStop} size={23} label="Termina registrazione" onClick={() => r.finish()} />
-      <IconButton icon={X} size={18} label="Scarta registrazione" onClick={() => r.cancel(true)} />
+      <IconButton icon={CircleStop} size={23} label="Finish recording" onClick={() => r.finish()} />
+      <IconButton icon={X} size={18} label="Discard recording" onClick={() => r.cancel(true)} />
       <i ref={line} />
     </div>
   )

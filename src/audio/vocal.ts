@@ -117,7 +117,7 @@ async function renderTake(take: Take, sound: Instrument, bpm: number) {
     for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(data[i]))
   }
   if (!Number.isFinite(peak) || peak < 0.00001)
-    throw new Error("Non riesco a elaborare la voce. Prova la versione originale.")
+    throw new Error("The voice could not be processed. Try the original version.")
   for (let c = 0; c < 2; c++) {
     const data = buffer.getChannelData(c)
     for (let i = 0; i < length; i++)
