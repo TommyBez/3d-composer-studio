@@ -5,6 +5,11 @@ import { parseProject } from "../src/music/project.ts"
 import { exampleSong } from "../src/music/examples.ts"
 
 const control = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+async function demo(page: Page) {
+  await page.getByRole("button", { name: "Project menu", exact: true }).click()
+  await page.getByRole("button", { name: /^Example songs/ }).click()
+  await page.getByRole("button", { name: /^Disco/ }).click()
+}
 async function download(page: Page, name: RegExp) {
   await page.mouse.move(42, 85)
   await control(page, "Export").click()
@@ -17,7 +22,7 @@ test("suona la demo, modifica timbro e note, annulla e ricarica il progetto salv
   page.on("pageerror", (error) => errors.push(error.message))
   await page.goto("/")
   const press = (name: string) => control(page, name).click()
-  await press("Play the demo")
+  await demo(page)
   await expect(control(page, "Pause · Space")).toBeVisible()
   await page.keyboard.press("Space")
   await expect(control(page, "Play · Space")).toBeVisible()
@@ -65,7 +70,7 @@ test("suona la demo, modifica timbro e note, annulla e ricarica il progetto salv
   expect(parseProject((await download(page, /^Project\s*Tracks/)).toString())).toEqual(project)
   await press("Project menu")
   await press("New song")
-  await expect(control(page, "Play the demo")).toBeVisible()
+  await expect(control(page, "Start with your voice")).toBeVisible()
   await press("Project menu")
   await page
     .locator('input[accept*="helium"]')
@@ -113,7 +118,7 @@ test("tempo e accordi manuali, esportazioni MIDI, WAV stereo a 24 bit e annullam
 test("i comandi si nascondono in proiezione e restano accessibili su schermi stretti", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 })
   await page.goto("/")
-  await control(page, "Play the demo").click()
+  await demo(page)
   await expect(control(page, "Pause · Space")).toBeVisible()
   await page.keyboard.press("f")
   await expect(page.locator("main")).toHaveClass(/projection/)
@@ -189,7 +194,7 @@ test("gli esempi sono partiture modificabili e si ascoltano senza microfono o mo
   const paid: string[] = []
   await page.route("**/studio-api/*", async (route) => {
     const url = route.request().url()
-    if (url.endsWith("/status")) return route.fulfill({ json: { speech: false, composer: false } })
+    if (url.endsWith("/status")) return route.fulfill({ json: { speech: false } })
     paid.push(url)
     return route.abort()
   })
@@ -204,7 +209,7 @@ test("gli esempi sono partiture modificabili e si ascoltano senza microfono o mo
     expect(saved.song).toEqual(exampleSong(name))
     expect(saved.take).toBeUndefined()
     await control(page, "Undo").click()
-    await expect(control(page, "Play the demo")).toBeVisible()
+    await expect(control(page, "Start with your voice")).toBeVisible()
   }
   expect(paid).toEqual([])
 })
@@ -223,7 +228,7 @@ test("l’anteprima nel mixer suona una sola frase e si spegne alla chiusura sen
   await press("Preview Piano")
   await press("Close")
   await expect(control(page, "Undo")).toBeDisabled()
-  await expect(control(page, "Play the demo")).toBeVisible()
+  await expect(control(page, "Start with your voice")).toBeVisible()
   await expect(control(page, "Play · Space")).toBeVisible()
 })
 
@@ -382,7 +387,7 @@ test("ogni pannello aperto mostra lo stesso stato di uno appena creato", async (
     const { trackIds } = await import("/src/music/session.ts")
     const s = new Studio()
     const show = () => {}
-    const panels = ["mixer", "download", "history", "models", "volume", "record"] as const
+    const panels = ["mixer", "download", "history", "volume", "record"] as const
     const views = [
       ...panels.map((active) => () => react.createElement(Panels, { studio: s, show, active })),
       ...[Transport, CommandBar, Activity].map(
@@ -429,9 +434,8 @@ test("ogni pannello aperto mostra lo stesso stato di uno appena creato", async (
       () => s.track("drums", { touch: 0.9 }),
       () => s.commit({ song: { ...s.song, leslie: true }, take }),
       () => s.track("vocal", { enabled: true }),
-      () => s.setProvider("local"),
       () => {
-        s.models = { composer: true, speech: true, localModel: "Prova" }
+        s.models = { speech: true }
         s.changed()
       },
       () => {
@@ -472,5 +476,5 @@ test("ogni pannello aperto mostra lo stesso stato di uno appena creato", async (
     s.dispose()
     return { stale, steps: steps.length }
   })
-  expect(checked).toEqual({ stale: [], steps: 31 })
+  expect(checked).toEqual({ stale: [], steps: 30 })
 })

@@ -12,15 +12,12 @@ import {
   Music2,
   Piano,
   Play,
-  Settings2,
   Upload,
   Volume2,
   Video,
   X,
   type LucideIcon,
 } from "lucide-react"
-import { cloudModels, providerName, type CloudModel, type Provider } from "../music/models.ts"
-import type { Language } from "../voice/service.ts"
 import { targets, type CaptureTarget } from "../music/edits.ts"
 import { loopBeats, secondsPerBeat, tracks } from "../music/session.ts"
 import type { LogEntry, Studio } from "../studio.ts"
@@ -56,7 +53,7 @@ export const Panels = memo(function Panels(props: Controls) {
             <input
               type="file"
               className="file"
-              accept=".helium,.json"
+              accept=".composer,.helium,.json"
               onChange={(e) => {
                 const file = e.target.files?.[0]
                 if (file) {
@@ -69,14 +66,13 @@ export const Panels = memo(function Panels(props: Controls) {
           <Item
             icon={FileDown}
             title="Save project"
-            detail="Tracks and recording · .helium"
+            detail="Tracks and recording · .composer"
             onClick={() => {
               void s.export("project")
               show()
             }}
           />
           <hr />
-          <Item icon={Settings2} title="Model and language" onClick={() => show("models")} />
           <Item icon={CircleHelp} title="Help and shortcuts" onClick={() => show("help")} />
         </Sheet>
       )
@@ -122,8 +118,6 @@ export const Panels = memo(function Panels(props: Controls) {
       return <RecorderSheet {...props} />
     case "history":
       return <History {...props} />
-    case "models":
-      return <Models {...props} />
     case "volume":
       return <Volume {...props} />
     case "help":
@@ -177,7 +171,7 @@ function Downloads({ studio: s, show }: Controls) {
         icon={FileDown}
         title="Project"
         disabled={exporting}
-        detail="Tracks and recording · .helium"
+        detail="Tracks and recording · .composer"
         onClick={() => {
           void s.export("project")
           show()
@@ -277,17 +271,13 @@ export function RecorderSheet({ studio: s, show }: Controls) {
 function HistoryRow({ entry }: { entry: LogEntry }) {
   const { inference, transcript, changes, error } = entry
   const time = new Date(entry.at).toLocaleTimeString("en-US")
-  const model = entry.provider
-    ? providerName(entry.provider)
-    : entry.source === "record"
-      ? "Recording"
-      : "Command"
+  const kind = entry.source === "record" ? "Recording" : "Command"
   return (
     <details>
       <summary>
         <div className="lined">
           <small>
-            {model} {inference ? " · " + inference.elapsedMs + " ms" : ""}
+            {kind} {inference ? " · " + inference.elapsedMs + " ms" : ""}
           </small>
           <time>{time}</time>
         </div>
@@ -296,14 +286,11 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
       </summary>
       {transcript && (
         <p>
-          {transcript.model} · {transcript.elapsedMs} ms · {entry.audioSeconds?.toFixed(1)} s
+          Transcription · {transcript.elapsedMs} ms · {entry.audioSeconds?.toFixed(1)} s
         </p>
       )}
       {inference && (
         <>
-          <p>
-            {inference.model} · {inference.device}
-          </p>
           {inference.usage && (
             <p>
               {inference.usage.input} input tokens · {inference.usage.output} output tokens
@@ -351,54 +338,6 @@ function History({ studio: s, show }: Controls) {
           Clear activity
         </button>
       )}
-    </Sheet>
-  )
-}
-
-function Models({ studio: s, show }: Controls) {
-  const { provider, models, language } = useStudio(s, (s) => ({
-    provider: s.provider,
-    models: s.models,
-    language: s.language,
-  }))
-  return (
-    <Sheet title="Model and language" show={show} className="models">
-      <label>
-        Composer
-        <select value={provider} onChange={(e) => s.setProvider(e.currentTarget.value as Provider)}>
-          {Object.keys(cloudModels).map((key) => (
-            <option key={key} value={key} disabled={!models.cloud}>
-              {cloudModels[key as CloudModel]}
-            </option>
-          ))}
-          <option value="local">Qwen · Local</option>
-        </select>
-      </label>
-      <p>
-        {provider === "local"
-          ? models.composer
-            ? models.localModel
-            : "Install the local model with pnpm models composer."
-          : "The composer receives text and the score. Audio stays on your device. Requests use Vercel credits."}
-      </p>
-      {!models.cloud && <p>To use cloud models, set AI_GATEWAY_API_KEY on the server.</p>}
-      <hr />
-      <label>
-        Microphone language
-        <select
-          value={language}
-          onChange={(e) => {
-            s.language = e.target.value as Language
-            s.changed()
-          }}
-        >
-          <option value="auto">Automatic</option>
-          <option value="it">Italian</option>
-          <option value="en">English</option>
-        </select>
-      </label>
-      <p>{models.speech ? "Whisper · Local transcription" : "Install Whisper with pnpm models speech."}</p>
-      <Item icon={ListMusic} title="View activity" onClick={() => show("history")} />
     </Sheet>
   )
 }

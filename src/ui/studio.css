@@ -329,20 +329,6 @@ input {
   background: #ffffff18;
   box-shadow: 0 0 40px #f4d0ff35;
 }
-.demo-link {
-  position: absolute;
-  top: calc(50% + 24.5vh);
-  background: #180e313d;
-  color: white;
-  border: 1px solid #ffffff3b;
-  backdrop-filter: blur(12px);
-  padding: 10px 17px;
-  border-radius: 20px;
-  font-size: 12px;
-}
-.demo-link:hover {
-  background: #180e3166;
-}
 .command {
   padding: 9px 11px;
   display: flex;
@@ -408,22 +394,6 @@ input {
 .prompt input:focus-visible {
   outline: none;
 }
-.model-label {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.012em;
-  opacity: 0.77;
-  justify-self: start;
-  gap: 6px;
-  line-height: 16px;
-  max-width: 100%;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.model-label:hover {
-  opacity: 1;
-}
-.status-dot,
 .rec-light {
   width: 6px;
   height: 6px;
@@ -431,9 +401,6 @@ input {
   border-radius: 50%;
   background: #71f5d6;
   box-shadow: 0 0 6px #37e0ed4f;
-}
-.status-dot.offline {
-  background: #ffbb70;
 }
 .send {
   background: white;
@@ -710,9 +677,6 @@ input {
   .prompt input::placeholder {
     font-size: 13px;
   }
-  .model-label {
-    font-size: 10px;
-  }
   .icon.send {
     width: 35px;
     height: 35px;
@@ -735,9 +699,6 @@ input {
     min-width: 74px;
     font-size: 11px;
   }
-  .demo-link {
-    top: calc(50% + min(23vh, 165px));
-  }
   .brand span,
   .brand b {
     display: inline;
@@ -754,9 +715,6 @@ input {
   .command .icon:not(.send) {
     width: 29px;
   }
-  .command .model-label {
-    font-size: 9px;
-  }
 }
 @media (max-height: 610px) {
   :root {
@@ -771,10 +729,6 @@ input {
   .start-mic svg {
     width: 6vh;
     height: 6vh;
-  }
-  .demo-link {
-    top: calc(50% + 21.5vh);
-    padding: 6px 13px;
   }
   .bottom {
     height: 52px;

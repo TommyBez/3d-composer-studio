@@ -1,21 +1,17 @@
 import { memo, useRef, useState, type FormEvent } from "react"
 import { ArrowUp, AudioLines, CircleStop, LoaderCircle, Mic, Square, X } from "lucide-react"
 import { tracks, type TrackId } from "../music/session.ts"
-import { providerName } from "../music/models.ts"
 import { IconButton, Meter, useFrame, useStudio, type Controls } from "./common.tsx"
 import type { Studio } from "../studio.ts"
 
 export const CommandBar = memo(function CommandBar({ studio: s, show, active }: Controls) {
-  const { listening, opening, offline, hasSound, model } = useStudio(s, (s) => ({
+  const { listening, opening, hasSound } = useStudio(s, (s) => ({
     listening: s.recorder.listening,
     opening: s.recorder.opening,
-    model: s.provider,
-    offline: s.provider === "local" && !s.models.composer,
     hasSound: !!s.hasSound,
   }))
   const [text, setText] = useState("")
   const focus = useRef<HTMLInputElement>(null)
-  const provider = providerName(model)
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!text.trim()) return
@@ -71,15 +67,6 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
                 : "Describe the music you have in mind…"
           }
         />
-        <button
-          type="button"
-          className="model-label"
-          aria-label="Choose model and language"
-          onClick={() => show("models")}
-        >
-          <span className={"status-dot " + (offline ? "offline" : "")} />
-          {provider}
-        </button>
       </div>
       <IconButton
         label="Record or import"

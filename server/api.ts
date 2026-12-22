@@ -1,29 +1,16 @@
-import { statSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { resolve } from "node:path"
-import { createRequire } from "node:module"
 import type { Connect, Plugin } from "vite"
-import { modelPath, models } from "./models.ts"
-import { loadSpeech, transcribe } from "./speech.ts"
-import { compose, readScore } from "./composer.ts"
+import { listen, speechModel } from "./speech.ts"
 import { cloudCompose, GatewayError } from "./cloud.ts"
-import { isCloudModel, preferredModel } from "../src/music/models.ts"
-
-const requireHere = createRequire(resolve("package.json"))
-function ready(kind: keyof typeof models) {
-  try {
-    requireHere.resolve(kind === "speech" ? "@fugood/whisper.node" : "node-llama-cpp")
-    return statSync(modelPath(kind)).size === models[kind].size
-  } catch {
-    return false
-  }
-}
 
 function json(response: ServerResponse, status: number, value: unknown) {
   if (response.destroyed) return
   response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" })
   response.end(JSON.stringify(value))
 }
+
+// 20 seconds of 16-bit mono PCM at 16 kHz.
+const audioLimit = 32000 * 20
 
 async function body(req: IncomingMessage, limit: number) {
   const buffers: Buffer[] = []
@@ -36,8 +23,7 @@ async function body(req: IncomingMessage, limit: number) {
   return Buffer.concat(buffers)
 }
 
-// A native context processes one utterance at a time. Text and audio have
-// independent queues, so a long arrangement never delays transcription.
+// The composer edits one request at a time, in order.
 export function queue() {
   let next = Promise.resolve()
   let count = 0
@@ -60,15 +46,42 @@ export function queue() {
     return job
   }
 }
-const speech = queue(),
-  composer = queue()
-// Only the newest reading of the score is worth keeping: older ones would take
-// the places of real commands while the model loads.
-let warming: AbortController | undefined
+const composer = queue()
+
+// Phrases being spoken. Each arrives as a series of short requests: the first
+// opens it, the last is answered with its words.
+type Phrase = { stream: ReturnType<typeof listen>; bytes: number; idle?: NodeJS.Timeout }
+const phrases = new Map<string, Phrase>()
+
+function hangUp(id: string) {
+  const phrase = phrases.get(id)
+  clearTimeout(phrase?.idle)
+  phrase?.stream.close()
+  phrases.delete(id)
+}
+
+function receive(key: string, id: string, first: boolean, pcm: Buffer) {
+  if (first && !phrases.has(id)) {
+    if (phrases.size >= 8) throw new RangeError("Too many phrases")
+    phrases.set(id, { stream: listen(key), bytes: 0 })
+  }
+  // A phrase that has lost its beginning is not continued.
+  const phrase = phrases.get(id)
+  if (!phrase) return
+  phrase.bytes += pcm.length
+  if (phrase.bytes > audioLimit) {
+    hangUp(id)
+    throw new RangeError("Phrase too long")
+  }
+  phrase.stream.push(pcm)
+  clearTimeout(phrase.idle)
+  phrase.idle = setTimeout(hangUp, 5000, id)
+  return phrase
+}
 
 function routes(key: string): Connect.NextHandleFunction {
   return async (req, res, pass) => {
-    const path = req.url?.split("?")[0]
+    const [path, query] = req.url?.split("?") ?? []
     if (!path?.startsWith("/studio-api/")) return pass()
     const host = req.headers.host ?? ""
     if (
@@ -81,12 +94,7 @@ function routes(key: string): Connect.NextHandleFunction {
       return json(res, 403, { error: "This studio only accepts local requests." })
     }
     if (path === "/studio-api/status" && req.method === "GET") {
-      return json(res, 200, {
-        speech: ready("speech"),
-        composer: ready("composer"),
-        localModel: models.composer.file,
-        cloud: key ? preferredModel : undefined,
-      })
+      return json(res, 200, { speech: !!key })
     }
     if (req.method !== "POST" || req.headers["x-studio"] !== "1")
       return json(res, 400, { error: "Invalid request." })
@@ -95,37 +103,28 @@ function routes(key: string): Connect.NextHandleFunction {
     const timeout = setTimeout(() => signal.abort(), 25000)
     try {
       if (path === "/studio-api/transcribe") {
-        if (!ready("speech"))
-          return json(res, 503, { error: "Install the speech model with pnpm models speech." })
-        const pcm = await body(req, 32000 * 20)
-        if (!pcm.length || pcm.length % 2) return json(res, 400, { error: "Invalid audio." })
-        const code = req.headers["x-language"]
+        const options = new URLSearchParams(query)
+        const id = options.get("id") ?? ""
+        const pcm = await body(req, audioLimit)
+        if (!/^[\w-]{1,64}$/.test(id) || pcm.length % 2) return json(res, 400, { error: "Invalid audio." })
+        const phrase = receive(key, id, options.has("start"), pcm)
+        if (!phrase) return json(res, 410, { error: "The phrase was interrupted. Try again." })
+        if (!options.has("end")) return json(res, 200, {})
+        // From here the request, with its own time limit, decides when to stop.
+        clearTimeout(phrase.idle)
+        signal.signal.addEventListener("abort", () => hangUp(id))
+        if (signal.signal.aborted) hangUp(id)
         const start = performance.now()
-        const text = await speech(signal.signal, () =>
-          transcribe(pcm, code === "it" || code === "en" ? code : "auto", signal.signal),
-        )
-        return json(res, 200, {
-          text,
-          model: models.speech.file,
-          elapsedMs: Math.round(performance.now() - start),
-        })
-      }
-      // Sent once the microphone or the local composer is chosen, never on
-      // page load, as the models occupy several gigabytes.
-      if (path === "/studio-api/warm") {
-        const input = JSON.parse((await body(req, 8000)).toString())
-        const kind = input?.model
-        const state = input?.state ?? ""
-        if ((kind !== "speech" && kind !== "composer") || typeof state !== "string" || state.length > 4000)
-          return json(res, 400, { error: "Invalid request." })
-        if (!ready(kind)) return json(res, 503, { error: "Local model not installed." })
-        if (kind === "speech") await loadSpeech()
-        else {
-          warming?.abort()
-          warming = signal
-          await composer(signal.signal, () => readScore(state, signal.signal))
+        try {
+          const text = await phrase.stream.finish()
+          return json(res, 200, {
+            text,
+            model: speechModel,
+            elapsedMs: Math.round(performance.now() - start),
+          })
+        } finally {
+          hangUp(id)
         }
-        return json(res, 200, { ready: true })
       }
       if (path === "/studio-api/compose") {
         const input = JSON.parse((await body(req, 8000)).toString())
@@ -136,20 +135,11 @@ function routes(key: string): Connect.NextHandleFunction {
           input.state.length > 4000
         )
           return json(res, 400, { error: "Invalid command." })
-        if (isCloudModel(input.provider)) {
-          return json(
-            res,
-            200,
-            await composer(signal.signal, () =>
-              cloudCompose(key, input.provider, input.prompt, input.state, signal.signal),
-            ),
-          )
-        }
-        if (input.provider !== "local") return json(res, 400, { error: "Model unavailable." })
-        if (!ready("composer"))
-          return json(res, 503, { error: "Install the composer with pnpm models composer." })
-        const result = await composer(signal.signal, () => compose(input.prompt, input.state, signal.signal))
-        return json(res, 200, result)
+        return json(
+          res,
+          200,
+          await composer(signal.signal, () => cloudCompose(key, input.prompt, input.state, signal.signal)),
+        )
       }
       json(res, 404, { error: "Unknown request." })
     } catch (error) {
@@ -168,7 +158,7 @@ function routes(key: string): Connect.NextHandleFunction {
 export function studioApi(key: string): Plugin {
   const local = routes(key)
   return {
-    name: "studio-local-models",
+    name: "studio-api",
     configureServer({ middlewares }) {
       middlewares.use(local)
     },

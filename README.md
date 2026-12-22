@@ -2,7 +2,7 @@
 
 A music studio for composing by voice, humming a part and changing the sound while the loop keeps playing. Eight tracks share one score across the mixer, the 3D projection and the exports.
 
-**To listen right away**, open the studio and choose **Play the demo**. If you already have a song open, use the **3D Composer Studio → Example songs** menu. You can edit the three examples without a microphone, keys or installed models.
+**To listen right away**, open the studio and use the **3D Composer Studio → Example songs** menu. You can edit the three examples without a microphone or keys.
 
 ## Getting started
 
@@ -31,12 +31,9 @@ In **Synthesis**, **Attack** sets how quickly the note emerges, **Release** deci
 
 ## Composing with words and singing
 
-For voice commands, install Whisper with `pnpm models speech` (about 574 MB). Transcription happens on the studio's machine. Click the model name next to the request to choose the composer and the microphone language.
+Voice commands and written requests use cloud models chosen by the server. Set `AI_GATEWAY_API_KEY` in the local `.env.local` file and restart the server. Each request may use Vercel credits. The key stays on the server and is excluded from Git.
 
-To interpret written or transcribed commands, configure one of these two modes.
-
-- **Cloud**. Set `AI_GATEWAY_API_KEY` in the local `.env.local` file and restart the server. When the key is configured, the first choice is Gemini Helium direct. Each request may use Vercel credits. The server sends the text and a description of the score, including any indication of detected singing. Audio and video stay on the machine. The key stays on the server and is excluded from Git.
-- **Local**. `pnpm models composer` installs quantized Qwen3.5-4B (about 2.74 GB). Select **Qwen · Local**. The first request includes loading the model. To install both local models, use `pnpm models`. The script requires `curl` and checks the size and SHA-256 digest of each file.
+While the microphone listens for commands, each phrase it picks up is sent as audio while you speak, to be transcribed, and its language is detected automatically. The composer then receives the text and a description of the score, including any indication of detected singing. Recorded takes, imported files and video stay on the machine.
 
 With a composer ready, try these requests one at a time in an empty song.
 
@@ -45,7 +42,7 @@ With a composer ready, try these requests one at a time in an empty song.
 3. “I'd like a house piano that hits the offbeats harder. Keep the chords.”
 4. “Keep the same notes and shorten the piano's release.”
 
-**Activity** shows the text, the model, the returned instructions, the context, any rejected changes and the costs reported by the gateway. Each response depends on the model and the current score. If something fails, you can carry on with the manual controls.
+**Activity** shows the text, the returned instructions, the context, any rejected changes and the costs reported by the gateway. Each response depends on the model and the current score. If something fails, you can carry on with the manual controls.
 
 **Record or import** separates notes from voice. Melody, bass and piano turn singing into editable events, even without a composer. To give the chords your own rhythm, sing repeated syllables on one pitch into the **Piano** track. With **Voice**, the project keeps your take untouched and plays a finished version of it: tuned to the chords, leveled, cleaned of room noise and harsh sibilants, and placed in front of a backing that makes room for it. **Choir** adds harmonies that follow the chords, **High voice** and **Deep** change register, and **Original** plays the take as recorded. The program does not generate speech. To record a clean tune, use headphones and sing one note at a time after the four-beat count-in.
 
@@ -59,7 +56,7 @@ With a composer ready, try these requests one at a time in an empty song.
 | F · Esc | Full-screen projection · close or stop |
 | ⌘/Ctrl + Z · with Shift | Undo · redo |
 
-The studio saves the latest project in IndexedDB. From **Export** you can download a `.helium` project with any recording, a 24-bit 44.1 kHz stereo WAV, a multitrack MIDI file or a 1080p video of one loop. MIDI keeps the notes and dynamics. To get back the same sounds, effects and any vocals, use the project or the WAV.
+The studio saves the latest project in IndexedDB. From **Export** you can download a `.composer` project with any recording, a 24-bit 44.1 kHz stereo WAV, a multitrack MIDI file or a 1080p video of one loop. MIDI keeps the notes and dynamics. To get back the same sounds, effects and any vocals, use the project or the WAV.
 
 The current music format covers one to eight bars in 4/4, one chord per bar and 55–200 BPM. The projection uses WebGL 2 and has a 2D fallback view. Video encoding requires WebCodecs with H.264/AAC or VP9/Opus.
 

@@ -12,6 +12,12 @@ async function save(page: Page) {
   return parseProject(await readFile(await (await file).path(), "utf8"))
 }
 
+async function demo(page: Page) {
+  await page.getByRole("button", { name: "Project menu", exact: true }).click()
+  await page.getByRole("button", { name: /^Example songs/ }).click()
+  await page.getByRole("button", { name: /^Disco/ }).click()
+}
+
 test("lo stesso audio importato diventa note espressive o una presa vocale solo su scelta esplicita", async ({
   page,
 }) => {
@@ -129,7 +135,7 @@ test("un rifiuto del microfono lascia disponibili i controlli manuali", async ({
   await page.goto("/")
   await page.keyboard.press("h")
   await expect(page.getByRole("alert")).toContainText("Microphone blocked")
-  await page.getByRole("button", { name: "Play the demo" }).click()
+  await demo(page)
   await expect(page.getByRole("button", { name: "Pause · Space" })).toBeVisible()
 })
 
@@ -158,13 +164,18 @@ test("una pausa a metà comando non applica la prima metà e la frase completa m
     })
   })
   const posts: string[] = []
+  const phrases: Record<string, number> = {}
   await page.route("**/studio-api/**", async (route) => {
     const request = route.request()
     const path = request.url().split("/").pop()!
-    if (path === "status") return route.fulfill({ json: { speech: true, composer: true } })
+    if (path === "status") return route.fulfill({ json: { speech: true } })
     posts.push(path)
-    if (path === "transcribe") {
-      const half = request.postDataBuffer()!.length < 32000 * 1.9
+    if (path.startsWith("transcribe")) {
+      const query = new URL(request.url()).searchParams
+      const id = query.get("id")!
+      phrases[id] = (phrases[id] ?? 0) + (request.postDataBuffer()?.length ?? 0)
+      if (!query.has("end")) return route.fulfill({ json: {} })
+      const half = phrases[id] < 32000 * 1.9
       return route.fulfill({ json: { text: half ? "metà" : "intero", model: "test", elapsedMs: 1 } })
     }
     if (path === "compose") {
@@ -174,7 +185,7 @@ test("una pausa a metà comando non applica la prima metà e la frase completa m
     return route.fulfill({ json: { ready: true } })
   })
   await page.goto("/")
-  await expect(page.locator(".model-label")).toBeVisible()
+  await expect(page.getByLabel("Music request")).toBeVisible()
   await page.waitForTimeout(400)
   expect(posts, "Il solo caricamento non prepara i modelli").toEqual([])
   await page.keyboard.press("m")

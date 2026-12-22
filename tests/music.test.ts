@@ -18,7 +18,6 @@ import { arrangeTrack, auditionNotes, score } from "../src/music/score.ts"
 import { chordAt, parseChord, transposed, qualities } from "../src/music/theory.ts"
 import { occurrences } from "../src/audio/timeline.ts"
 import { gatewayBody } from "../server/cloud.ts"
-import { fullModel } from "../src/music/models.ts"
 import { parseCommands } from "../server/prompt.ts"
 
 test("il progetto iniziale è silenzioso e nessun testo naturale può attivare i comandi musicali", () => {
@@ -46,7 +45,7 @@ test("il progetto iniziale è silenzioso e nessun testo naturale può attivare i
 test("solo stato musicale e testo vanno al compositore, nessun formato audio", () => {
   const prompt = 'Cambia il timbro "della melodia"'
   const state = describe(session(true), "lead")
-  const body = gatewayBody(fullModel, prompt, state)
+  const body = gatewayBody(prompt, state)
   assert.equal(body.model, "google/gemini-helium")
   assert.equal(body.messages.length, 2)
   assert.ok(body.messages.every((m) => typeof m.content === "string"))

@@ -8,9 +8,10 @@ import { session } from "../src/music/session.ts"
 import { score } from "../src/music/score.ts"
 import { drawField } from "../src/scene/field.ts"
 import { Recorder } from "../src/voice/recorder.ts"
-import { composeAhead, generate, type Transcript } from "../src/voice/service.ts"
+import { listen as hear, type Transcript } from "../src/voice/service.ts"
 import type { Engine } from "../src/audio/engine.ts"
 import { queue } from "../server/api.ts"
+import { listen } from "../server/speech.ts"
 import { melody, pitches } from "./sung-input.ts"
 
 test("dodici note sintetiche con vibrato conservano ritmo e altezze in due frequenze di campionamento", () => {
@@ -109,35 +110,6 @@ const rate = 48000
 const sound = (seconds: number, level: number) =>
   Array.from({ length: Math.round((seconds * rate) / 1024) }, () => new Float32Array(1024).fill(level))
 
-test("l’anticipo contiene la stessa voce e ha la stessa durata della frase confermata", () => {
-  for (const pause of [0.2, 0.5]) {
-    const gate = new SpeechGate(rate)
-    let preview: Float32Array | undefined, phrase: Float32Array | undefined
-    const input = [
-      ...sound(0.5, 0.0004),
-      ...sound(0.6, 0.15),
-      ...sound(pause, 0.0004),
-      ...sound(0.5, 0.12),
-      ...sound(0.8, 0.0004),
-    ]
-    let starts = 0
-    for (const [i, samples] of input.entries()) {
-      phrase ??= gate.push({ at: (i * 1024) / rate, samples }, intensity(samples))
-      if (!gate.pausing) {
-        if (!phrase) preview = undefined
-      } else if (!preview) {
-        preview = gate.preview()
-        starts++
-      }
-    }
-    assert.ok(preview && phrase)
-    // Only the longer pause looks like an ending, and it is discarded.
-    assert.equal(starts, pause > 0.3 ? 2 : 1)
-    assert.equal(preview.length, phrase.length)
-    assert.deepEqual(preview, phrase)
-  }
-})
-
 test("una pausa breve non invia mezza frase e una frase confermata è riconosciuta una volta sola", async () => {
   let onChunk: (event: { data: unknown }) => void = () => {}
   const node = () => ({
@@ -168,9 +140,11 @@ test("una pausa breve non invia mezza frase e una frase confermata è riconosciu
     },
   })
   try {
-    const early: AbortSignal[] = [],
+    const sent: Float32Array[][] = [],
+      phrases: Float32Array[] = [],
+      early: AbortSignal[] = [],
       heard: (Promise<Transcript> | undefined)[] = []
-    let onsets = 0
+    let finished = 0
     const nothing = () => {}
     const recorder = new Recorder({ context, unlock: async () => context } as unknown as Engine, {
       changed: nothing,
@@ -179,11 +153,22 @@ test("una pausa breve non invia mezza frase e una frase confermata è riconosciu
       take: nothing,
       piano: nothing,
       melody: nothing,
-      phrase: (_samples, _rate, _endAt, transcript) => heard.push(transcript),
-      speaking: () => onsets++,
-      pausing: async (_samples, _rate, signal) => {
+      phrase: (samples, _rate, _endAt, transcript) => {
+        phrases.push(samples)
+        heard.push(transcript)
+      },
+      listen: (_rate, signal) => {
+        const parts: Float32Array[] = []
+        sent.push(parts)
         early.push(signal)
-        return { text: String(early.length), model: "", elapsedMs: 0 }
+        const text = String(early.length)
+        return {
+          push: (samples) => parts.push(samples),
+          finish: async () => {
+            finished++
+            return { text, model: "", elapsedMs: 0 }
+          },
+        }
       },
     })
     await recorder.toggleListening()
@@ -191,17 +176,27 @@ test("una pausa breve non invia mezza frase e una frase confermata è riconosciu
     const say = (...blocks: Float32Array[][]) => {
       for (const samples of blocks.flat()) onChunk({ data: { at: (frame++ * 1024) / rate, samples } })
     }
-    say(sound(0.5, 0.0004), sound(0.6, 0.15), sound(0.45, 0.0004))
+    // It is sent while it is spoken, and its words are asked for in the pause.
+    say(sound(0.5, 0.0004), sound(0.6, 0.15))
+    assert.equal(early.length, 1)
+    assert.ok(sent[0].length > 10)
+    assert.equal(finished, 0)
+    say(sound(0.45, 0.0004))
+    assert.equal(finished, 1)
     assert.equal(early.length, 1)
     assert.equal(early[0].aborted, false)
     say(sound(0.4, 0.15))
     assert.equal(early[0].aborted, true)
     assert.equal(heard.length, 0)
     say(sound(0.9, 0.0004))
-    assert.equal(onsets, 1)
     assert.equal(early.length, 2)
     assert.equal(early[1].aborted, false)
     assert.equal((await heard[0])?.text, "2")
+    assert.equal(finished, 2)
+    // The second attempt starts again from the beginning of the phrase.
+    const audio = Float32Array.from(sent[1].flatMap((part) => [...part]))
+    assert.ok(audio.length > 1.4 * rate && audio.length < phrases[0].length)
+    assert.deepEqual(audio, phrases[0].subarray(0, audio.length))
     say(sound(0.6, 0.15), sound(0.45, 0.0004))
     recorder.cancel()
     assert.equal(early.length, 3)
@@ -220,48 +215,16 @@ test("una pausa breve non invia mezza frase e una frase confermata è riconosciu
     assert.equal(heard.length, 2)
     assert.equal(early[3].aborted, true)
     assert.equal(heard[1], undefined)
+    // Switching the microphone off mid-word ends the phrase being sent.
+    const before = heard.length
+    say(sound(0.9, 0.0004), sound(0.4, 0.15))
+    await recorder.toggleListening()
+    assert.equal(heard.length, before + 1)
+    assert.equal((await heard[before])?.text, String(early.length))
+    assert.equal(early.at(-1)!.aborted, false)
   } finally {
     Object.defineProperty(globalThis, "navigator", saved)
   }
-})
-
-test("una risposta anticipata vale solo per le stesse parole e lo stesso brano", async (t) => {
-  const sent: { state: string; signal: AbortSignal }[] = []
-  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-    init.signal!.throwIfAborted()
-    const { state } = JSON.parse(init.body as string)
-    sent.push({ state, signal: init.signal! })
-    await new Promise((resolve) => setTimeout(resolve, 2))
-    init.signal!.throwIfAborted()
-    return Response.json({ edits: [state] })
-  })
-  const { signal } = new AbortController()
-  composeAhead("più veloce", "bpm 100", "local", signal)
-  assert.deepEqual((await generate("più veloce", "bpm 100", "local", signal)).edits, ["bpm 100"])
-  assert.equal(sent.length, 1)
-  await generate("più veloce", "bpm 100", "local", signal)
-  assert.equal(sent.length, 2, "Una risposta non si riusa per un secondo comando")
-  composeAhead("più veloce", "bpm 100", "local", signal)
-  assert.deepEqual((await generate("più veloce", "bpm 120", "local", signal)).edits, ["bpm 120"])
-  assert.equal(sent.length, 4)
-  assert.equal(sent[2].signal.aborted, true)
-  const resumed = new AbortController()
-  composeAhead("più", "bpm 120", "local", resumed.signal)
-  resumed.abort()
-  assert.deepEqual((await generate("più", "bpm 120", "local", signal)).edits, ["bpm 120"])
-  assert.equal(sent.length, 6)
-})
-
-test("una risposta anticipata che fallisce mostra l’errore senza ripetere la richiesta", async (t) => {
-  let sent = 0
-  t.mock.method(globalThis, "fetch", async () => {
-    sent++
-    return new Response(JSON.stringify({ error: "Troppo lungo" }), { status: 500 })
-  })
-  const { signal } = new AbortController()
-  composeAhead("più veloce", "brano", "local", signal)
-  await assert.rejects(generate("più veloce", "brano", "local", signal), /Troppo lungo/)
-  assert.equal(sent, 1)
 })
 
 test("una richiesta annullata libera subito il posto in coda senza essere eseguita", async () => {
@@ -284,4 +247,113 @@ test("una richiesta annullata libera subito il posto in coda senza essere esegui
   assert.deepEqual(await Promise.all(last), [1, 2, 3])
   await Promise.all(cancelled.map((c) => c.job))
   assert.equal(await schedule(signal, async () => 5), 5)
+})
+
+test("la voce parte mentre si parla verso il solo modello del server e i suoni descritti non diventano parole", async () => {
+  type Sent = string | Uint8Array
+  const sockets: FakeSocket[] = []
+  class FakeSocket {
+    static CONNECTING = 0
+    static OPEN = 1
+    readyState = 0
+    sent: Sent[] = []
+    onopen = () => {}
+    onmessage = (_event: { data: string }) => {}
+    onclose = () => {}
+    url: string
+    protocols: string[]
+    constructor(url: string, protocols: string[]) {
+      this.url = url
+      this.protocols = protocols
+      sockets.push(this)
+    }
+    send(data: Sent) {
+      this.sent.push(data)
+    }
+    close() {
+      this.readyState = 3
+      this.onclose()
+    }
+    open() {
+      this.readyState = 1
+      this.onopen()
+    }
+    say(part: unknown) {
+      this.onmessage({ data: JSON.stringify(part) })
+    }
+  }
+  const saved = globalThis.WebSocket
+  Object.assign(globalThis, { WebSocket: FakeSocket })
+  try {
+    const pcm = Buffer.from(new Int16Array(50000).map((_, i) => i % 3000).buffer)
+    const phrase = listen("chiave")
+    const [socket] = sockets
+    const url = new URL(socket.url)
+    assert.equal(url.host, "ai-gateway.vercel.sh")
+    assert.equal(url.searchParams.get("ai-model-id"), "google/gemini-transcribe-live-1")
+    assert.ok(socket.protocols.includes("ai-gateway-auth.chiave"))
+    // Audio spoken before the connection opens is kept, in order.
+    phrase.push(pcm.subarray(0, 100))
+    assert.equal(socket.sent.length, 0)
+    socket.open()
+    phrase.push(pcm.subarray(100))
+    const words = phrase.finish()
+    const audio = socket.sent.filter((data) => typeof data !== "string")
+    const control = socket.sent.filter((data) => typeof data === "string").map((data) => JSON.parse(data))
+    assert.deepEqual(control[0].inputAudioFormat, { type: "audio/pcm", rate: 16000 })
+    assert.deepEqual(
+      control.map((c) => c.type),
+      ["transcription-stream.start", "transcription-stream.audio-done"],
+    )
+    assert.equal(typeof socket.sent[0], "string")
+    assert.equal(typeof socket.sent.at(-1), "string")
+    assert.ok(audio.every((data) => data.length <= 65536))
+    assert.deepEqual(Buffer.concat(audio), pcm)
+    socket.say({ type: "transcript-partial", text: "Mute" })
+    socket.say({ type: "finish", text: " [Music] Mute the drums. ♪" })
+    assert.equal(await words, "Mute the drums.")
+
+    const refused = listen("chiave")
+    sockets[1].close()
+    await assert.rejects(refused.finish(), /Check the AI key/)
+    const cut = listen("chiave")
+    sockets[2].open()
+    sockets[2].say({ type: "error", error: { message: "dettaglio" } })
+    await assert.rejects(cut.finish(), /did not process/)
+    assert.throws(() => listen(""), /AI_GATEWAY_API_KEY/)
+    assert.equal(sockets.length, 3)
+  } finally {
+    globalThis.WebSocket = saved
+  }
+})
+
+test("il browser invia la frase a pezzi ordinati e un pezzo perso la annulla per intero", async (t) => {
+  const posts: { query: URLSearchParams; bytes: number }[] = []
+  let broken = false
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const query = new URLSearchParams(url.split("?")[1])
+    await new Promise((resolve) => setTimeout(resolve, posts.length ? 0 : 20))
+    posts.push({ query, bytes: (init.body as ArrayBuffer).byteLength })
+    if (broken) return Response.json({ error: "interrotta" }, { status: 410 })
+    return Response.json(query.has("end") ? { text: "ok" } : {})
+  })
+  const { signal } = new AbortController()
+  const phrase = hear(48000, signal)
+  for (let i = 0; i < 12; i++) phrase.push(new Float32Array(1024))
+  assert.equal((await phrase.finish()).text, "ok")
+  assert.deepEqual(
+    posts.map(({ query }) => [query.has("start"), query.has("end")]),
+    [
+      [true, false],
+      [false, false],
+      [false, true],
+    ],
+  )
+  assert.equal(new Set(posts.map(({ query }) => query.get("id"))).size, 1)
+  assert.ok(Math.abs(posts.reduce((sum, p) => sum + p.bytes, 0) - (12 * 1024 * 2) / 3) < 8)
+  broken = true
+  const lost = hear(48000, signal)
+  for (let i = 0; i < 12; i++) lost.push(new Float32Array(1024))
+  await assert.rejects(lost.finish(), /interrotta/)
+  assert.equal(posts.length, 4)
 })

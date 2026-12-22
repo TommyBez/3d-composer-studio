@@ -46,7 +46,6 @@
   right: var(--pad);
 }
 .timing,
-.models,
 .capture {
   left: 50%;
   transform: translateX(-50%);
@@ -54,7 +53,6 @@
 .history,
 .guide,
 .master,
-.models,
 .capture {
   bottom: calc(var(--bottom) + 83px);
 }
@@ -336,20 +334,12 @@ input[type="number"]::-webkit-outer-spin-button {
   display: block;
   margin-top: 6px;
 }
-.models label {
-  margin: 4px 0 7px;
-}
-.models hr {
-  margin: 14px 0;
-}
-.models .menu-item,
 .capture .menu-item {
   padding: 10px;
   justify-content: center;
   background: var(--fill);
 }
-.capture .contents,
-.models .contents {
+.capture .contents {
   padding-bottom: 10px;
 }
 .tile-grid {
@@ -422,8 +412,7 @@ kbd {
 }
 .history summary:hover,
 .example:hover,
-.capture .menu-item:hover,
-.models .menu-item:hover {
+.capture .menu-item:hover {
   background: var(--light);
 }
 .history summary b {
@@ -673,7 +662,6 @@ kbd {
   .guide,
   .history,
   .master,
-  .models,
   .capture {
     bottom: calc(var(--bottom) + 68px);
   }
@@ -695,7 +683,6 @@ kbd {
   .sheet.guide,
   .sheet.master,
   .sheet.history,
-  .sheet.models,
   .sheet.capture {
     top: auto;
     bottom: calc(var(--bottom) + 59px);

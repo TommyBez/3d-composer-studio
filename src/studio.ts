@@ -24,10 +24,8 @@ import { Recorder } from "./voice/recorder.ts"
 import {
   generate,
   modelStatus,
+  listen,
   recognize,
-  composeAhead,
-  warm,
-  type Language,
   type ModelStatus,
   type Inference,
   type Transcript,
@@ -36,7 +34,6 @@ import {
 import { pianoPattern } from "./voice/rhythm.ts"
 import { quantize, type MelodyTrack } from "./voice/melody.ts"
 import { analysePhrase, evidence, type Articulation } from "./voice/analysis.ts"
-import { providerName, isCloudModel, type Provider } from "./music/models.ts"
 import { noteName, plural } from "./music/theory.ts"
 
 export type LogEntry = {
@@ -45,7 +42,6 @@ export type LogEntry = {
   at: number
   source: "voice" | "text" | "record"
   state?: string
-  provider?: Provider
   inference?: Inference
   transcript?: Transcript
   rejected?: string[]
@@ -72,8 +68,7 @@ export class Studio {
   project: Project
   engine: Engine
   recorder: Recorder
-  models: ModelStatus = { composer: false, speech: false }
-  language: Language = "auto"
+  models: ModelStatus = { speech: false }
   notice?: Notice
   working = ""
   exporting = false
@@ -83,7 +78,6 @@ export class Studio {
   previous: Project[] = []
   future: Project[] = []
   projection = false
-  provider: Provider = "local"
   private last?: TrackId
   private lastEdit?: { key: string; time: number }
   private controller = new AbortController()
@@ -91,7 +85,6 @@ export class Studio {
   private hide?: number
   private toSave?: number
   private listeners = new Set<() => void>()
-  private modelChosen = false
   private ready: Promise<void>
 
   constructor(initial?: Project) {
@@ -104,8 +97,7 @@ export class Studio {
       error: this.error,
       phrase: (samples, rate, endAt, heard) =>
         this.enqueue((signal) => this.spoken(samples, rate, endAt, signal, heard)),
-      speaking: () => this.warmComposer(),
-      pausing: this.anticipate,
+      listen: this.hear,
       cancelSpeech: () => this.abortCommands(),
       melody: this.insertMelody,
       piano: this.insertPiano,
@@ -113,16 +105,6 @@ export class Studio {
     })
     this.ready = modelStatus().then((status) => {
       this.models = status
-      if (status.cloud && !this.modelChosen) {
-        this.provider = status.cloud
-        try {
-          const selection = localStorage.getItem("studio.composer")
-          if (selection === "local" || isCloudModel(selection)) this.provider = selection
-          else if (selection !== null) localStorage.removeItem("studio.composer")
-        } catch {
-          /* browser storage may be disabled */
-        }
-      }
       this.changed()
     })
     const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 200))
@@ -317,32 +299,14 @@ export class Studio {
     event.preventDefault()
   }
 
-  setProvider = (provider: Provider) => {
-    if (this.locked) return
-    this.recorder.cancel()
-    this.modelChosen = true
-    this.provider = provider
-    try {
-      localStorage.setItem("studio.composer", provider)
-    } catch {
-      /* for this session only */
-    }
-    this.warmComposer()
-    this.changed()
-  }
-
   listen = async () => {
     await this.ready
     if (!this.models.speech && !this.recorder.listening) {
       this.models = await modelStatus()
       if (!this.models.speech) {
-        this.error("To use voice commands, install Whisper with pnpm models speech.")
+        this.error("To use voice commands, set AI_GATEWAY_API_KEY on the server.")
         return
       }
-    }
-    if (!this.recorder.listening && !this.recorder.opening) {
-      warm("speech")
-      this.warmComposer()
     }
     await this.recorder.toggleListening()
   }
@@ -374,27 +338,9 @@ export class Studio {
     this.history = [{ ...entry, at: Date.now() }, ...this.history.slice(0, 39)]
     this.changed()
   }
-  // Only the installed local model is prepared or asked ahead of time. A
-  // cloud model is paid for each request, including those discarded.
-  private get composesLocally() {
-    return this.provider === "local" && this.models.composer
-  }
-  private warmComposer() {
-    if (this.composesLocally) warm("composer", describe(this.song, this.last, !!this.project.take))
-  }
-  private anticipate = (samples: Float32Array, rate: number, cancelled: AbortSignal) => {
-    const signal = AbortSignal.any([cancelled, this.controller.signal])
-    const transcript = recognize(samples, rate, this.language, signal)
-    if (this.composesLocally && !this.working)
-      void Promise.all([transcript, analysePhrase(samples, rate, signal)])
-        .then(([{ text }, sung]) => {
-          if (signal.aborted || this.working || (!text && !evidence(sung.notes, sung.strikes))) return
-          const request = this.request(text, sung)
-          composeAhead(request.text, request.state, "local", signal)
-        })
-        .catch(() => {})
-    return transcript
-  }
+  // Transcribe a phrase while it is spoken.
+  private hear = (rate: number, cancelled: AbortSignal) =>
+    listen(rate, AbortSignal.any([cancelled, this.controller.signal]))
   private request(raw: string, sung?: Articulation) {
     let state = describe(this.song, this.last, !!this.project.take)
     if (sung)
@@ -415,8 +361,7 @@ export class Studio {
     this.working = "Transcribing…"
     this.changed()
     const [transcript, { notes, strikes }] = await Promise.all([
-      heard?.catch(() => recognize(samples, rate, this.language, signal)) ??
-        recognize(samples, rate, this.language, signal),
+      heard?.catch(() => recognize(samples, rate, signal)) ?? recognize(samples, rate, signal),
       analysePhrase(samples, rate, signal),
     ])
     if (!transcript.text && !evidence(notes, strikes)) return
@@ -434,24 +379,22 @@ export class Studio {
   private async execute(raw: string, signal: AbortSignal, phrase?: AudioPhrase, transcript?: Transcript) {
     await this.ready
     signal.throwIfAborted()
-    const provider = this.provider
     const { text, state } = this.request(raw, phrase)
     const source = phrase ? "voice" : "text"
     const audioSeconds = phrase?.duration
     const trace = {
       state,
-      provider,
       text: raw || "Hummed phrase",
       source,
       transcript,
       audioSeconds,
     } as const
     const startedPlaying = this.playing
-    this.working = providerName(provider) + " is composing…"
+    this.working = "Composing…"
     this.changed()
     let inference: Inference
     try {
-      inference = await generate(text, state, provider, signal)
+      inference = await generate(text, state, signal)
     } catch (e) {
       if (!signal.aborted) this.log({ ...trace, changes: [], error: message(e) })
       throw e
@@ -494,9 +437,7 @@ export class Studio {
       const count = result.rejected.length
       const detail = count
         ? (count === 1 ? "One change rejected" : count + " changes rejected") + " · See activity"
-        : phrase
-          ? entry.text
-          : undefined
+        : undefined
       this.notify(labels.slice(0, 4).join(" · "), detail)
     }
     if (capture) {
@@ -588,7 +529,7 @@ export class Studio {
       }
     } catch {
       this.error(
-        target ? "This audio could not be read. Use a WAV or MP3 file." : "Choose a valid .helium project.",
+        target ? "This audio could not be read. Use a WAV or MP3 file." : "Choose a valid .composer project.",
       )
     }
   }
@@ -596,7 +537,7 @@ export class Studio {
   async export(kind: Download) {
     if (this.exporting) return
     const current = this.project
-    const name = "Helium-" + this.song.style + "-" + this.song.bpm
+    const name = "3d-composer-" + this.song.style + "-" + this.song.bpm
     const controller = (this.exportController = new AbortController())
     this.exporting = true
     if (kind === "video") this.progress = 0
@@ -619,7 +560,7 @@ export class Studio {
       } else if (kind === "wav") download(asWave(await renderLoop(current)), name + ".wav")
       else if (kind === "midi")
         download(new Blob([encodeMidi(current.song)], { type: "audio/midi" }), name + ".mid")
-      else download(new Blob([projectText(current)], { type: "application/json" }), name + ".helium")
+      else download(new Blob([projectText(current)], { type: "application/json" }), name + ".composer")
     } catch (error) {
       if (!controller.signal.aborted) this.error(message(error))
     } finally {

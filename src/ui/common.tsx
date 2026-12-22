@@ -10,16 +10,7 @@ import { X, type LucideIcon } from "lucide-react"
 import type { Studio } from "../studio.ts"
 
 export type Panel =
-  | "examples"
-  | "project"
-  | "transport"
-  | "mixer"
-  | "download"
-  | "history"
-  | "record"
-  | "help"
-  | "models"
-  | "volume"
+  "examples" | "project" | "transport" | "mixer" | "download" | "history" | "record" | "help" | "volume"
 export type Controls = { studio: Studio; show: (panel?: Panel) => void; active?: Panel }
 
 // The studio is mutable, so a memoised component must draw only what it selects

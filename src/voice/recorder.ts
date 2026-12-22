@@ -15,7 +15,7 @@ import { quantize, type MelodyTrack } from "./melody.ts"
 import { pianoPattern } from "./rhythm.ts"
 import { analysePhrase } from "./analysis.ts"
 import { TakeMonitor, placeInLoop } from "./monitor.ts"
-import type { Transcript } from "./service.ts"
+import type { Listener, Transcript } from "./service.ts"
 
 type Recording = {
   start: number
@@ -34,9 +34,8 @@ type Callbacks = {
   changed: () => void
   error: (message: string) => void
   phrase: (data: Float32Array, rate: number, endAt: number, heard?: Promise<Transcript>) => void
-  // Optional head starts while listening. Neither may change the session.
-  speaking?: () => void
-  pausing?: (data: Float32Array, rate: number, signal: AbortSignal) => Promise<Transcript>
+  // Optional head start while listening. It may not change the session.
+  listen?: (rate: number, signal: AbortSignal) => Listener
   cancelSpeech: () => void
   take: (take: Take) => void
   piano: (phrase: PianoPattern) => void
@@ -76,7 +75,12 @@ export class Recorder {
   private window = new Float32Array(2048)
   private analysis?: AbortController
   private recent: Chunk[] = []
-  private early?: { controller: AbortController; heard: Promise<Transcript>; lastSound: number }
+  private live?: {
+    controller: AbortController
+    listener: Listener
+    words?: Promise<Transcript>
+    lastSound: number
+  }
 
   constructor(engine: Engine, callbacks: Callbacks) {
     this.callbacks = callbacks
@@ -138,27 +142,36 @@ export class Recorder {
     }
   }
 
-  // Recognise a phrase during the silence that confirms its end. Nothing is
-  // done with the words until then, and none are kept if the voice resumes.
-  private anticipate(gate: SpeechGate, rate: number) {
-    if (!gate.pausing) this.forget()
-    else if (!this.early && this.callbacks.pausing) {
+  // Send a phrase while it is spoken, and ask for its words during the silence
+  // that confirms its end. Nothing is done with them until then, and if the
+  // voice resumes the whole phrase is sent again.
+  private follow(gate: SpeechGate, chunk: Chunk, rate: number) {
+    if (this.live?.words && !gate.pausing) this.forget()
+    if (!gate.voiced || this.live?.words) return
+    if (this.live) this.live.listener.push(chunk.samples)
+    else if (this.callbacks.listen) {
       const controller = new AbortController()
-      const heard = this.callbacks.pausing(gate.preview(), rate, controller.signal)
-      heard.catch(() => {})
-      this.early = { controller, heard, lastSound: gate.lastSound }
+      const listener = this.callbacks.listen(rate, controller.signal)
+      listener.push(gate.heard())
+      this.live = { controller, listener, lastSound: 0 }
+    }
+    if (this.live && gate.pausing) {
+      this.live.words = this.live.listener.finish()
+      this.live.words.catch(() => {})
+      this.live.lastSound = gate.lastSound
     }
   }
   private forget() {
-    this.early?.controller.abort()
-    this.early = undefined
+    this.live?.controller.abort()
+    this.live = undefined
   }
-  private commit(gate: SpeechGate, samples: Float32Array, rate: number, endAt: number) {
+  private commit(gate: SpeechGate, samples: Float32Array, rate: number, endAt: number, last?: Chunk) {
     // The longest phrases may be cut on the very chunk where the voice resumes.
-    if (this.early?.lastSound !== gate.lastSound) this.forget()
-    const heard = this.early?.heard
-    this.early = undefined
-    this.callbacks.phrase(samples, rate, endAt, heard)
+    if (this.live?.words && this.live.lastSound !== gate.lastSound) this.forget()
+    const live = this.live
+    this.live = undefined
+    if (live && !live.words && last) live.listener.push(last.samples)
+    this.callbacks.phrase(samples, rate, endAt, live?.words ?? live?.listener.finish())
   }
 
   private close() {
@@ -212,11 +225,9 @@ export class Recorder {
       const gate = this.gate
       this.recent.push(chunk)
       while (this.recent.length > 1 && chunk.at - this.recent[0].at > 16) this.recent.shift()
-      const speaking = gate.speaking
       const samples = gate.push(chunk, rms)
-      if (samples) this.commit(gate, samples, rate, chunk.at + chunk.samples.length / rate)
-      else this.anticipate(gate, rate)
-      if (!speaking && gate.speaking) this.callbacks.speaking?.()
+      if (samples) this.commit(gate, samples, rate, chunk.at + chunk.samples.length / rate, chunk)
+      else this.follow(gate, chunk, rate)
     }
   }
 

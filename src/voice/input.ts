@@ -78,8 +78,8 @@ export function prepareRecording(samples: Float32Array, rate: number) {
   return samples.map((x, i) => x * scale * Math.min(1, i / fade, (samples.length - i - 1) / fade))
 }
 
-// Commit after this much silence. The first part of it is enough to start
-// recognition, which is discarded if the voice resumes.
+// Commit after this much silence. The first part of it is enough to ask for
+// the words, which are discarded if the voice resumes.
 const phraseEnd = 0.6
 const likelyEnd = 0.3
 
@@ -94,13 +94,14 @@ export class SpeechGate {
   private hot = 0
   private rate: number
 
-  get speaking() {
-    return this.phrase.length > 0
+  // Long enough to be a voice rather than a knock.
+  get voiced() {
+    return this.phrase.length > 0 && this.lastSound - this.firstSound >= 0.12
   }
   // A short silence, probably the end of the phrase but not yet confirmed.
   get pausing() {
     const last = this.phrase.at(-1)
-    return !!last && last.at - this.lastSound > likelyEnd && this.lastSound - this.firstSound >= 0.12
+    return !!last && this.voiced && last.at - this.lastSound > likelyEnd
   }
 
   constructor(rate: number) {
@@ -128,29 +129,17 @@ export class SpeechGate {
     if (chunk.at - this.lastSound > phraseEnd || chunk.at - this.firstSound > 14) return this.flush()
   }
 
-  // The phrase as it will be if the silence lasts, at the same length, so
-  // that the recogniser uses the same window. Ambient noise fills the rest:
-  // digital silence changed the words of short commands more often.
-  preview() {
+  // The phrase so far, with the silence between its sounds.
+  heard() {
     const start = this.phrase[0].at
     const last = this.phrase.at(-1)!
-    const chunk = last.samples.length / this.rate
-    const chunks = Math.floor(phraseEnd / chunk) + 2
-    const pcm = captureWindow(this.phrase, this.rate, start, this.lastSound - start + chunks * chunk)
-    const known = Math.round((last.at - start + chunk) * this.rate)
-    const ambient = Math.round((likelyEnd / 1.5) * this.rate)
-    for (let i = known; i < pcm.length; i++) pcm[i] = pcm[i - ambient]
-    return pcm
+    return captureWindow(this.phrase, this.rate, start, last.at - start + last.samples.length / this.rate)
   }
 
   flush() {
-    const segments = this.phrase
-    const duration = this.lastSound - this.firstSound
+    const phrase = this.voiced ? this.heard() : undefined
     this.reset()
-    if (!segments.length || duration < 0.12) return
-    const start = segments[0].at
-    const last = segments.at(-1)!
-    return captureWindow(segments, this.rate, start, last.at - start + last.samples.length / this.rate)
+    return phrase
   }
 
   reset() {

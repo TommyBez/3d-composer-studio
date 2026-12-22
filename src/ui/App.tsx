@@ -7,7 +7,6 @@ import {
   Maximize,
   Mic,
   Minimize,
-  Play,
   Redo2,
   SlidersVertical,
   Undo2,
@@ -180,9 +179,6 @@ export function App({ studio: s }: { studio: Studio }) {
           <button className="start-mic" aria-label="Start with your voice" onClick={() => void s.listen()}>
             <Mic size={31} strokeWidth={1.7} />
             <span>Speak to start</span>
-          </button>
-          <button className="demo-link" onClick={() => s.example()}>
-            <Play size={12} fill="currentColor" /> Play the demo
           </button>
         </div>
       )}
