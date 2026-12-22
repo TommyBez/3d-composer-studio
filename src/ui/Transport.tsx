@@ -1,35 +1,49 @@
-import { useRef, useState, type FormEvent } from "react"
+import { memo, useRef, useState, type FormEvent } from "react"
 import { Check, ChevronDown, Minus, Pause, Play, Plus, SkipBack, Square, TimerReset } from "lucide-react"
 import { changeKey, loopBeats, styles } from "../music/session.ts"
 import { clamp, keyName, mod, parseChord, pitchNames } from "../music/theory.ts"
-import { IconButton, Range, Sheet, useFrame, type Controls } from "./common.tsx"
+import { IconButton, Range, Sheet, useFrame, useStudio, type Controls } from "./common.tsx"
 
-export function Transport({ studio: s, active, show }: Controls) {
-  const { song } = s
+export const Transport = memo(function Transport({ studio: s, active, show }: Controls) {
+  const {
+    locked,
+    playing,
+    bpm,
+    chord: first,
+  } = useStudio(s, (s) => ({
+    locked: s.locked,
+    playing: s.playing,
+    bpm: s.song.bpm,
+    chord: s.hasSound ? s.song.progression[0] : "4/4",
+  }))
   const beat = useRef<HTMLSpanElement>(null)
   const chord = useRef<HTMLElement>(null)
   useFrame(() => {
+    const { song } = s
     const at = mod(s.engine.audiblePosition, loopBeats(song))
-    if (chord.current) chord.current.textContent = s.hasSound ? song.progression[Math.floor(at / 4)] : "4/4"
-    if (beat.current)
-      for (const [i, el] of [...beat.current.children].entries()) {
-        el.classList.toggle("lit", s.playing && Math.floor(at % 4) === i)
-      }
+    // Compare with the page itself, which React writes as well. Rewriting the
+    // same text would lay the bar out again on every frame.
+    const name = s.hasSound ? song.progression[Math.floor(at / 4)] : "4/4"
+    if (chord.current && chord.current.textContent !== name) chord.current.textContent = name
+    const lights = beat.current?.children ?? []
+    const current = s.playing ? Math.floor(at % 4) : -1
+    for (let i = 0; i < lights.length; i++)
+      if (lights[i].classList.contains("lit") !== (i === current)) lights[i].classList.toggle("lit")
   }, 30)
   return (
     <div className="transport glass group">
       <IconButton
         icon={SkipBack}
         label="Torna all’inizio · Home"
-        disabled={s.locked}
+        disabled={locked}
         onClick={() => s.engine.seek()}
         size={16}
       />
       <IconButton
         className="primary play"
-        icon={s.locked ? Square : s.playing ? Pause : Play}
+        icon={locked ? Square : playing ? Pause : Play}
         size={17}
-        label={s.locked ? "Termina registrazione" : s.playing ? "Pausa · Spazio" : "Riproduci · Spazio"}
+        label={locked ? "Termina registrazione" : playing ? "Pausa · Spazio" : "Riproduci · Spazio"}
         onClick={s.toggle}
       />
       <button
@@ -39,12 +53,12 @@ export function Transport({ studio: s, active, show }: Controls) {
         aria-expanded={active === "transport"}
       >
         <span className="bpm">
-          {song.bpm}
+          {bpm}
           <small>BPM</small>
         </span>
         <i className="divider" />
         <span className="current-chord">
-          <b ref={chord}>{s.hasSound ? song.progression[0] : "4/4"}</b>
+          <b ref={chord}>{first}</b>
           <span className="beats" ref={beat}>
             <i />
             <i />
@@ -56,10 +70,10 @@ export function Transport({ studio: s, active, show }: Controls) {
       </button>
     </div>
   )
-}
+})
 
 export function TransportSheet({ studio: s, show }: Controls) {
-  const { song } = s
+  const { song, locked } = useStudio(s, (s) => ({ song: s.song, locked: s.locked }))
   const [chords, setChords] = useState(song.progression.join(" "))
   const [bpm, setBpm] = useState(String(song.bpm))
   const [error, setError] = useState("")
@@ -95,7 +109,7 @@ export function TransportSheet({ studio: s, show }: Controls) {
   const minor = key.endsWith("m")
   return (
     <Sheet title="Tempo e armonia" show={show} className="timing">
-      <fieldset disabled={s.locked}>
+      <fieldset disabled={locked}>
         <div className="tempo-edit">
           <IconButton icon={Minus} label="Rallenta" onClick={() => tempo(song.bpm - 1)} />
           <label>

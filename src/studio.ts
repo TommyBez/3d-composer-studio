@@ -25,6 +25,8 @@ import {
   generate,
   modelStatus,
   recognize,
+  composeAhead,
+  warm,
   type Language,
   type ModelStatus,
   type Inference,
@@ -33,7 +35,7 @@ import {
 } from "./voice/service.ts"
 import { pianoPattern } from "./voice/rhythm.ts"
 import { quantize, type MelodyTrack } from "./voice/melody.ts"
-import { analysePhrase, evidence } from "./voice/analysis.ts"
+import { analysePhrase, evidence, type Articulation } from "./voice/analysis.ts"
 import { providerName, isCloudModel, type Provider } from "./music/models.ts"
 import { noteName } from "./music/theory.ts"
 
@@ -89,7 +91,6 @@ export class Studio {
   private hide?: number
   private toSave?: number
   private listeners = new Set<() => void>()
-  private revision = 0
   private modelChosen = false
   private ready: Promise<void>
 
@@ -101,7 +102,10 @@ export class Studio {
     this.recorder = new Recorder(this.engine, {
       changed: this.changed,
       error: this.error,
-      phrase: (samples, rate, endAt) => this.enqueue((signal) => this.spoken(samples, rate, endAt, signal)),
+      phrase: (samples, rate, endAt, heard) =>
+        this.enqueue((signal) => this.spoken(samples, rate, endAt, signal, heard)),
+      speaking: () => this.warmComposer(),
+      pausing: this.anticipate,
       cancelSpeech: () => this.abortCommands(),
       melody: this.insertMelody,
       piano: this.insertPiano,
@@ -121,6 +125,8 @@ export class Studio {
       }
       this.changed()
     })
+    const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 200))
+    idle(() => this.engine.prepare())
     window.addEventListener("pagehide", this.pageHidden)
     window.addEventListener("keydown", this.shortcuts)
     document.addEventListener("fullscreenchange", this.syncFullscreen)
@@ -143,11 +149,7 @@ export class Studio {
       id === "vocal" ? this.project.take && audible(this.song, id) : this.engine.performance[id].length > 0,
     )
   }
-  getSnapshot = () => this.revision
-  changed = () => {
-    this.revision++
-    this.listeners.forEach((listener) => listener())
-  }
+  changed = () => this.listeners.forEach((listener) => listener())
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => {
@@ -327,6 +329,7 @@ export class Studio {
     } catch {
       /* for this session only */
     }
+    this.warmComposer()
     this.changed()
   }
 
@@ -338,6 +341,10 @@ export class Studio {
         this.error("Per i comandi vocali installa Whisper con pnpm models speech.")
         return
       }
+    }
+    if (!this.recorder.listening && !this.recorder.opening) {
+      warm("speech")
+      this.warmComposer()
     }
     await this.recorder.toggleListening()
   }
@@ -369,11 +376,49 @@ export class Studio {
     this.history = [{ ...entry, at: Date.now() }, ...this.history.slice(0, 39)]
     this.changed()
   }
-  private async spoken(samples: Float32Array, rate: number, endAt: number, signal: AbortSignal) {
+  // Only the installed local model is prepared or asked ahead of time. A
+  // cloud model is paid for each request, including those discarded.
+  private get composesLocally() {
+    return this.provider === "local" && this.models.composer
+  }
+  private warmComposer() {
+    if (this.composesLocally) warm("composer", describe(this.song, this.last, !!this.project.take))
+  }
+  private anticipate = (samples: Float32Array, rate: number, cancelled: AbortSignal) => {
+    const signal = AbortSignal.any([cancelled, this.controller.signal])
+    const transcript = recognize(samples, rate, this.language, signal)
+    if (this.composesLocally && !this.working)
+      void Promise.all([transcript, analysePhrase(samples, rate, signal)])
+        .then(([{ text }, sung]) => {
+          if (signal.aborted || this.working || (!text && !evidence(sung.notes, sung.strikes))) return
+          const request = this.request(text, sung)
+          composeAhead(request.text, request.state, "local", signal)
+        })
+        .catch(() => {})
+    return transcript
+  }
+  private request(raw: string, sung?: Articulation) {
+    let state = describe(this.song, this.last, !!this.project.take)
+    if (sung)
+      state +=
+        "\n" +
+        (evidence(sung.notes, sung.strikes) ??
+          "Microphone audio available. If just sung syllables, use hum. Ignore silence.")
+    return { text: raw.slice(0, 500) || (sung ? "[Pitched microphone phrase without words]" : ""), state }
+  }
+
+  private async spoken(
+    samples: Float32Array,
+    rate: number,
+    endAt: number,
+    signal: AbortSignal,
+    heard?: Promise<Transcript>,
+  ) {
     this.working = "Trascrivo…"
     this.changed()
     const [transcript, { notes, strikes }] = await Promise.all([
-      recognize(samples, rate, this.language, signal),
+      heard?.catch(() => recognize(samples, rate, this.language, signal)) ??
+        recognize(samples, rate, this.language, signal),
       analysePhrase(samples, rate, signal),
     ])
     if (!transcript.text && !evidence(notes, strikes)) return
@@ -392,15 +437,9 @@ export class Studio {
     await this.ready
     signal.throwIfAborted()
     const provider = this.provider
-    const text = raw.slice(0, 500) || (phrase ? "[Pitched microphone phrase without words]" : "")
-    let state = describe(this.song, this.last, !!this.project.take)
+    const { text, state } = this.request(raw, phrase)
     const source = phrase ? "voice" : "text"
     const audioSeconds = phrase?.duration
-    if (phrase && transcript)
-      state +=
-        "\n" +
-        (evidence(phrase.notes, phrase.strikes) ??
-          "Microphone audio available. If just sung syllables, use hum. Ignore silence.")
     const trace = {
       state,
       provider,
@@ -571,7 +610,9 @@ export class Studio {
     this.changed()
     try {
       if (kind === "video") {
-        const [{ renderVideo }, audio] = await Promise.all([import("./scene/export.ts"), renderLoop(current)])
+        const audio = renderLoop(current)
+        audio.catch(() => {})
+        const { renderVideo } = await import("./scene/export.ts")
         const { blob, extension } = await renderVideo(
           current,
           audio,

@@ -29,6 +29,8 @@ export async function modelStatus(): Promise<ModelStatus> {
   }
 }
 
+const json = { "Content-Type": "application/json" }
+
 async function send(path: string, body: BodyInit, signal: AbortSignal, headers: Record<string, string>) {
   const response = await fetch("/studio-api/" + path, {
     method: "POST",
@@ -64,5 +66,38 @@ export async function generate(
   signal: AbortSignal,
 ): Promise<Inference> {
   const body = JSON.stringify({ prompt, state, provider })
-  return send("compose", body, signal, { "Content-Type": "application/json" })
+  const early = ahead
+  ahead = undefined
+  if (early?.body !== body) early?.cancel()
+  else {
+    signal.addEventListener("abort", early.cancel, { once: true })
+    try {
+      return await early.reply
+    } catch (error) {
+      // Ask again only if the early request was withdrawn, not if it failed.
+      if (!early.signal.aborted) throw error
+    }
+  }
+  return send("compose", body, signal, json)
+}
+
+// Best effort: load a local model, and let the composer read the current
+// score, once the user has chosen to need them.
+export function warm(model: "speech" | "composer", state = "") {
+  void send("warm", JSON.stringify({ model, state }), AbortSignal.timeout(32000), json).catch(() => {})
+}
+
+let ahead: { body: string; reply: Promise<Inference>; signal: AbortSignal; cancel: () => void } | undefined
+
+// Compose during the silence that confirms the end of a phrase. The answer is
+// only ever used by generate(), for exactly the same words, score and model.
+export function composeAhead(prompt: string, state: string, provider: Provider, signal: AbortSignal) {
+  ahead?.cancel()
+  const controller = new AbortController()
+  const body = JSON.stringify({ prompt, state, provider })
+  const either = AbortSignal.any([signal, controller.signal])
+  const reply: Promise<Inference> = send("compose", body, either, json)
+  // Nobody may ever wait for it.
+  reply.catch(() => {})
+  ahead = { body, reply, signal: either, cancel: () => controller.abort() }
 }

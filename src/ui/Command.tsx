@@ -1,15 +1,21 @@
-import { useRef, useState, type FormEvent } from "react"
+import { memo, useRef, useState, type FormEvent } from "react"
 import { ArrowUp, AudioLines, CircleStop, LoaderCircle, Mic, Square, X } from "lucide-react"
-import { tracks } from "../music/session.ts"
+import { tracks, type TrackId } from "../music/session.ts"
 import { providerName } from "../music/models.ts"
-import { IconButton, Meter, useFrame, type Controls } from "./common.tsx"
+import { IconButton, Meter, useFrame, useStudio, type Controls } from "./common.tsx"
 import type { Studio } from "../studio.ts"
 
-export function CommandBar({ studio: s, show, active }: Controls) {
-  const { recorder: r } = s
+export const CommandBar = memo(function CommandBar({ studio: s, show, active }: Controls) {
+  const { listening, opening, offline, hasSound, model } = useStudio(s, (s) => ({
+    listening: s.recorder.listening,
+    opening: s.recorder.opening,
+    model: s.provider,
+    offline: s.provider === "local" && !s.models.composer,
+    hasSound: !!s.hasSound,
+  }))
   const [text, setText] = useState("")
   const focus = useRef<HTMLInputElement>(null)
-  const provider = providerName(s.provider)
+  const provider = providerName(model)
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!text.trim()) return
@@ -19,27 +25,27 @@ export function CommandBar({ studio: s, show, active }: Controls) {
     show()
   }
   return (
-    <form className={"command glass" + (r.listening ? " listening" : "")} onSubmit={submit}>
+    <form className={"command glass" + (listening ? " listening" : "")} onSubmit={submit}>
       <button
         type="button"
-        className={"voice-button" + (r.listening ? " live" : "")}
-        title={r.listening ? "Interrompi ascolto · M" : "Ascolta i comandi vocali · M"}
-        aria-label={r.listening ? "Interrompi ascolto" : "Attiva comandi vocali"}
+        className={"voice-button" + (listening ? " live" : "")}
+        title={listening ? "Interrompi ascolto · M" : "Ascolta i comandi vocali · M"}
+        aria-label={listening ? "Interrompi ascolto" : "Attiva comandi vocali"}
         onClick={() => {
           show()
           void s.listen()
         }}
       >
-        {r.opening ? (
+        {opening ? (
           <LoaderCircle className="spin" />
-        ) : r.listening ? (
+        ) : listening ? (
           <Square size={15} fill="currentColor" />
         ) : (
           <Mic size={21} />
         )}
       </button>
       <div className="prompt">
-        {r.listening && !text && (
+        {listening && !text && (
           <span className="hearing">
             <Meter studio={s} count={12} />
             In ascolto
@@ -58,9 +64,9 @@ export function CommandBar({ studio: s, show, active }: Controls) {
             if (e.key === "Escape") e.currentTarget.blur()
           }}
           placeholder={
-            r.listening
+            listening
               ? ""
-              : s.hasSound
+              : hasSound
                 ? "Come vuoi cambiare il brano?"
                 : "Descrivi la musica che hai in mente…"
           }
@@ -71,7 +77,7 @@ export function CommandBar({ studio: s, show, active }: Controls) {
           aria-label="Scegli modello e lingua"
           onClick={() => show("models")}
         >
-          <span className={"status-dot " + (s.provider === "local" && !s.models.composer ? "offline" : "")} />
+          <span className={"status-dot " + (offline ? "offline" : "")} />
           {provider}
         </button>
       </div>
@@ -92,10 +98,12 @@ export function CommandBar({ studio: s, show, active }: Controls) {
       />
     </form>
   )
-}
+})
 
 export function SmallMic({ studio: s }: { studio: Studio }) {
-  const busy = s.working || (s.recorder.analysing ? "Riconosco le note…" : "")
+  const { busy } = useStudio(s, (s) => ({
+    busy: s.working || (s.recorder.analysing ? "Riconosco le note…" : ""),
+  }))
   return (
     <button
       aria-label="Interrompi ascolto"
@@ -110,23 +118,30 @@ export function SmallMic({ studio: s }: { studio: Studio }) {
   )
 }
 
-export function Activity({ studio: s, show }: Controls) {
-  const { notice, working, exporting } = s
-  if (s.locked) return <Recording studio={s} />
-  if (working || exporting || s.recorder.analysing)
+export const Activity = memo(function Activity({ studio: s, show }: Pick<Controls, "studio" | "show">) {
+  const { notice, working, exporting, progress, analysing, target } = useStudio(s, (s) => ({
+    notice: s.notice,
+    working: s.working,
+    exporting: s.exporting,
+    progress: s.progress,
+    analysing: s.recorder.analysing,
+    target: s.recorder.recording?.target,
+  }))
+  if (target) return <Recording studio={s} target={target} />
+  if (working || exporting || analysing)
     return (
       <div className="progress-pill glass" role="status">
         <LoaderCircle size={16} className="spin" />
         {working ||
-          (s.progress !== undefined
-            ? "Esporto il video · " + s.progress + "%"
+          (progress !== undefined
+            ? "Esporto il video · " + progress + "%"
             : exporting
               ? "Esporto…"
               : "Riconosco le note…")}
         {working && (
           <IconButton icon={X} size={15} label="Annulla richiesta" onClick={() => s.abortCommands()} />
         )}
-        {!working && s.progress !== undefined && (
+        {!working && progress !== undefined && (
           <IconButton icon={X} size={15} label="Annulla esportazione" onClick={s.cancelExport} />
         )}
       </div>
@@ -145,24 +160,25 @@ export function Activity({ studio: s, show }: Controls) {
       {notice.detail && <small>{notice.detail}</small>}
     </button>
   )
-}
+})
 
-function Recording({ studio: s }: { studio: Studio }) {
+function Recording({ studio: s, target }: { studio: Studio; target: TrackId }) {
   const { recorder: r } = s
   const value = useRef<HTMLSpanElement>(null),
     line = useRef<HTMLElement>(null)
   useFrame(() => {
     const state = r.status
     if (!state || !value.current || !line.current) return
-    value.current.textContent = state.count
+    const text = state.count
       ? "Inizio fra " + state.count
       : (r.pitch ? r.pitch + "   ·   " : "") + state.remaining + " s"
+    if (value.current.textContent !== text) value.current.textContent = text
     line.current.style.transform = "scaleX(" + state.progress + ")"
   }, 24)
   return (
     <div className="recording glass" role="status">
       <span className="rec-light" />
-      <strong>{tracks[r.recording!.target].name}</strong>
+      <strong>{tracks[target].name}</strong>
       <Meter studio={s} count={11} />
       <span ref={value} className="countdown" />
       <IconButton icon={CircleStop} size={23} label="Termina registrazione" onClick={() => r.finish()} />

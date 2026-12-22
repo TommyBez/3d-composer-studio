@@ -13,6 +13,7 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     this.next = 0
     this.period = period
     this.lap = 0
+    this.at = this.eventFrame()
     this.closed = false
     this.port.onmessage = ({ data }) => {
       if (!data) {
@@ -38,7 +39,7 @@ class InstrumentProcessor extends AudioWorkletProcessor {
 
   startEvent(frame) {
     const e = this.events[this.next]
-    const late = (frame - this.eventFrame()) / sampleRate
+    const late = (frame - this.at) / sampleRate
     if (late < e.duration) {
       if (e.expression)
         for (let i = 0; i < e.expression.length; i++) {
@@ -68,6 +69,14 @@ class InstrumentProcessor extends AudioWorkletProcessor {
       this.next = this.first
       this.lap++
     }
+    this.at = this.eventFrame()
+  }
+
+  // Views of the planar output, kept while the block size stays the same.
+  resize(count) {
+    this.size = count
+    this.left = this.audio.subarray(0, count)
+    this.right = this.audio.subarray(count, 2 * count)
   }
 
   process(_inputs, outputs) {
@@ -81,19 +90,22 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     let cursor = 0
     while (cursor < left.length) {
       const frame = this.renderFrame + cursor
-      while (this.eventFrame() <= frame) this.startEvent(frame)
-      const count = Math.min(512, left.length - cursor, this.eventFrame() - frame)
+      while (this.at <= frame) this.startEvent(frame)
+      const count = Math.min(512, left.length - cursor, this.at - frame)
       this.dsp.process(count)
-      for (let j = 0; j < count; j++) {
-        left[cursor + j] = this.audio[j]
-        right[cursor + j] = this.audio[count + j]
-        if (control) {
+      if (count !== this.size) this.resize(count)
+      left.set(this.left, cursor)
+      right.set(this.right, cursor)
+      // Outputs start at zero, so a settled gate has nothing to write.
+      if (control && (this.hold > 0 || this.duck > 0)) {
+        for (let j = 0; j < count; j++) {
           if (this.hold > 0) {
             this.duck += this.attack * (this.depth - this.duck)
             this.hold--
           } else this.duck *= this.release
           control[cursor + j] = -this.duck
         }
+        if (this.duck < 1e-9) this.duck = 0
       }
       cursor += count
     }
@@ -122,15 +134,19 @@ class MasterProcessor extends AudioWorkletProcessor {
     const buffer = this.buffer
     for (let start = 0; start < left.length; start += 512) {
       const size = Math.min(512, left.length - start)
-      for (let j = 0; j < size; j++) {
-        buffer[j] = input[0]?.[start + j] ?? 0
-        buffer[size + j] = input[1]?.[start + j] ?? buffer[j]
+      if (size !== this.size) {
+        this.size = size
+        this.left = buffer.subarray(0, size)
+        this.right = buffer.subarray(size, 2 * size)
       }
+      const part = (channel) => (size === left.length ? channel : channel.subarray(start, start + size))
+      if (input[0]) {
+        this.left.set(part(input[0]))
+        this.right.set(part(input[1] ?? input[0]))
+      } else buffer.fill(0, 0, 2 * size)
       this.dsp.limit(size)
-      for (let j = 0; j < size; j++) {
-        left[start + j] = buffer[j]
-        right[start + j] = buffer[size + j]
-      }
+      left.set(this.left, start)
+      right.set(this.right, start)
     }
     return true
   }

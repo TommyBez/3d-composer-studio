@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react"
+import { memo, useEffect, useState, type CSSProperties } from "react"
 import {
   AudioLines,
   ChevronDown,
@@ -27,18 +27,34 @@ import {
 } from "../music/session.ts"
 import { clamp, noteName } from "../music/theory.ts"
 import type { Studio } from "../studio.ts"
-import { IconButton, Range, Sheet, type Controls } from "./common.tsx"
+import { IconButton, Range, Sheet, useStudio, type Controls } from "./common.tsx"
 
 type Strip = { studio: Studio; id: TrackId }
 const sends = { reverb: "Riverbero", delay: "Delay", tone: "Filtro", pan: "Pan" }
 const sendNames = Object.keys(sends) as (keyof typeof sends)[]
 const labels = { ...sends, ...synthesis }
-function ChannelSettings({ studio: s, id, show }: Strip & Pick<Controls, "show">) {
+const ChannelSettings = memo(function ChannelSettings({
+  studio: s,
+  id,
+  show,
+}: Strip & Pick<Controls, "show">) {
   const [grid, setGrid] = useState(false)
   const [design, setDesign] = useState(false)
-  const c = s.song.tracks[id]
+  const c = useStudio(s, ({ song, project, playing, engine }) => {
+    // The strip above shows the fader. Moving it must not draw the settings.
+    const { enabled: _, solo: __, volume, ...sound } = song.tracks[id]
+    return {
+      ...sound,
+      muted: !volume || !song.volume,
+      leslie: song.leslie,
+      phaser: song.phaser,
+      playing,
+      previewing: engine.auditioning === id,
+      hasTake: !!project.take,
+    }
+  })
+  const { previewing } = c
   const description = tracks[id]
-  const previewing = s.engine.auditioning === id
   useEffect(() => () => s.engine.stopAudition(), [s, id])
   return (
     <div className="settings">
@@ -57,23 +73,23 @@ function ChannelSettings({ studio: s, id, show }: Strip & Pick<Controls, "show">
             </option>
           ))}
         </select>
-        {id !== "vocal" && !s.playing && (
+        {id !== "vocal" && !c.playing && (
           <IconButton
             label={(previewing ? "Interrompi preascolto " : "Ascolta timbro ") + description.name}
             icon={previewing ? Square : Volume2}
             size={16}
             active={previewing}
-            disabled={!c.volume || !s.song.volume || c.notes?.length === 0}
+            disabled={c.muted || c.notes?.length === 0}
             onClick={() => (previewing ? s.engine.stopAudition() : void s.engine.audition(id))}
           />
         )}
       </div>
       {id === "harmony" && (
         <div className="switches">
-          <button aria-pressed={s.song.leslie} onClick={() => s.edit({ leslie: !s.song.leslie })}>
+          <button aria-pressed={c.leslie} onClick={() => s.edit({ leslie: !c.leslie })}>
             Leslie
           </button>
-          <button aria-pressed={s.song.phaser} onClick={() => s.edit({ phaser: !s.song.phaser })}>
+          <button aria-pressed={c.phaser} onClick={() => s.edit({ phaser: !c.phaser })}>
             Phaser
           </button>
         </div>
@@ -196,7 +212,7 @@ function ChannelSettings({ studio: s, id, show }: Strip & Pick<Controls, "show">
                 }}
               />
             </label>
-            {s.project.take && (
+            {c.hasTake && (
               <IconButton label="Elimina registrazione" icon={Trash2} onClick={() => s.removeTake()} />
             )}
           </div>
@@ -207,15 +223,19 @@ function ChannelSettings({ studio: s, id, show }: Strip & Pick<Controls, "show">
       )}
     </div>
   )
-}
+})
 
-function NoteEditor({ studio: s, id }: Strip) {
-  const part = arrangeTrack(s.song, id)
+const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
+  // An unchanged part keeps its identity, see arrangeTrack.
+  const { part, progression } = useStudio(s, ({ song }) => ({
+    part: arrangeTrack(song, id),
+    progression: song.progression,
+  }))
   const [position, setPosition] = useState(0)
   const [duration, setDuration] = useState(1)
   const [velocity, setVelocity] = useState(107)
   const [low, setLow] = useState(() => clamp(Math.round((part[0]?.pitch ?? 60) / 12) * 12 - 7, 12, 107))
-  const bar = Math.min(position, s.song.progression.length - 1)
+  const bar = Math.min(position, progression.length - 1)
   const notes = part.filter((n) => n.at >= bar * 4 && n.at < bar * 4 + 4)
   const pitched = isPitched(id)
   const pitches = pitched
@@ -249,13 +269,13 @@ function NoteEditor({ studio: s, id }: Strip) {
             onClick={() => setPosition(bar - 1)}
           />
           <b>
-            {bar + 1} / {s.song.progression.length} · {s.song.progression[bar]}
+            {bar + 1} / {progression.length} · {progression[bar]}
           </b>
           <IconButton
             icon={ChevronRight}
             size={14}
             label="Battuta successiva"
-            disabled={bar === s.song.progression.length - 1}
+            disabled={bar === progression.length - 1}
             onClick={() => setPosition(bar + 1)}
           />
         </div>
@@ -324,78 +344,89 @@ function NoteEditor({ studio: s, id }: Strip) {
       })}
     </div>
   )
-}
+})
+
+const ChannelStrip = memo(function ChannelStrip({
+  studio: s,
+  id,
+  open,
+  expand,
+  show,
+}: Strip & { open: boolean; expand: (id?: TrackId) => void } & Pick<Controls, "show">) {
+  const { channel, heard, hasTake } = useStudio(s, ({ song, project }) => ({
+    channel: song.tracks[id],
+    heard: audible(song, id),
+    hasTake: !!project.take,
+  }))
+  const info = tracks[id]
+  const volume = Math.round(channel.volume * 100)
+  return (
+    <section
+      className={"channel" + (open ? " expanded" : "") + (heard ? " audible" : "")}
+      style={{ "--accent": info.color } as CSSProperties}
+    >
+      <div className="channel-strip">
+        <IconButton
+          label={(channel.enabled ? "Disattiva " : "Attiva ") + info.name}
+          aria-pressed={channel.enabled}
+          size={14}
+          className="power"
+          icon={Power}
+          onClick={() => s.track(id, { enabled: !channel.enabled })}
+        />
+        <button
+          type="button"
+          className="channel-title"
+          onClick={() => expand(open ? undefined : id)}
+          aria-expanded={open}
+        >
+          <b>{info.name}</b>
+          <small>{id === "vocal" && !hasTake ? "Nessuna presa" : instruments[channel.instrument]}</small>
+        </button>
+        <Range
+          label={"Volume " + info.name}
+          value={volume}
+          color={info.color}
+          change={(n) => s.track(id, { volume: n / 100 }, "volume-" + id)}
+        />
+        <span className="percent">{volume}</span>
+        <button
+          className="solo"
+          aria-label={"Solo " + info.name}
+          aria-pressed={channel.solo}
+          onClick={() => s.track(id, { enabled: true, solo: !channel.solo })}
+        >
+          S
+        </button>
+        <IconButton
+          icon={ChevronDown}
+          label={"Modifica " + info.name}
+          aria-expanded={open}
+          size={15}
+          onClick={() => expand(open ? undefined : id)}
+        />
+      </div>
+      {open && <ChannelSettings studio={s} id={id} show={show} />}
+    </section>
+  )
+})
 
 export function Mixer({ studio: s, show }: Controls) {
   const [expanded, setExpanded] = useState<TrackId>()
+  const { locked, volume } = useStudio(s, (s) => ({
+    locked: s.locked,
+    volume: Math.round(s.song.volume * 100),
+  }))
   return (
     <Sheet title="Mixer" show={show} className="mixer">
-      <fieldset disabled={s.locked}>
-        {trackIds.map((id) => {
-          const info = tracks[id],
-            channel = s.song.tracks[id]
-          const open = expanded === id
-          return (
-            <section
-              key={id}
-              className={"channel" + (open ? " expanded" : "") + (audible(s.song, id) ? " audible" : "")}
-              style={{ "--accent": info.color } as CSSProperties}
-            >
-              <div className="channel-strip">
-                <IconButton
-                  label={(channel.enabled ? "Disattiva " : "Attiva ") + info.name}
-                  aria-pressed={channel.enabled}
-                  size={14}
-                  className="power"
-                  icon={Power}
-                  onClick={() => s.track(id, { enabled: !channel.enabled })}
-                />
-                <button
-                  type="button"
-                  className="channel-title"
-                  onClick={() => setExpanded(open ? undefined : id)}
-                  aria-expanded={open}
-                >
-                  <b>{info.name}</b>
-                  <small>
-                    {id === "vocal" && !s.project.take ? "Nessuna presa" : instruments[channel.instrument]}
-                  </small>
-                </button>
-                <Range
-                  label={"Volume " + info.name}
-                  value={Math.round(channel.volume * 100)}
-                  color={info.color}
-                  change={(n) => s.track(id, { volume: n / 100 }, "volume-" + id)}
-                />
-                <span className="percent">{Math.round(channel.volume * 100)}</span>
-                <button
-                  className="solo"
-                  aria-label={"Solo " + info.name}
-                  aria-pressed={channel.solo}
-                  onClick={() => s.track(id, { enabled: true, solo: !channel.solo })}
-                >
-                  S
-                </button>
-                <IconButton
-                  icon={ChevronDown}
-                  label={"Modifica " + info.name}
-                  aria-expanded={open}
-                  size={15}
-                  onClick={() => setExpanded(open ? undefined : id)}
-                />
-              </div>
-              {open && <ChannelSettings studio={s} id={id} show={show} />}
-            </section>
-          )
-        })}
+      <fieldset disabled={locked}>
+        {trackIds.map((id) => (
+          <ChannelStrip key={id} studio={s} id={id} open={expanded === id} expand={setExpanded} show={show} />
+        ))}
         <div className="master-strip">
           <b>Master</b>
-          <Range
-            label="Volume master"
-            value={Math.round(s.song.volume * 100)}
-            change={(v) => s.edit({ volume: v / 100 }, "master")}
-          />
-          <small>{Math.round(s.song.volume * 100)}%</small>
+          <Range label="Volume master" value={volume} change={(v) => s.edit({ volume: v / 100 }, "master")} />
+          <small>{volume}%</small>
         </div>
       </fieldset>
     </Sheet>

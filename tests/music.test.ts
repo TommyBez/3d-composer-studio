@@ -1,9 +1,21 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { applyEdits, describe } from "../src/music/edits.ts"
-import { changeKey, loopBeats, session, setTrack, styles, trackIds, tracks } from "../src/music/session.ts"
-import { arrangeTrack, score } from "../src/music/score.ts"
-import { parseChord, transposed, qualities } from "../src/music/theory.ts"
+import {
+  changeKey,
+  loopBeats,
+  session,
+  setTrack,
+  styles,
+  synthParams,
+  trackIds,
+  tracks,
+  type Channel,
+  type Song,
+} from "../src/music/session.ts"
+import { keyboardVoicings } from "../src/music/voicing.ts"
+import { arrangeTrack, auditionNotes, score } from "../src/music/score.ts"
+import { chordAt, parseChord, transposed, qualities } from "../src/music/theory.ts"
 import { occurrences } from "../src/audio/timeline.ts"
 import { gatewayBody } from "../server/cloud.ts"
 import { fullModel } from "../src/music/models.ts"
@@ -212,4 +224,80 @@ test("il trasporto riprende le note sospese e include ogni attacco una sola volt
     (_, __, offset) => lap.push(offset),
   )
   assert.deepEqual(lap, [0])
+})
+
+test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifiche casuali", async () => {
+  let seed = 41
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]
+  const grids = ["1..5..3.1..4.3..", "x..x..x...x-----", "1-.4..3-.2..4-1.1-.5..3-.4..5.1."]
+  const progressions = [["C"], ["Dm7", "G7"], ["Am9", "Dm9", "G13", "Cmaj9"], ["C7alt", "F#m7b5", "Bb/D"]]
+  const notes = () =>
+    Array.from({ length: 1 + Math.floor(random() * 6) }, (_, i) => ({
+      at: i,
+      length: 0.5,
+      pitch: pick([38, 42, 46, 60, 67]),
+      velocity: 0.7,
+    }))
+  const patches: ((song: Song, id: (typeof trackIds)[number]) => Partial<Channel>)[] = [
+    (song, id) => ({ enabled: !song.tracks[id].enabled }),
+    (song, id) => ({ enabled: true, solo: !song.tracks[id].solo }),
+    (_, id) => ({ instrument: pick(tracks[id].sounds) }),
+    () => ({ volume: pick([0, 0.3, 0.8]) }),
+    () => ({ variant: Math.floor(random() * 12), notes: undefined }),
+    () => ({ octave: pick([-2, -1, 0, 1, 2]) }),
+    () => ({ notes: notes() }),
+    () => ({ figure: pick(grids) }),
+    (_, id) =>
+      id === "piano" || id === "harmony"
+        ? { pattern: { period: pick([4, 8]), strokes: [{ at: random() * 3, length: 0.5, velocity: 0.8 }] } }
+        : { notes: undefined },
+  ]
+  let song = session(true)
+  const history = [song]
+  for (let step = 0; step < 500; step++) {
+    const id = pick(trackIds)
+    if (random() < 0.12) song = pick(history)
+    else if (random() < 0.3)
+      song = {
+        ...song,
+        ...pick<Partial<Song>>([
+          { bpm: 55 + Math.floor(random() * 145) },
+          { swing: random() },
+          { style: pick(styles) },
+          { progression: pick(progressions) },
+          { volume: random() },
+          { phaser: !song.phaser },
+        ]),
+      }
+    else song = setTrack(song, id, pick(patches)(song, id))
+    history.push(song)
+    // A new instance of the module has nothing in memory.
+    const fresh = await import("../src/music/score.ts?" + step)
+    assert.deepEqual(score(song), fresh.score(song))
+    for (const each of trackIds) assert.deepEqual(arrangeTrack(song, each), fresh.arrangeTrack(song, each))
+    assert.deepEqual(auditionNotes(song, id, 4), fresh.auditionNotes(song, id, 4))
+    // A move of the mixer alone returns the very same arrays.
+    const played = score(song)
+    const knob = pick(["pan", "reverb", "delay", "tone", ...synthParams])
+    const mixed = setTrack({ ...song, volume: random() }, id, { [knob]: random() })
+    for (const each of trackIds) if (played[each].length) assert.equal(score(mixed)[each], played[each])
+    const chords = song.progression.map(chordAt)
+    const { instrument } = song.tracks.piano
+    const bass = song.tracks.bass.enabled
+    const voicing = await import("../src/music/voicing.ts?" + step)
+    assert.deepEqual(
+      keyboardVoicings(chords, "piano", instrument, bass),
+      voicing.keyboardVoicings(chords, "piano", instrument, bass),
+    )
+  }
+  // The left hand of a keyboard depends on who else is playing.
+  const trio = ["bass", "piano", "harmony"] as const
+  song = session()
+  for (const id of ["piano", "harmony"] as const) song = setTrack(song, id, { instrument: "piano" })
+  for (const id of [...trio, ...trio, "piano", "bass", "harmony", "piano", "harmony"] as const) {
+    song = setTrack(song, id, { enabled: !song.tracks[id].enabled })
+    const fresh = await import("../src/music/score.ts?trio-" + history.push(song))
+    assert.deepEqual(score(song), fresh.score(song))
+  }
 })

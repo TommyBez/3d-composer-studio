@@ -1,12 +1,14 @@
-use crate::math::{pole, Filter, Noise, Stereo};
+use crate::math::{pole, Bank, Chunk, Filter, Noise, Stereo, INAUDIBLE};
+use crate::simd::F4;
 
 // A seeded sequence of contacts excites different pieces of metal. Slow
 // movement controls the number of impacts. The resonances are independent
 // of their rate, so an accented shake is brighter as well as louder.
 pub struct Jingles {
-    modes: [Filter; 7],
+    modes: [Bank; 2],
     rng: Noise,
-    hits: [f32; 7],
+    // Seven pieces of metal. The last lane stays silent.
+    hits: [f32; 8],
     contact: f32,
     damping: f32,
     energy: f32,
@@ -45,10 +47,11 @@ impl Jingles {
             };
             Filter::new(f * (0.89 + 0.22 * color + 0.016 * rng.next()), q, sr)
         });
+        let [a, b, c, d, e, f, g] = modes;
         Self {
-            modes,
+            modes: [Bank::new([a, b, c, d]), Bank::new([e, f, g, g])],
             rng,
-            hits: [0.; 7],
+            hits: [0.; 8],
             contact: pole(if cymbal { 0.0039 } else { 0.0016 }, sr),
             damping: pole(
                 if cymbal {
@@ -86,8 +89,20 @@ impl Jingles {
         }
     }
 
-    #[inline]
-    pub fn tick(&mut self) -> Stereo {
+    pub fn is_silent(&self) -> bool {
+        !self.reversing && self.energy * self.gain < INAUDIBLE
+    }
+
+    pub fn render(&mut self, left: &mut Chunk, right: &mut Chunk) {
+        for (l, r) in left.iter_mut().zip(right) {
+            let (a, b) = self.tick();
+            *l += a;
+            *r += b;
+        }
+    }
+
+    #[inline(always)]
+    fn tick(&mut self) -> Stereo {
         self.time += self.speed;
         self.energy *= self.damping;
         if self.reversing && self.time > self.second {
@@ -99,15 +114,23 @@ impl Jingles {
             let bin = (self.rng.0.rotate_left(16) % 7) as usize;
             self.hits[bin] = (self.hits[bin] + 0.72 + self.rng.next() * 0.43).min(1.63);
         }
-        let mut center = 0.;
-        let mut side = 0.;
-        let noise = self.rng.next();
-        for (i, (mode, hit)) in self.modes.iter_mut().zip(self.hits.iter_mut()).enumerate() {
-            let val = mode.tick(noise * (*hit)).1;
-            center += val;
-            side += val * (if i % 2 == 0 { 0.39 } else { -0.42 });
-            *hit *= self.contact;
+        let noise = F4::splat(self.rng.next());
+        let contact = F4::splat(self.contact);
+        let mut bands = [F4::splat(0.); 2];
+        for ((mode, hits), band) in self
+            .modes
+            .iter_mut()
+            .zip(self.hits.chunks_exact_mut(4))
+            .zip(&mut bands)
+        {
+            let hit = F4::load(hits);
+            *band = mode.tick(noise * hit).1;
+            (hit * contact).store(hits);
         }
+        // Even pieces lean to one side and odd ones to the other.
+        let even = F4::new([0.39, -0.42, 0.39, -0.42]);
+        let sum = (bands[0] + bands[1]).sums((bands[0] + bands[1]) * even);
+        let (center, side) = (sum.first(), sum.second());
         let amp = self.energy * self.gain;
         ((center - side) * amp, (center + side) * amp)
     }

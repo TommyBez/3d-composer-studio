@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useState } from "react"
 import {
   AudioLines,
   CircleHelp,
@@ -23,12 +23,12 @@ import { cloudModels, providerName, type CloudModel, type Provider } from "../mu
 import type { Language } from "../voice/service.ts"
 import { targets, type CaptureTarget } from "../music/edits.ts"
 import { loopBeats, secondsPerBeat, tracks } from "../music/session.ts"
-import { type LogEntry } from "../studio.ts"
-import { Item, Sheet, Range, type Controls, IconButton } from "./common.tsx"
+import type { LogEntry, Studio } from "../studio.ts"
+import { Item, Sheet, Range, useStudio, type Controls, IconButton } from "./common.tsx"
 import { TransportSheet } from "./Transport.tsx"
 import { Mixer } from "./Mixer.tsx"
 
-export function Panels(props: Controls) {
+export const Panels = memo(function Panels(props: Controls) {
   const { studio: s, active, show } = props
   switch (active) {
     case "project":
@@ -117,52 +117,7 @@ export function Panels(props: Controls) {
     case "mixer":
       return <Mixer {...props} />
     case "download":
-      return (
-        <Sheet title="Esporta" show={show} className="downloads">
-          <Item
-            icon={Video}
-            title="Video con audio"
-            disabled={s.exporting || !s.hasSound}
-            detail="Proiezione 1080p · Un giro completo"
-            onClick={() => {
-              void s.export("video")
-              show()
-            }}
-          />
-          <Item
-            icon={FileAudio}
-            title="Audio WAV"
-            disabled={s.exporting || !s.hasSound}
-            detail={
-              "Stereo · 24 bit · 44,1 kHz · " + (loopBeats(s.song) * secondsPerBeat(s.song)).toFixed(1) + " s"
-            }
-            onClick={() => {
-              void s.export("wav")
-              show()
-            }}
-          />
-          <Item
-            icon={ListMusic}
-            title="MIDI multitraccia"
-            disabled={!s.hasSound || s.exporting}
-            detail="Note, batteria e tempo"
-            onClick={() => {
-              void s.export("midi")
-              show()
-            }}
-          />
-          <Item
-            icon={FileDown}
-            title="Progetto"
-            disabled={s.exporting}
-            detail="Tracce e registrazione · .helium"
-            onClick={() => {
-              void s.export("project")
-              show()
-            }}
-          />
-        </Sheet>
-      )
+      return <Downloads {...props} />
     case "record":
       return <RecorderSheet {...props} />
     case "history":
@@ -170,27 +125,83 @@ export function Panels(props: Controls) {
     case "models":
       return <Models {...props} />
     case "volume":
-      return (
-        <Sheet title="Volume" show={show} className="master">
-          <div className="inline">
-            <Volume2 size={16} />
-            <Range
-              label="Volume generale"
-              value={Math.round(s.song.volume * 100)}
-              change={(v) => s.edit({ volume: v / 100 }, "volume")}
-            />
-            <b>{Math.round(s.song.volume * 100)}%</b>
-          </div>
-        </Sheet>
-      )
+      return <Volume {...props} />
     case "help":
       return <Help {...props} />
     default:
       return null
   }
+})
+
+const loopSeconds = ({ song }: Studio) => (loopBeats(song) * secondsPerBeat(song)).toFixed(1)
+
+function Downloads({ studio: s, show }: Controls) {
+  const { exporting, hasSound, seconds } = useStudio(s, (s) => ({
+    exporting: s.exporting,
+    hasSound: !!s.hasSound,
+    seconds: loopSeconds(s),
+  }))
+  return (
+    <Sheet title="Esporta" show={show} className="downloads">
+      <Item
+        icon={Video}
+        title="Video con audio"
+        disabled={exporting || !hasSound}
+        detail="Proiezione 1080p · Un giro completo"
+        onClick={() => {
+          void s.export("video")
+          show()
+        }}
+      />
+      <Item
+        icon={FileAudio}
+        title="Audio WAV"
+        disabled={exporting || !hasSound}
+        detail={"Stereo · 24 bit · 44,1 kHz · " + seconds + " s"}
+        onClick={() => {
+          void s.export("wav")
+          show()
+        }}
+      />
+      <Item
+        icon={ListMusic}
+        title="MIDI multitraccia"
+        disabled={!hasSound || exporting}
+        detail="Note, batteria e tempo"
+        onClick={() => {
+          void s.export("midi")
+          show()
+        }}
+      />
+      <Item
+        icon={FileDown}
+        title="Progetto"
+        disabled={exporting}
+        detail="Tracce e registrazione · .helium"
+        onClick={() => {
+          void s.export("project")
+          show()
+        }}
+      />
+    </Sheet>
+  )
+}
+
+function Volume({ studio: s, show }: Controls) {
+  const { volume } = useStudio(s, (s) => ({ volume: Math.round(s.song.volume * 100) }))
+  return (
+    <Sheet title="Volume" show={show} className="master">
+      <div className="inline">
+        <Volume2 size={16} />
+        <Range label="Volume generale" value={volume} change={(v) => s.edit({ volume: v / 100 }, "volume")} />
+        <b>{volume}%</b>
+      </div>
+    </Sheet>
+  )
 }
 
 export function RecorderSheet({ studio: s, show }: Controls) {
+  const { seconds } = useStudio(s, (s) => ({ seconds: loopSeconds(s) }))
   const [upload, setUpload] = useState(false)
   const icons: Record<CaptureTarget, LucideIcon> = {
     lead: Music2,
@@ -209,9 +220,7 @@ export function RecorderSheet({ studio: s, show }: Controls) {
       <p>
         {upload
           ? "Seleziona un file audio per la traccia."
-          : "Quattro battiti di preparazione, poi canta. Il loop dura " +
-            (loopBeats(s.song) * secondsPerBeat(s.song)).toFixed(1) +
-            " s."}
+          : "Quattro battiti di preparazione, poi canta. Il loop dura " + seconds + " s."}
       </p>
       <div className="tile-grid">
         {[...targets].reverse().map((id) => {
@@ -323,16 +332,15 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
   )
 }
 function History({ studio: s, show }: Controls) {
+  const { history } = useStudio(s, (s) => ({ history: s.history }))
   return (
     <Sheet title="Attività" show={show} className="history">
-      {!s.history.length ? (
+      {!history.length ? (
         <p>Qui troverai le tue richieste, le risposte del modello e le modifiche al brano.</p>
       ) : (
-        s.history.map((entry, i) => (
-          <HistoryRow entry={entry} key={entry.at + "-" + entry.source + "-" + i} />
-        ))
+        history.map((entry, i) => <HistoryRow entry={entry} key={entry.at + "-" + entry.source + "-" + i} />)
       )}
-      {!!s.history.length && (
+      {!!history.length && (
         <button
           className="soft-action"
           onClick={() => {
@@ -348,13 +356,18 @@ function History({ studio: s, show }: Controls) {
 }
 
 function Models({ studio: s, show }: Controls) {
+  const { provider, models, language } = useStudio(s, (s) => ({
+    provider: s.provider,
+    models: s.models,
+    language: s.language,
+  }))
   return (
     <Sheet title="Modello e lingua" show={show} className="models">
       <label>
         Compositore
-        <select value={s.provider} onChange={(e) => s.setProvider(e.currentTarget.value as Provider)}>
+        <select value={provider} onChange={(e) => s.setProvider(e.currentTarget.value as Provider)}>
           {Object.keys(cloudModels).map((key) => (
-            <option key={key} value={key} disabled={!s.models.cloud}>
+            <option key={key} value={key} disabled={!models.cloud}>
               {cloudModels[key as CloudModel]}
             </option>
           ))}
@@ -362,18 +375,18 @@ function Models({ studio: s, show }: Controls) {
         </select>
       </label>
       <p>
-        {s.provider === "local"
-          ? s.models.composer
-            ? s.models.localModel
+        {provider === "local"
+          ? models.composer
+            ? models.localModel
             : "Installa il modello locale con pnpm models composer."
           : "Il compositore riceve testo e partitura. L’audio resta sul dispositivo. Le richieste utilizzano i crediti Vercel."}
       </p>
-      {!s.models.cloud && <p>Per i modelli cloud configura AI_GATEWAY_API_KEY sul server.</p>}
+      {!models.cloud && <p>Per i modelli cloud configura AI_GATEWAY_API_KEY sul server.</p>}
       <hr />
       <label>
         Lingua del microfono
         <select
-          value={s.language}
+          value={language}
           onChange={(e) => {
             s.language = e.target.value as Language
             s.changed()
@@ -384,7 +397,7 @@ function Models({ studio: s, show }: Controls) {
           <option value="en">English</option>
         </select>
       </label>
-      <p>{s.models.speech ? "Whisper · Trascrizione locale" : "Installa Whisper con pnpm models speech."}</p>
+      <p>{models.speech ? "Whisper · Trascrizione locale" : "Installa Whisper con pnpm models speech."}</p>
       <Item icon={ListMusic} title="Vedi attività" onClick={() => show("history")} />
     </Sheet>
   )

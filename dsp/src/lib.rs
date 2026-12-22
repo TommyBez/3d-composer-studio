@@ -11,8 +11,9 @@ mod master;
 mod math;
 mod piano;
 mod resonance;
+mod simd;
 mod synth;
-use math::{pole, Stereo};
+use math::{pole, powers, Chunk, CHUNK};
 use std::cell::RefCell;
 
 const BLOCK: usize = 512;
@@ -97,9 +98,14 @@ struct Voice {
     open_hat: bool,
     remaining: u32,
     duration: u32,
-    envelope: f32,
+    // The rendered chunk and the position of the next sample to mix. The
+    // envelope starts with its value just before the chunk.
+    left: Chunk,
+    right: Chunk,
+    envelope: [f32; CHUNK + 1],
+    cursor: usize,
     attack_pole: f32,
-    release_pole: f32,
+    release: Chunk,
     gain: f32,
 }
 impl Voice {
@@ -126,43 +132,74 @@ impl Voice {
             open_hat: n.midi == 46 && matches!(n.sound, Acoustic | Machine),
             duration,
             remaining: duration + (tail * n.rate).ceil() as u32,
-            envelope: 0.0,
+            left: [0.; CHUNK],
+            right: [0.; CHUNK],
+            envelope: [0.; CHUNK + 1],
+            cursor: CHUNK,
             attack_pole: pole(rise.max(0.00005), n.rate),
-            release_pole: pole(tail * 0.154, n.rate),
+            release: powers(pole(tail * 0.154, n.rate)),
             gain,
         }
     }
 
-    #[inline]
+    // Continue the envelope from the next sample to mix.
+    fn shape(&mut self) {
+        let attack = 1.0 - self.attack_pole;
+        let mut env = self.envelope[self.cursor];
+        let ahead = &mut self.envelope[self.cursor + 1..];
+        let held = (self.duration as usize).min(ahead.len());
+        let (hold, fade) = ahead.split_at_mut(held);
+        for i in 0..held {
+            let next = env + attack * (1.0 - env);
+            // A settled attack stays on the same value up to the release.
+            if next == env {
+                hold[i..].fill(env);
+                break;
+            }
+            env = next;
+            hold[i] = env;
+        }
+        self.duration -= held as u32;
+        for (slot, power) in fade.iter_mut().zip(&self.release) {
+            *slot = env * power;
+        }
+    }
+
+    // Closing the hi-hat cuts an open one short, even inside a chunk.
+    fn choke(&mut self, rate: f32) {
+        self.duration = 0;
+        self.release = powers(pole(0.004, rate));
+        self.remaining = self.remaining.min((0.031 * rate) as u32);
+        self.shape();
+    }
+
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let count = (self.remaining as usize).min(left.len());
-        let mut env = self.envelope;
-        let mut frames = self.duration;
-        let attack = 1.0 - self.attack_pole;
-        macro_rules! synthesize {
-            ($instrument:expr) => {
-                for (l, r) in left.iter_mut().zip(right.iter_mut()).take(count) {
-                    if frames > 0 {
-                        env += attack * (1.0 - env);
-                        frames -= 1;
-                    } else {
-                        env *= self.release_pole;
-                    }
-                    let (a, b): Stereo = $instrument.tick();
-                    let volume = env * self.gain;
-                    *l += a * volume;
-                    *r += b * volume;
+        let mut done = 0;
+        while done < count {
+            if self.cursor == CHUNK {
+                match &mut self.driver {
+                    Driver::Strings(model) => model.render(&mut self.left, &mut self.right),
+                    Driver::Synth(model) => model.render(&mut self.left, &mut self.right),
+                    Driver::Flute(model) => model.render(&mut self.left, &mut self.right),
+                    Driver::Percussion(model) => model.render(&mut self.left, &mut self.right),
                 }
-            };
+                self.envelope[0] = self.envelope[CHUNK];
+                self.cursor = 0;
+                self.shape();
+            }
+            let size = (CHUNK - self.cursor).min(count - done);
+            let from = self.cursor..self.cursor + size;
+            let env = &self.envelope[self.cursor + 1..][..size];
+            for (bus, chunk) in [(&mut *left, &self.left), (&mut *right, &self.right)] {
+                let bus = &mut bus[done..done + size];
+                for ((out, x), env) in bus.iter_mut().zip(&chunk[from.clone()]).zip(env) {
+                    *out += x * (env * self.gain);
+                }
+            }
+            self.cursor += size;
+            done += size;
         }
-        match &mut self.driver {
-            Driver::Strings(model) => synthesize!(model),
-            Driver::Synth(model) => synthesize!(model),
-            Driver::Flute(model) => synthesize!(model),
-            Driver::Percussion(model) => synthesize!(model),
-        }
-        self.envelope = env;
-        self.duration = frames;
         self.remaining -= count as u32;
     }
 }
@@ -188,9 +225,7 @@ impl Engine {
         if matches!(n.sound, Sound::Acoustic | Sound::Machine) && matches!(n.midi, 42 | 46) {
             for held in &mut self.voices {
                 if held.open_hat {
-                    held.duration = 0;
-                    held.release_pole = pole(0.004, n.rate);
-                    held.remaining = held.remaining.min((0.031 * n.rate) as u32);
+                    held.choke(n.rate);
                 }
             }
         }

@@ -73,7 +73,42 @@ function addLeftHand(song: Song, id: TrackId, chords: Chord[], part: Note[]) {
   }
 }
 
+type Memo = Partial<Record<TrackId, { key: unknown[]; notes: Note[] }>>
+const written: Memo = {}
+const played: Memo = {}
+// Songs are edited by copy, so identical inputs are the same musical part.
+// Keep the last one of each track: moving a fader must not arrange it again,
+// and an unchanged part keeps its identity. The arrays are shared, never edit them.
+function remember(memo: Memo, id: TrackId, key: unknown[], make: () => Note[]) {
+  const last = memo[id]
+  if (last?.key.every((value, i) => value === key[i])) return last.notes
+  const notes = make()
+  memo[id] = { key, notes }
+  return notes
+}
+
+// Every field read by arrange() must be listed in this key.
 export function arrangeTrack(song: Song, id: TrackId): Note[] {
+  const { notes, figure, pattern, variant, instrument } = song.tracks[id]
+  const { bass, piano, harmony } = song.tracks
+  // Only the two keyboards listen to the rest of the rhythm section.
+  const others = id === "piano" || id === "harmony"
+  const key = [
+    song.progression,
+    song.style,
+    notes,
+    figure,
+    pattern,
+    variant,
+    instrument,
+    others && bass.enabled,
+    others && piano.enabled,
+    others && harmony.enabled,
+  ]
+  return remember(written, id, key, () => arrange(song, id))
+}
+
+function arrange(song: Song, id: TrackId): Note[] {
   const part = song.tracks[id]
   const beats = loopBeats(song)
   if (part.notes)
@@ -334,6 +369,14 @@ export function arrangeTrack(song: Song, id: TrackId): Note[] {
   return notes.sort((a, b) => a.at - b.at || a.pitch - b.pitch)
 }
 
+// As above, every field read by feel() must be listed.
+function perform(song: Song, id: TrackId) {
+  const notes = arrangeTrack(song, id)
+  const { instrument, octave } = song.tracks[id]
+  const key = [notes, song.progression, song.style, song.bpm, song.swing, instrument, octave]
+  return remember(played, id, key, () => feel(song, id, notes))
+}
+
 // Deterministic timing and touch. Each gesture shares a pulse, with a small
 // spread between the fingers. MIDI, the scene and both audio paths use it.
 function feel(song: Song, id: TrackId, notes: Note[]) {
@@ -397,9 +440,10 @@ function feel(song: Song, id: TrackId, notes: Note[]) {
     .sort((a, b) => a.at - b.at || a.pitch - b.pitch)
 }
 
+const silence: Note[] = []
 export function score(song: Song): Score {
   const result = {} as Score
-  for (const id of trackIds) result[id] = audible(song, id) ? feel(song, id, arrangeTrack(song, id)) : []
+  for (const id of trackIds) result[id] = audible(song, id) ? perform(song, id) : silence
   return result
 }
 
@@ -419,7 +463,7 @@ export function auditionNotes(song: Song, id: TrackId, beat: number, selected?: 
       },
     ]
   }
-  const notes = feel(song, id, arrangeTrack(song, id))
+  const notes = perform(song, id)
   if (!notes.length) return []
   const bar = Math.floor(beat / 4) * 4
   const start = (notes.find((n) => n.at >= bar - 0.045) ?? notes[0]).at

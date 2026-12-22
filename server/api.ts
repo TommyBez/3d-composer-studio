@@ -4,8 +4,8 @@ import { resolve } from "node:path"
 import { createRequire } from "node:module"
 import type { Connect, Plugin } from "vite"
 import { modelPath, models } from "./models.ts"
-import { transcribe } from "./speech.ts"
-import { compose } from "./composer.ts"
+import { loadSpeech, transcribe } from "./speech.ts"
+import { compose, readScore } from "./composer.ts"
 import { cloudCompose, GatewayError } from "./cloud.ts"
 import { isCloudModel, preferredModel } from "../src/music/models.ts"
 
@@ -38,26 +38,33 @@ async function body(req: IncomingMessage, limit: number) {
 
 // A native context processes one utterance at a time. Text and audio have
 // independent queues, so a long arrangement never delays transcription.
-function queue() {
+export function queue() {
   let next = Promise.resolve()
   let count = 0
-  return function schedule<T>(fn: () => Promise<T>) {
+  return function schedule<T>(signal: AbortSignal, fn: () => Promise<T>) {
     if (count >= 4) throw new RangeError("Coda piena")
     count++
-    const job = next.then(fn)
-    next = job
-      .then(
-        () => {},
-        () => {},
-      )
-      .finally(() => {
-        count--
-      })
+    let waiting = true
+    // A cancelled request gives up its place at once, not when its turn comes.
+    const leave = () => {
+      if (waiting) count--
+      waiting = false
+    }
+    signal.addEventListener("abort", leave, { once: true })
+    const job = next.then(() => {
+      signal.throwIfAborted()
+      signal.removeEventListener("abort", leave)
+      return fn()
+    })
+    next = job.then(leave, leave)
     return job
   }
 }
 const speech = queue(),
   composer = queue()
+// Only the newest reading of the score is worth keeping: older ones would take
+// the places of real commands while the model loads.
+let warming: AbortController | undefined
 
 function routes(key: string): Connect.NextHandleFunction {
   return async (req, res, pass) => {
@@ -94,15 +101,31 @@ function routes(key: string): Connect.NextHandleFunction {
         if (!pcm.length || pcm.length % 2) return json(res, 400, { error: "Audio non valido." })
         const code = req.headers["x-language"]
         const start = performance.now()
-        const text = await speech(() => {
-          signal.signal.throwIfAborted()
-          return transcribe(pcm, code === "it" || code === "en" ? code : "auto")
-        })
+        const text = await speech(signal.signal, () =>
+          transcribe(pcm, code === "it" || code === "en" ? code : "auto", signal.signal),
+        )
         return json(res, 200, {
           text,
           model: models.speech.file,
           elapsedMs: Math.round(performance.now() - start),
         })
+      }
+      // Sent once the microphone or the local composer is chosen, never on
+      // page load, as the models occupy several gigabytes.
+      if (path === "/studio-api/warm") {
+        const input = JSON.parse((await body(req, 8000)).toString())
+        const kind = input?.model
+        const state = input?.state ?? ""
+        if ((kind !== "speech" && kind !== "composer") || typeof state !== "string" || state.length > 4000)
+          return json(res, 400, { error: "Richiesta non valida." })
+        if (!ready(kind)) return json(res, 503, { error: "Modello locale non installato." })
+        if (kind === "speech") await loadSpeech()
+        else {
+          warming?.abort()
+          warming = signal
+          await composer(signal.signal, () => readScore(state, signal.signal))
+        }
+        return json(res, 200, { ready: true })
       }
       if (path === "/studio-api/compose") {
         const input = JSON.parse((await body(req, 8000)).toString())
@@ -117,13 +140,15 @@ function routes(key: string): Connect.NextHandleFunction {
           return json(
             res,
             200,
-            await composer(() => cloudCompose(key, input.provider, input.prompt, input.state, signal.signal)),
+            await composer(signal.signal, () =>
+              cloudCompose(key, input.provider, input.prompt, input.state, signal.signal),
+            ),
           )
         }
         if (input.provider !== "local") return json(res, 400, { error: "Modello non disponibile." })
         if (!ready("composer"))
           return json(res, 503, { error: "Installa il compositore con pnpm models composer." })
-        const result = await composer(() => compose(input.prompt, input.state, signal.signal))
+        const result = await composer(signal.signal, () => compose(input.prompt, input.state, signal.signal))
         return json(res, 200, result)
       }
       json(res, 404, { error: "Richiesta sconosciuta." })

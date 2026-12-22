@@ -10,18 +10,22 @@ async function openWhisper() {
 
 let model: ReturnType<typeof openWhisper> | undefined
 
-export async function transcribe(pcm: Buffer, language: "it" | "en" | "auto") {
-  model ??= openWhisper().catch((error) => {
+export function loadSpeech() {
+  return (model ??= openWhisper().catch((error) => {
     model = undefined
     throw error
-  })
-  const whisper = await model
+  }))
+}
+
+export async function transcribe(pcm: Buffer, language: "it" | "en" | "auto", signal?: AbortSignal) {
+  const whisper = await loadSpeech()
+  signal?.throwIfAborted()
   // The shortened encoder window was producing duplicate sentences on
   // short commands. Keep at least 10.24 s of context without waiting for
   // more input. 50 encoder positions/s, aligned to 64 as in whisper.cpp.
   const seconds = pcm.byteLength / 32000
   const audioCtx = Math.min(1500, Math.max(512, Math.ceil(((seconds + 2) * 50) / 64) * 64))
-  const result = await whisper.transcribeData(pcm, {
+  const job = whisper.transcribeData(pcm, {
     language,
     audioCtx,
     maxThreads: 4,
@@ -32,7 +36,11 @@ export async function transcribe(pcm: Buffer, language: "it" | "en" | "auto") {
     suppressNst: true,
     prompt:
       "Music studio. BPM, MIDI, synth, groove, piano, organ, arpeggio, bass, drums, chord, major, minor, settima, accordi, basso, batteria.",
-  }).promise
+  })
+  const stop = () => void job.stop()
+  signal?.addEventListener("abort", stop, { once: true })
+  const result = await job.promise.finally(() => signal?.removeEventListener("abort", stop))
+  signal?.throwIfAborted()
   const text = result.result.trim()
   if (
     result.segments.some((segment) => (segment.noSpeechProb ?? 0) > 0.85 && (segment.avgLogprob ?? 0) < -0.65)

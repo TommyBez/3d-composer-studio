@@ -1,4 +1,5 @@
-import { z } from "zod"
+// The small build: same rules and results, without the parts this page never uses.
+import * as z from "zod/mini"
 import {
   instruments,
   styles,
@@ -12,61 +13,54 @@ import {
 } from "./session.ts"
 import { parseChord } from "./theory.ts"
 
-const pct = z.number().min(0).max(1)
-const bpm = z.int().min(55).max(200)
+const pct = z.number().check(z.minimum(0), z.maximum(1))
+const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
+const start = z.number().check(z.minimum(0), z.lt(32))
+const bpm = integer(55, 200)
 const note = z.object({
-  at: z.number().min(0).lt(32),
-  length: z.number().gt(0).max(32),
+  at: start,
+  length: z.number().check(z.gt(0), z.maximum(32)),
   velocity: pct,
-  expression: z
-    .array(z.tuple([z.int().min(-200).max(200), z.int().min(0).max(140)]))
-    .min(2)
-    .max(64)
-    .optional(),
-  pitch: z.int().min(12).max(119),
+  expression: z.optional(
+    z.array(z.tuple([integer(-200, 200), integer(0, 140)])).check(z.minLength(2), z.maxLength(64)),
+  ),
+  pitch: integer(12, 119),
 })
+const stroke = z.object({ at: start, length: z.number().check(z.gt(0), z.maximum(4)), velocity: pct })
 const channel = z.object({
   enabled: z.boolean(),
   solo: z.boolean(),
   volume: pct,
-  pan: z.number().min(-1).max(1),
+  pan: z.number().check(z.minimum(-1), z.maximum(1)),
   reverb: pct,
   delay: pct,
   tone: pct,
-  attack: pct.optional(),
-  release: pct.optional(),
-  touch: pct.optional(),
-  motion: pct.optional(),
-  octave: z.int().min(-2).max(2),
-  variant: z.int().min(0).max(11),
-  notes: z.array(note).max(768).optional(),
-  figure: z.string().refine(validFigure).optional(),
-  pattern: z
-    .object({
-      period: z.int().min(4).max(32).multipleOf(4),
-      strokes: z
-        .array(
-          z.object({ at: z.number().min(0).lt(32), length: z.number().positive().max(4), velocity: pct }),
-        )
-        .min(1)
-        .max(128),
-    })
-    .refine((p) => p.strokes.every((h) => h.at < p.period))
-    .optional(),
+  attack: z.optional(pct),
+  release: z.optional(pct),
+  touch: z.optional(pct),
+  motion: z.optional(pct),
+  octave: integer(-2, 2),
+  variant: integer(0, 11),
+  notes: z.optional(z.array(note).check(z.maxLength(768))),
+  figure: z.optional(z.string().check(z.refine(validFigure))),
+  pattern: z.optional(
+    z
+      .object({
+        period: integer(4, 32).check(z.multipleOf(4)),
+        strokes: z.array(stroke).check(z.minLength(1), z.maxLength(128)),
+      })
+      .check(z.refine((p) => p.strokes.every((h) => h.at < p.period))),
+  ),
   instrument: z.enum(Object.keys(instruments) as Instrument[]),
 })
+const chord = z.string().check(
+  z.maxLength(18),
+  z.refine((name) => !!parseChord(name)),
+)
 const songSchema = z
   .object({
     bpm,
-    progression: z
-      .array(
-        z
-          .string()
-          .max(18)
-          .refine((name) => !!parseChord(name)),
-      )
-      .min(1)
-      .max(8),
+    progression: z.array(chord).check(z.minLength(1), z.maxLength(8)),
     style: z.enum(styles),
     swing: pct,
     volume: pct,
@@ -74,17 +68,19 @@ const songSchema = z
     phaser: z.boolean(),
     tracks: z.record(z.enum(trackIds), channel),
   })
-  .refine((song) =>
-    trackIds.every((id) => {
-      const c = song.tracks[id]
-      return (
-        tracks[id].sounds.includes(c.instrument) &&
-        (!c.pattern || id === "piano" || id === "harmony") &&
-        [c.pattern, c.figure, c.notes].filter(Boolean).length <= 1
-      )
-    }),
+  .check(
+    z.refine((song) =>
+      trackIds.every((id) => {
+        const c = song.tracks[id]
+        return (
+          tracks[id].sounds.includes(c.instrument) &&
+          (!c.pattern || id === "piano" || id === "harmony") &&
+          [c.pattern, c.figure, c.notes].filter(Boolean).length <= 1
+        )
+      }),
+    ),
   )
-const header = z.object({ sampleRate: z.int().min(8000).max(96000), bpm, beats: z.int().min(1).max(32) })
+const header = z.object({ sampleRate: integer(8000, 96000), bpm, beats: integer(1, 32) })
 
 function validateTake(take: Take) {
   header.parse(take)
@@ -135,11 +131,41 @@ function database() {
   return open
 }
 
-export async function saveProject(project: Project) {
+// A take weighs megabytes and never changes, while the song is saved after each
+// edit. Keep them in separate records and write the take only when the store
+// holds another one. The identifier is compared inside the same transaction:
+// a second tab may have replaced the take since our last save.
+const takeIds = new WeakMap<Take, string>()
+
+export async function saveProject({ song, take }: Project) {
   const db = await database()
+  let takeId: string | undefined
+  const fresh = !!take && !takeIds.has(take)
+  if (take) {
+    takeId = takeIds.get(take) ?? crypto.randomUUID()
+    takeIds.set(take, takeId)
+  }
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction("session", "readwrite")
-    tx.objectStore("session").put(project, "current")
+    const store = tx.objectStore("session")
+    store.put({ song, takeId }, "current")
+    if (fresh) {
+      // Often the last save of a page that is closing: queue everything now, as
+      // the answer to a read would come too late.
+      store.put(take, "take")
+      store.put(takeId, "takeId")
+      tx.commit()
+    } else if (take) {
+      const stored = store.get("takeId")
+      stored.onsuccess = () => {
+        if (stored.result === takeId) return
+        store.put(take, "take")
+        store.put(takeId, "takeId")
+      }
+    } else {
+      store.delete("take")
+      store.delete("takeId")
+    }
     tx.oncomplete = () => resolve()
     tx.onabort = () => reject(tx.error)
   })
@@ -147,14 +173,22 @@ export async function saveProject(project: Project) {
 export async function loadProject() {
   const db = await database()
   return new Promise<Project | undefined>((resolve, reject) => {
-    const request = db.transaction("session", "readonly").objectStore("session").get("current")
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
+    const tx = db.transaction("session", "readonly")
+    const store = tx.objectStore("session")
+    const current = store.get("current")
+    const recording = store.get("take")
+    tx.onabort = () => reject(tx.error)
+    tx.oncomplete = () => {
       try {
-        const data = request.result
+        const data = current.result
         if (!data) return resolve(undefined)
         const song = songSchema.parse(data.song)
-        resolve({ song, take: data.take ? validateTake(data.take) : undefined })
+        // Projects saved by earlier versions carry the take inside.
+        const saved = data.takeId ? recording.result : data.take
+        if (data.takeId && !saved) throw new Error("Registrazione non valida.")
+        const take = saved ? validateTake(saved) : undefined
+        if (take && data.takeId) takeIds.set(take, data.takeId)
+        resolve({ song, take })
       } catch (error) {
         reject(error)
       }

@@ -177,3 +177,247 @@ test("preascolto di uno strumento spento senza muovere il trasporto o attivare a
   expect(result.muted).toBeLessThan(0.0001)
   expect(result.stayed && result.resumed && result.intact).toBe(true)
 })
+
+test("prepare costruisce il grafo a orologio fermo, senza gesti né messaggi in console", async ({ page }) => {
+  const messages: string[] = []
+  page.on("console", (msg) => {
+    if (msg.type() === "error" || msg.type() === "warning") messages.push(msg.text())
+  })
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { Engine } = await import("/src/audio/engine.ts")
+    const { session } = await import("/src/music/session.ts")
+    const engine = new Engine({ song: session(true) })
+    engine.prepare()
+    engine.prepare()
+    const until = performance.now() + 5000
+    while (!engine["audio"] && performance.now() < until) await new Promise((r) => setTimeout(r, 10))
+    const ctx = engine.context!
+    await new Promise((r) => setTimeout(r, 100))
+    const idle = { ready: !!engine["audio"], state: ctx.state, time: ctx.currentTime }
+    await engine.play()
+    const played = { same: engine.context === ctx, state: ctx.state as string, playing: engine.playing }
+    engine.dispose()
+    // A graph still being prepared must not outlive its engine.
+    const other = new Engine({ song: session() })
+    other.prepare()
+    other.dispose()
+    await new Promise((r) => setTimeout(r, 400))
+    return { idle, played, leaked: !!other.context || !!other["audio"] }
+  })
+  expect(result.idle).toEqual({ ready: true, state: "suspended", time: 0 })
+  expect(result.played).toEqual({ same: true, state: "running", playing: true })
+  expect(result.leaked).toBe(false)
+  expect(messages).toEqual([])
+})
+
+test("il primo Play suona anche se il sintetizzatore si scarica lentamente", async ({ page }) => {
+  await page.route("**/instruments.wasm", async (route) => {
+    await new Promise((done) => setTimeout(done, 4500))
+    await route.continue()
+  })
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { Engine } = await import("/src/audio/engine.ts")
+    const { session } = await import("/src/music/session.ts")
+    const song = session(true)
+    song.bpm = 200
+    const engine = new Engine({ song })
+    await engine.play()
+    const state = engine.context!.state
+    await new Promise((r) => setTimeout(r, 400))
+    const moved = engine.position > 0
+    engine.dispose()
+    return { state, moved }
+  })
+  expect(result).toEqual({ state: "running", moved: true })
+})
+
+test("l’orologio si ferma dopo la coda, riparte dal primo attacco e resta attivo col microfono", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { Engine } = await import("/src/audio/engine.ts")
+    const { session } = await import("/src/music/session.ts")
+    const song = session()
+    // Short echoes, so the tail is the length of the reverb.
+    song.bpm = 200
+    song.tracks.drums = {
+      ...song.tracks.drums,
+      enabled: true,
+      instrument: "machine",
+      notes: [{ at: 0, length: 0.25, velocity: 1, pitch: 36 }],
+    }
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    async function until(test: () => boolean) {
+      const start = performance.now()
+      while (!test() && performance.now() - start < 6000) await sleep(20)
+      return test()
+    }
+    const engine = new Engine({ song })
+    await engine.play()
+    const ctx = engine.context!
+    await sleep(2900)
+    const kept = ctx.state === "running"
+    engine.pause(true)
+    await sleep(1500)
+    const tail = ctx.state === "running"
+    const stopped = await until(() => ctx.state === "suspended")
+
+    // Values edited while the clock is stopped apply at once.
+    engine.setProject({ song: { ...song, volume: 0.4 } })
+    const analyser = ctx.createAnalyser()
+    engine["audio"]!.mixer.output.connect(analyser)
+    const signal = new Float32Array(analyser.fftSize)
+    await engine.play()
+    const attack = engine.beatTime(0) + 0.012
+    await until(() => ctx.currentTime > attack + 0.03)
+    analyser.getFloatTimeDomainData(signal)
+    const heard = signal.some((x) => Math.abs(x) > 0.05)
+    engine.pause(true)
+
+    // A live input holds the clock, and starts it again when needed.
+    await until(() => ctx.state === "suspended")
+    const source = new AudioContext()
+    const { stream } = source.createMediaStreamDestination()
+    const mic = ctx.createMediaStreamSource(stream)
+    const woken = await until(() => ctx.state === "running")
+    await sleep(3400)
+    const held = ctx.state === "running"
+    mic.disconnect()
+    stream.getTracks().forEach((track) => track.stop())
+    const released = await until(() => ctx.state === "suspended")
+    engine.dispose()
+    await source.close()
+    return { kept, tail, stopped, heard, woken, held, released }
+  })
+  expect(result).toEqual({
+    kept: true,
+    tail: true,
+    stopped: true,
+    heard: true,
+    woken: true,
+    held: true,
+    released: true,
+  })
+})
+
+test("una modifica programma solo i parametri cambiati, anche dopo un preascolto", async ({ page }) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { createMixer } = await import("/src/audio/mixer.ts")
+    const { loadSynth } = await import("/src/audio/instruments.ts")
+    const { session, setTrack } = await import("/src/music/session.ts")
+    const ctx = new OfflineAudioContext(2, 128, 44100)
+    const song = session(true)
+    const mixer = createMixer(ctx, await loadSynth(ctx), song, () => {})
+    for (const id of ["bass", "piano", "harmony", "lead"] as const) mixer.strip(id)
+    let calls: number[] = []
+    const original = AudioParam.prototype.setTargetAtTime
+    AudioParam.prototype.setTargetAtTime = function (target, at, tau) {
+      calls.push(target)
+      return original.call(this, target, at, tau)
+    }
+    function count(edit: () => void) {
+      calls = []
+      edit()
+      return calls.length
+    }
+    const louder = setTrack(song, "bass", { volume: 0.5 })
+    const volume = count(() => mixer.set(louder, 0))
+    const repeated = count(() => mixer.set({ ...louder }, 0))
+    const solo = setTrack(louder, "bass", { enabled: false })
+    mixer.set(solo, 0)
+    const preview = count(() => mixer.strip("bass").set(louder, 0))
+    const opened = calls[0]
+    const restored = count(() => mixer.strip("bass").set(solo, 0))
+    const closed = calls[0]
+    AudioParam.prototype.setTargetAtTime = original
+    return { volume, repeated, preview, restored, opened, closed }
+  })
+  expect(result).toMatchObject({ volume: 1, repeated: 0, preview: 1, restored: 1, closed: 0 })
+  expect(result.opened).toBeCloseTo(0.5 * 0.969, 5)
+})
+
+test("il bounce parallelo coincide con il grafo dal vivo ed è condiviso solo per lo stesso brano", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { renderLoop } = await import("/src/audio/engine.ts")
+    const { createMixer } = await import("/src/audio/mixer.ts")
+    const { lapEvents, loadSynth, send } = await import("/src/audio/instruments.ts")
+    const { score } = await import("/src/music/score.ts")
+    const { loopBeats, secondsPerBeat, session, setTrack, trackIds } = await import("/src/music/session.ts")
+    const song = session(true)
+    song.style = "House"
+    const step = secondsPerBeat(song)
+    const rate = 44100
+    const period = loopBeats(song) * step * rate
+    const frames = Math.round(period)
+    // The whole arrangement in one context, exactly as it plays.
+    const ctx = new OfflineAudioContext(2, frames * 2 + 1000, rate)
+    const module = await loadSynth(ctx)
+    const fail = (message: string) => {
+      throw new Error(message)
+    }
+    const mixer = createMixer(ctx, module, song, fail)
+    const part = score(song)
+    for (const id of trackIds) {
+      if (!part[id].length) continue
+      const input = ctx.createGain()
+      input.connect(mixer.strip(id).input)
+      const control = id === "drums" ? ctx.createGain() : undefined
+      control?.connect(mixer.sidechain)
+      send({ input, control }, module, lapEvents(song, id, part[id], 0, 0, rate), step, period, fail)
+    }
+    const live = await ctx.startRendering()
+    const first = frames + Math.floor(rate * 0.006) * 2
+    const bounce = await renderLoop({ song })
+    let error = 0,
+      energy = 0
+    for (let ear = 0; ear < 2; ear++) {
+      const a = live.getChannelData(ear).subarray(first, first + frames)
+      const b = bounce.getChannelData(ear)
+      for (let i = 0; i < a.length; i++) {
+        error += (a[i] - b[i]) ** 2
+        energy += a[i] ** 2
+      }
+    }
+    const again = (await renderLoop({ song })) === bounce
+    const edited = await renderLoop({ song: setTrack(song, "bass", { volume: 0.2 }) })
+    const changed = edited.getChannelData(0).some((x, i) => Math.abs(x - bounce.getChannelData(0)[i]) > 0.01)
+    return { length: bounce.length === frames, residual: 10 * Math.log10(error / energy), again, changed }
+  })
+  expect(result.length && result.again && result.changed).toBe(true)
+  expect(result.residual).toBeLessThan(-100)
+})
+
+test("un bounce fallito segnala l’errore e non resta in memoria", async ({ page }) => {
+  await page.goto("/")
+  let blocked = 0
+  await page.route("**/synthesis.js", (route) => {
+    blocked++
+    return route.abort()
+  })
+  const error = await page.evaluate(async () => {
+    const { renderLoop } = await import("/src/audio/engine.ts")
+    const { session } = await import("/src/music/session.ts")
+    const project = { song: session(true) }
+    Object.assign(window, { project })
+    return renderLoop(project).then(
+      () => "",
+      (e: Error) => e.message,
+    )
+  })
+  expect(blocked).toBeGreaterThan(0)
+  expect(error).toContain("Sintetizzatore interrotto")
+  await page.unroute("**/synthesis.js")
+  const seconds = await page.evaluate(async () => {
+    const { renderLoop } = await import("/src/audio/engine.ts")
+    return (await renderLoop((window as unknown as { project: Parameters<typeof renderLoop>[0] }).project))
+      .duration
+  })
+  expect(seconds).toBeCloseTo((16 * 60) / 122, 4)
+})

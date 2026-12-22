@@ -1,12 +1,11 @@
 //! Open strings respond to force transmitted by the bridge. Each damped
 //! complex pole is tuned to one key or one of its stretched upper modes.
 //! The bank is driven by the entire keyboard, independently of note gates.
-use crate::math::{cents, pole, Noise, Stereo};
+use crate::math::{cents, pole, Noise};
+use crate::simd::F4;
 use std::f32::consts::TAU;
 
 struct StringMode {
-    x: f32,
-    y: f32,
     c: f32,
     s: f32,
     excitation: f32,
@@ -30,8 +29,6 @@ impl StringMode {
         let phi = TAU * hz / rate;
         let level = if mode > 1. { 0.39 } else { 1. };
         Self {
-            x: 0.,
-            y: 0.,
             c: phi.cos() * r,
             s: phi.sin() * r,
             excitation: 2. * (1. - r) * level,
@@ -40,10 +37,40 @@ impl StringMode {
     }
 }
 
+// Four modes side by side.
+#[derive(Clone, Copy)]
+struct Quad {
+    x: F4,
+    y: F4,
+    c: F4,
+    s: F4,
+    excitation: F4,
+    pan: F4,
+}
+impl Quad {
+    fn new(first: usize, rate: f32) -> Self {
+        let modes: [StringMode; 4] = std::array::from_fn(|i| StringMode::new(first + i, rate));
+        let lanes = |get: fn(&StringMode) -> f32| F4::new(modes.each_ref().map(get));
+        Self {
+            x: F4::splat(0.),
+            y: F4::splat(0.),
+            c: lanes(|m| m.c),
+            s: lanes(|m| m.s),
+            excitation: lanes(|m| m.excitation),
+            pan: lanes(|m| m.pan),
+        }
+    }
+}
+
+// Modes advancing in the same loop. Enough of them to hide the latency of
+// one complex multiplication, few enough to stay in registers.
+const TOGETHER: usize = 3;
+const SPAN: usize = 64;
+
 /// A parallel bank avoids a pitch-dependent change of gain when several
 /// keys are held. No signal is fed back into the bridge or the envelopes.
 pub struct Sympathetic {
-    modes: [StringMode; 84],
+    modes: [Quad; 21],
     amount: f32,
     target: f32,
     change: f32,
@@ -51,7 +78,7 @@ pub struct Sympathetic {
 impl Sympathetic {
     pub fn new(rate: f32) -> Self {
         Self {
-            modes: std::array::from_fn(|i| StringMode::new(i, rate)),
+            modes: std::array::from_fn(|i| Quad::new(4 * i, rate)),
             amount: 0.,
             target: 0.,
             change: 1. - pole(0.022, rate),
@@ -62,19 +89,41 @@ impl Sympathetic {
         self.target = (0.39 * length).clamp(0.035, 0.84)
     }
 
-    #[inline]
-    pub fn tick(&mut self, sample: f32) -> Stereo {
-        let mut mono = 0.;
-        let mut width = 0.;
-        for m in &mut self.modes {
-            let x = m.c * m.x - m.s * m.y + m.excitation * sample;
-            m.y = m.s * m.x + m.c * m.y;
-            m.x = x;
-            mono += x;
-            width += m.pan * x;
+    // Add the response to the bridge force in both channels.
+    pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (left, right) in left.chunks_mut(SPAN).zip(right.chunks_mut(SPAN)) {
+            self.span(left, right)
         }
-        self.amount += self.change * (self.target - self.amount);
-        (self.amount * (mono - width), self.amount * (mono + width))
+    }
+
+    fn span(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let zero = F4::splat(0.);
+        let count = left.len();
+        let mut force = [zero; SPAN];
+        for ((f, l), r) in force.iter_mut().zip(&*left).zip(&*right) {
+            *f = F4::splat((l + r) * 0.5);
+        }
+        let mut bus = [(zero, zero); SPAN];
+        for group in self.modes.chunks_exact_mut(TOGETHER) {
+            let group: &mut [Quad; TOGETHER] = group.try_into().unwrap();
+            let mut modes = *group;
+            for (&force, (mono, width)) in force[..count].iter().zip(&mut bus) {
+                for m in &mut modes {
+                    let x = m.c * m.x - m.s * m.y + m.excitation * force;
+                    m.y = m.s * m.x + m.c * m.y;
+                    m.x = x;
+                    *mono = *mono + x;
+                    *width = *width + m.pan * x;
+                }
+            }
+            *group = modes;
+        }
+        for ((l, r), (mono, width)) in left.iter_mut().zip(right).zip(bus) {
+            self.amount += self.change * (self.target - self.amount);
+            let sum = mono.sums(width);
+            *l += self.amount * (sum.first() - sum.second());
+            *r += self.amount * (sum.first() + sum.second());
+        }
     }
 }
 
@@ -93,8 +142,9 @@ mod tests {
             } else {
                 0.
             };
-            let (l, r) = piano.tick(x);
-            let power = l * l + r * r;
+            let (mut l, mut r) = ([x], [x]);
+            piano.render(&mut l, &mut r);
+            let power = (l[0] - x).powi(2) + (r[0] - x).powi(2);
             if (17640..22050).contains(&i) {
                 energy += power;
             }

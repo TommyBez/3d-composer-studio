@@ -1,16 +1,17 @@
-use crate::math::{pole, saturate, sine, step, Filter, Modes, Noise, Stereo};
+use crate::math::{
+    pole, saturate, sine, step, Bank, Chunk, Filter, Modes, Noise, Stereo, INAUDIBLE,
+};
+use crate::simd::F4;
 use crate::{Driver, Note, Sound};
 
 pub(crate) struct Kit {
     shell: Modes,
     jingles: Option<crate::jingles::Jingles>,
-    snap: Filter,
+    // Band, high, side and snare-wire filters of the same stick noise.
+    colors: Bank,
     damping: Filter,
     snare: bool,
     rng: Noise,
-    shape: Filter,
-    wire: Filter,
-    side: Filter,
     sweep: f32,
     sweep_pole: f32,
     phase: f32,
@@ -237,6 +238,7 @@ impl Kit {
                     )
                 }
             };
+        shell.arrange();
         let model = Self {
             shell,
             jingles: if !electronic && matches!(n.midi, 38 | 42 | 46 | 49 | 54 | 70) {
@@ -247,12 +249,14 @@ impl Kit {
                 None
             },
             snare: n.midi == 38,
-            snap: Filter::new(1210. * tone, 1.17, n.rate),
+            colors: Bank::new([
+                Filter::new(filter * tone, 1.15, n.rate),
+                Filter::new(highpass * tone, 0.71, n.rate),
+                Filter::new(highpass * tone * 1.25, 0.69, n.rate),
+                Filter::new(1210. * tone, 1.17, n.rate),
+            ]),
             damping: Filter::new(5480. * tone, 0.83, n.rate),
             rng,
-            shape: Filter::new(filter * tone, 1.15, n.rate),
-            wire: Filter::new(highpass * tone, 0.71, n.rate),
-            side: Filter::new(highpass * tone * 1.25, 0.69, n.rate),
             sweep: sweep
                 * if electronic {
                     1. + 0.41 * variation
@@ -278,14 +282,44 @@ impl Kit {
         (Driver::Percussion(model), attack, tail, gain * v)
     }
 
-    #[inline]
-    pub fn tick(&mut self) -> Stereo {
-        let (mut a, mut b) = self.shell.tick();
+    pub fn render(&mut self, left: &mut Chunk, right: &mut Chunk) {
+        self.shell.render(left, right);
         if let Some(jingles) = self.jingles.as_mut() {
-            let (l, r) = jingles.tick();
-            a += l;
-            b += r;
+            jingles.render(left, right);
+            if jingles.is_silent() {
+                self.jingles = None;
+            }
         }
+        // A long gate outlives most strikes: only the head, or nothing at all,
+        // is left once the noise is below -140 dB.
+        if self.second_hit > 0 || self.grain + self.edge > INAUDIBLE {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                let (center, side) = self.hiss();
+                *l += center - side;
+                *r += center + side;
+            }
+        }
+        if self.pressure > 0.00001 {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                if self.pressure <= 0.00001 {
+                    break;
+                }
+                let head = sine(step(&mut self.phase, self.delta + self.sweep)) * self.pressure;
+                *l += head;
+                *r += head;
+                self.pressure *= self.head_pole;
+                self.sweep *= self.sweep_pole;
+            }
+        }
+        for (side, gain) in [(left, 1.0 - self.pan), (right, 1.0 + self.pan)] {
+            for x in side {
+                *x = saturate(*x) * gain;
+            }
+        }
+    }
+
+    #[inline]
+    fn hiss(&mut self) -> Stereo {
         if self.second_hit > 0 {
             self.second_hit -= 1;
             if self.second_hit == 0 {
@@ -294,9 +328,10 @@ impl Kit {
             }
         }
         let noise = self.rng.next();
-        let band = self.shape.tick(noise).1;
-        let high = self.wire.tick(noise).2;
-        let stereo = self.side.tick(self.rng.next()).2 * self.width;
+        let other = self.rng.next();
+        let (_, bands, highs) = self.colors.tick(F4::new([noise, noise, other, noise]));
+        let (band, high) = (bands.first(), highs.second());
+        let stereo = highs.third() * self.width;
         let hiss = if self.metallic {
             0.38 * high + 0.95 * band
         } else {
@@ -304,21 +339,12 @@ impl Kit {
         };
         let mut center = self.grain * hiss + self.edge * high;
         if self.snare {
-            let transient = self.snap.tick(noise).1 * (1.33 * self.edge + 0.23 * self.grain);
+            let transient = bands.fourth() * (1.33 * self.edge + 0.23 * self.grain);
             center = self.damping.tick(center + transient).0;
         }
         let side = (self.grain + self.edge) * stereo;
         self.grain *= self.grain_pole;
         self.edge *= self.edge_pole;
-        if self.pressure > 0.00001 {
-            let wave = sine(step(&mut self.phase, self.delta + self.sweep));
-            center += wave * self.pressure;
-            self.pressure *= self.head_pole;
-            self.sweep *= self.sweep_pole;
-        }
-        (
-            saturate(center + a - side) * (1.0 - self.pan),
-            saturate(center + b + side) * (1.0 + self.pan),
-        )
+        (center, side)
     }
 }

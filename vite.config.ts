@@ -1,19 +1,51 @@
 import react from "@vitejs/plugin-react"
-import { defineConfig, loadEnv } from "vite"
+import { defineConfig, loadEnv, type Plugin } from "vite"
 import { studioApi } from "./server/api.ts"
+
+// Files of the first screen that the browser would discover late: the renderer,
+// behind a dynamic import, and the interface font, behind the first layout.
+function preload(): Plugin {
+  return {
+    name: "preload",
+    transformIndexHtml(html, { bundle = {} }) {
+      const needed = new Set<string>()
+      function add(name: string) {
+        if (needed.has(name)) return
+        needed.add(name)
+        const file = bundle[name]
+        if (file?.type === "chunk") file.imports.forEach(add)
+      }
+      for (const file of Object.values(bundle)) {
+        if (file.type === "chunk" && file.facadeModuleId?.endsWith("/src/scene/view.ts")) add(file.fileName)
+        if (/manrope-latin-wght-.*\.woff2$/.test(file.fileName)) add(file.fileName)
+      }
+      return [...needed]
+        .map((name) => "/" + name)
+        .filter((href) => !html.includes(href))
+        .map((href) => ({
+          tag: "link",
+          attrs: href.endsWith(".js")
+            ? { rel: "modulepreload", crossorigin: true, href }
+            : { rel: "preload", as: "font", type: "font/woff2", crossorigin: true, href },
+          injectTo: "head",
+        }))
+    },
+  }
+}
 
 export default defineConfig(({ mode }) => ({
   // A separate optimizer cache and no live gateway credits in browser tests.
   cacheDir: mode === "test" ? "node_modules/.vite-e2e" : undefined,
   plugins: [
     react(),
+    preload(),
     studioApi(
       mode === "test" ? "" : (loadEnv(mode, process.cwd(), "AI_GATEWAY_API_KEY").AI_GATEWAY_API_KEY ?? ""),
     ),
   ],
   server: { fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.models/**"] } },
   optimizeDeps: {
-    include: ["signalsmith-stretch", "pitchy", "three", "lucide-react", "react-dom/client", "mediabunny"],
+    include: ["signalsmith-stretch", "pitchy", "lucide-react", "react-dom/client", "mediabunny"],
   },
   build: {
     target: "es2023",
@@ -21,8 +53,6 @@ export default defineConfig(({ mode }) => ({
       output: {
         codeSplitting: {
           groups: [
-            { name: "scene-core", test: /three[\\/]build[\\/]three\.core\.js$/, priority: 20 },
-            { name: "scene-renderer", test: /node_modules[\\/]three[\\/]/, priority: 10 },
             { name: "interface", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
             { name: "project-format", test: /node_modules[\\/]zod[\\/]/ },
           ],

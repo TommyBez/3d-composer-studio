@@ -1,4 +1,4 @@
-use crate::math::{cents, pole, saturate, sine, step, Filter, Modes, Noise, Stereo};
+use crate::math::{cents, pole, saturate, sine, sweep, Chunk, Filter, Modes, Noise, CHUNK};
 use crate::{Driver, Note, Sound};
 
 pub(crate) struct Mallet {
@@ -227,6 +227,8 @@ impl Mallet {
                 fret.add(f, amount, 0.102, 0., noise.next());
             }
         }
+        modes.arrange();
+        fret.arrange();
         let piano = matches!(n.sound, Grand | House);
         let tap_time = if electric {
             0.050 + finger * 0.018
@@ -276,25 +278,69 @@ impl Mallet {
         )
     }
 
-    #[inline]
-    pub fn tick(&mut self) -> Stereo {
+    pub fn render(&mut self, left: &mut Chunk, right: &mut Chunk) {
         if self.tension.abs() + self.bend.abs() > 0.00006 {
-            self.modes.bend(self.bend + self.tension);
-            self.bend *= self.bend_pole;
-            self.tension *= self.tension_pole;
+            let mut bend = [0.; CHUNK];
+            for ratio in &mut bend {
+                if self.tension.abs() + self.bend.abs() <= 0.00006 {
+                    break;
+                }
+                *ratio = self.bend + self.tension;
+                self.bend *= self.bend_pole;
+                self.tension *= self.tension_pole;
+            }
+            self.modes.render_bent(&bend, left, right);
+        } else {
+            self.modes.render(left, right);
         }
-        let (mut l, mut r) = self.modes.tick();
         if self.tap < 1. {
-            let (left, right) = self.fret.tick();
-            let x = if self.piano {
-                1.0 - self.tap * self.tap
-            } else {
-                sine(self.tap * 0.5)
-            };
-            l += left * x * x;
-            r += right * x * x;
-            self.tap += self.tap_step;
+            let (mut l, mut r) = ([0.; CHUNK], [0.; CHUNK]);
+            self.fret.render(&mut l, &mut r);
+            let mut window = [0.; CHUNK];
+            for x in &mut window {
+                if self.tap >= 1. {
+                    break;
+                }
+                *x = if self.piano {
+                    1.0 - self.tap * self.tap
+                } else {
+                    sine(self.tap * 0.5)
+                };
+                self.tap += self.tap_step;
+            }
+            for i in 0..CHUNK {
+                left[i] += l[i] * window[i] * window[i];
+                right[i] += r[i] * window[i] * window[i];
+            }
         }
+        if self.mute_at > 0 || self.finger > 0.00001 || self.hammer > 0.000025 {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                let tick = self.contact();
+                *l += tick;
+                *r += tick;
+            }
+        }
+        let level = 1. / self.drive;
+        for side in [&mut *left, &mut *right] {
+            for x in side {
+                *x = saturate(*x * self.drive) * level;
+            }
+        }
+        if self.motion > 0.0 {
+            let mut phases = [self.speed; CHUNK];
+            sweep(&mut self.phase, &mut phases);
+            for i in 0..CHUNK {
+                let pan = sine(phases[i]) * self.motion;
+                left[i] *= 1.0 - pan;
+                right[i] *= 1.0 + pan;
+            }
+        }
+    }
+
+    // Noise of the hammer on the string, then of the damper or the finger.
+    #[inline]
+    fn contact(&mut self) -> f32 {
+        let mut out = 0.;
         if self.mute_at > 0 {
             self.mute_at -= 1;
             if self.mute_at == 0 {
@@ -303,27 +349,17 @@ impl Mallet {
         }
         if self.finger > 0.00001 {
             let contact = self.noise.next() * self.finger;
-            let tick = self.body.tick(contact).1 * 0.8 + self.felt.tick(contact).1;
-            l += tick;
-            r += tick;
+            out += self.body.tick(contact).1 * 0.8 + self.felt.tick(contact).1;
             self.finger *= self.hammer_pole;
         }
         if self.hammer > 0.000025 {
             let contact = self.noise.next() * self.hammer;
             let (_, felt, snap) = self.felt.tick(contact);
-            let tick = felt
+            out += felt
                 + self.ring * self.body.tick(contact).0
                 + if self.piano { snap * 0.254 } else { 0. };
-            l += tick;
-            r += tick;
             self.hammer *= self.hammer_pole;
         }
-        let pan = if self.motion > 0.0 {
-            sine(step(&mut self.phase, self.speed)) * self.motion
-        } else {
-            0.0
-        };
-        let shape = |x: f32| saturate(x * self.drive) / self.drive;
-        (shape(l) * (1.0 - pan), shape(r) * (1.0 + pan))
+        out
     }
 }

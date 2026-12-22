@@ -78,16 +78,30 @@ export function prepareRecording(samples: Float32Array, rate: number) {
   return samples.map((x, i) => x * scale * Math.min(1, i / fade, (samples.length - i - 1) / fade))
 }
 
+// Commit after this much silence. The first part of it is enough to start
+// recognition, which is discarded if the voice resumes.
+const phraseEnd = 0.6
+const likelyEnd = 0.3
+
 // Retain the onset of a consonant before the noise gate opens. Adapt only
 // to the ambient floor, never to the user's ongoing phrase.
 export class SpeechGate {
   private before: Chunk[] = []
   private phrase: Chunk[] = []
   private floor = 0.0025
-  private lastSound = 0
+  lastSound = 0
   private firstSound = 0
   private hot = 0
   private rate: number
+
+  get speaking() {
+    return this.phrase.length > 0
+  }
+  // A short silence, probably the end of the phrase but not yet confirmed.
+  get pausing() {
+    const last = this.phrase.at(-1)
+    return !!last && last.at - this.lastSound > likelyEnd && this.lastSound - this.firstSound >= 0.12
+  }
 
   constructor(rate: number) {
     this.rate = rate
@@ -111,7 +125,22 @@ export class SpeechGate {
     }
     this.phrase.push(chunk)
     if (rms > threshold * 0.62) this.lastSound = chunk.at
-    if (chunk.at - this.lastSound > 0.6 || chunk.at - this.firstSound > 14) return this.flush()
+    if (chunk.at - this.lastSound > phraseEnd || chunk.at - this.firstSound > 14) return this.flush()
+  }
+
+  // The phrase as it will be if the silence lasts, at the same length, so
+  // that the recogniser uses the same window. Ambient noise fills the rest:
+  // digital silence changed the words of short commands more often.
+  preview() {
+    const start = this.phrase[0].at
+    const last = this.phrase.at(-1)!
+    const chunk = last.samples.length / this.rate
+    const chunks = Math.floor(phraseEnd / chunk) + 2
+    const pcm = captureWindow(this.phrase, this.rate, start, this.lastSound - start + chunks * chunk)
+    const known = Math.round((last.at - start + chunk) * this.rate)
+    const ambient = Math.round((likelyEnd / 1.5) * this.rate)
+    for (let i = known; i < pcm.length; i++) pcm[i] = pcm[i - ambient]
+    return pcm
   }
 
   flush() {

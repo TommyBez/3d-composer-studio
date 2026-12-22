@@ -1,7 +1,8 @@
-varying vec3 N;
-varying vec3 viewDir;
-varying vec3 color;
-varying vec3 worldPos;
+in vec3 N;
+in vec3 viewDir;
+in vec3 color;
+in vec3 worldPos;
+out vec4 result;
 void main(){
   vec3 normal=normalize(N);
   vec3 V=normalize(viewDir);
@@ -21,5 +22,5 @@ void main(){
   // Shoulder only the highlights so the edges of the keys keep their tint.
   vec3 over=max(vec3(0.),base-.83);
   base+=over/(1.+over*5.2)-over;
-  gl_FragColor=vec4(base,1.);
+  result=vec4(base,1.);
 }

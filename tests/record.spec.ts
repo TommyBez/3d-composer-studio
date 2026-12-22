@@ -132,3 +132,58 @@ test("un rifiuto del microfono lascia disponibili i controlli manuali", async ({
   await page.getByRole("button", { name: "Ascolta la demo" }).click()
   await expect(page.getByRole("button", { name: "Pausa · Spazio" })).toBeVisible()
 })
+
+test("una pausa a metà comando non applica la prima metà e la frase completa modifica il brano una volta", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => {
+        const ctx = new AudioContext()
+        await ctx.resume()
+        const stream = ctx.createMediaStreamDestination()
+        const source = ctx.createBufferSource()
+        const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate)
+        const pcm = buffer.getChannelData(0)
+        // Two halves of one sentence, 0.45 s apart.
+        for (let i = 0; i < pcm.length; i++) {
+          const t = i / ctx.sampleRate
+          if (t < 0.7 || (t > 1.15 && t < 1.9)) pcm[i] = 0.3 * (Math.random() * 2 - 1)
+        }
+        source.buffer = buffer
+        source.connect(stream)
+        source.start(ctx.currentTime + 0.5)
+        return stream.stream
+      },
+    })
+  })
+  const posts: string[] = []
+  await page.route("**/studio-api/**", async (route) => {
+    const request = route.request()
+    const path = request.url().split("/").pop()!
+    if (path === "status") return route.fulfill({ json: { speech: true, composer: true } })
+    posts.push(path)
+    if (path === "transcribe") {
+      const half = request.postDataBuffer()!.length < 32000 * 1.9
+      return route.fulfill({ json: { text: half ? "metà" : "intero", model: "test", elapsedMs: 1 } })
+    }
+    if (path === "compose") {
+      const edits = [request.postDataJSON().prompt === "intero" ? "bpm 122" : "bpm 90"]
+      return route.fulfill({ json: { model: "test", edits, device: "test", elapsedMs: 1 } })
+    }
+    return route.fulfill({ json: { ready: true } })
+  })
+  await page.goto("/")
+  await expect(page.locator(".model-label")).toBeVisible()
+  await page.waitForTimeout(400)
+  expect(posts, "Il solo caricamento non prepara i modelli").toEqual([])
+  await page.keyboard.press("m")
+  await expect(page.locator(".bpm")).toContainText("122")
+  await page.waitForTimeout(700)
+  await page.keyboard.press("Escape")
+  await page.mouse.move(70, 50)
+  await expect(page.locator(".bpm")).toContainText("122")
+  await page.getByRole("button", { name: "Annulla modifica" }).click()
+  await expect(page.locator(".bpm")).toContainText("120")
+  await expect(page.getByRole("button", { name: "Annulla modifica" })).toBeDisabled()
+})

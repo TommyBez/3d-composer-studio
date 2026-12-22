@@ -1,4 +1,14 @@
-import type { Channel, Instrument, Note } from "../music/session.ts"
+import {
+  loopBeats,
+  secondsPerBeat,
+  type Channel,
+  type Instrument,
+  type Note,
+  type Song,
+  type TrackId,
+} from "../music/session.ts"
+import { mod } from "../music/theory.ts"
+import { occurrences } from "./timeline.ts"
 
 // The order matches the public interface of dsp/src/lib.rs.
 const patches: Instrument[] = [
@@ -25,9 +35,8 @@ const patches: Instrument[] = [
 const registrations = new WeakMap<BaseAudioContext, Promise<void>>()
 let synth: Promise<WebAssembly.Module> | undefined
 
-export async function loadSynth(ctx: BaseAudioContext) {
-  if (!ctx.audioWorklet) throw new Error("Per il sintetizzatore apri lo studio su localhost o HTTPS.")
-  synth ??= fetch("/instruments.wasm")
+export function compileSynth() {
+  return (synth ??= fetch("/instruments.wasm")
     .then(async (response) => {
       if (!response.ok) throw new Error("Non posso caricare il sintetizzatore.")
       return WebAssembly.compile(await response.arrayBuffer())
@@ -35,7 +44,11 @@ export async function loadSynth(ctx: BaseAudioContext) {
     .catch((e) => {
       synth = undefined
       throw e
-    })
+    }))
+}
+
+export async function loadSynth(ctx: BaseAudioContext) {
+  if (!ctx.audioWorklet) throw new Error("Per il sintetizzatore apri lo studio su localhost o HTTPS.")
   if (!registrations.has(ctx)) {
     const registered = ctx.audioWorklet.addModule("/synthesis.js").catch((e) => {
       registrations.delete(ctx)
@@ -43,7 +56,7 @@ export async function loadSynth(ctx: BaseAudioContext) {
     })
     registrations.set(ctx, registered)
   }
-  const [module] = await Promise.all([synth, registrations.get(ctx)])
+  const [module] = await Promise.all([compileSynth(), registrations.get(ctx)])
   return module
 }
 
@@ -85,6 +98,31 @@ export function synthEvent(
 }
 
 export type SynthEvent = ReturnType<typeof synthEvent>
+
+// One lap from the given beat, whose first instant falls on `origin`. All
+// starts are absolute in the audio clock. Fractional frame periods are
+// rounded only when a specific occurrence enters the render block.
+export function lapEvents(
+  song: Song,
+  id: TrackId,
+  notes: Note[],
+  from: number,
+  origin: number,
+  sampleRate: number,
+) {
+  const size = loopBeats(song)
+  const step = secondsPerBeat(song)
+  const events: SynthEvent[] = []
+  const head = mod(from, size)
+  occurrences(notes, size, head, head + size, true, (n, beat, offset) => {
+    if ((id === "drums" || id === "percussion") && offset > 0.034 / step) return
+    const previous = id === "lead" ? notes[notes.indexOf(n) - 1] : undefined
+    const frame = origin + (beat - head) * step * sampleRate
+    const length = (n.length - offset) * step
+    events.push(synthEvent(song.tracks[id], n, frame, length, offset * step, legato(previous, n)))
+  })
+  return events
+}
 export type Bus = {
   input: GainNode
   source?: AudioWorkletNode

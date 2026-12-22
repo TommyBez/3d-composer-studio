@@ -12,43 +12,14 @@ import {
 } from "../music/session.ts"
 import { auditionNotes, score, type Score } from "../music/score.ts"
 import { mod } from "../music/theory.ts"
-import { createMixer } from "./mixer.ts"
-import { legato, loadSynth, send, synthEvent, disposeBus, type Bus, type SynthEvent } from "./instruments.ts"
-import { occurrences } from "./timeline.ts"
-import { prepareVocal } from "./vocal.ts"
+import { createMixer, tailSeconds } from "./mixer.ts"
+import { lapEvents, loadSynth, send, disposeBus, type Bus } from "./instruments.ts"
+import { loopVoice, prepareVocal, vocalLevel } from "./vocal.ts"
+
+export { renderLoop } from "./bounce.ts"
 
 // Bus compressor and stereo limiter each look six ms ahead.
 const graphLatency = 0.012
-
-function loopVoice(bus: Bus, voice: AudioBuffer, song: Song, from: number, at: number) {
-  const ctx = bus.input.context
-  const size = loopBeats(song)
-  const seconds = size * secondsPerBeat(song)
-  const frames = Math.round(seconds * voice.sampleRate)
-  // Adapt differing take and loop lengths without touching the actual take.
-  const buffer = ctx.createBuffer(voice.numberOfChannels, frames, voice.sampleRate)
-  const ramp = Math.round(0.004 * voice.sampleRate)
-  for (let c = 0; c < voice.numberOfChannels; c++) {
-    const source = voice.getChannelData(c)
-    const target = buffer.getChannelData(c)
-    for (let start = 0; start < frames; start += source.length) {
-      const count = Math.min(source.length, frames - start)
-      target.set(source.subarray(0, count), start)
-      for (let j = 0; j < Math.min(ramp, count / 2); j++) {
-        target[start + j] *= j / ramp
-        target[start + count - j - 1] *= j / ramp
-      }
-    }
-  }
-  const clip = ctx.createBufferSource()
-  clip.buffer = buffer
-  clip.loop = true
-  clip.playbackRate.value = buffer.duration / seconds
-  bus.input.gain.value = song.tracks.vocal.instrument === "bright" ? 0.91 : 0.68
-  clip.connect(bus.input)
-  clip.start(at, (mod(from, size) / size) * buffer.duration)
-  bus.vocal = clip
-}
 
 function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fail: (msg: string) => void) {
   const mixer = createMixer(ctx, module, song, fail)
@@ -61,29 +32,23 @@ function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fa
     once = false,
   ) {
     const bus: Bus = { input: ctx.createGain() }
-    bus.input.connect(mixer.strips[id].input)
+    bus.input.connect(mixer.strip(id).input)
     if (id === "vocal") {
-      if (voice) loopVoice(bus, voice, song, from, time)
+      if (voice) {
+        bus.vocal = loopVoice(ctx, voice, song, from, time)
+        bus.input.gain.value = vocalLevel(song)
+        bus.vocal.connect(bus.input)
+      }
       return bus
     }
     if (id === "drums") {
       bus.control = ctx.createGain()
       bus.control.connect(mixer.sidechain)
     }
-    const size = loopBeats(song)
+    const events = lapEvents(song, id, notes, from, time * ctx.sampleRate, ctx.sampleRate)
     const step = secondsPerBeat(song)
-    const events: SynthEvent[] = []
-    // All starts are absolute in the audio clock. Fractional frame periods
-    // are rounded only when a specific occurrence enters the render block.
-    const head = mod(from, size)
-    occurrences(notes, size, head, head + size, true, (n, beat, offset) => {
-      if ((id === "drums" || id === "percussion") && offset > 0.034 / step) return
-      const previous = id === "lead" ? notes[notes.indexOf(n) - 1] : undefined
-      const glide = legato(previous, n)
-      const frame = (time + (beat - head) * step) * ctx.sampleRate
-      events.push(synthEvent(song.tracks[id], n, frame, (n.length - offset) * step, offset * step, glide))
-    })
-    send(bus, module, events, step, once ? 0 : size * step * ctx.sampleRate, fail)
+    const period = once ? 0 : loopBeats(song) * step * ctx.sampleRate
+    send(bus, module, events, step, period, fail)
     return bus
   }
   return {
@@ -91,7 +56,7 @@ function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fa
     mixer,
     change(next: Song) {
       song = next
-      mixer.set(next, ctx.currentTime)
+      mixer.set(next, ctx.currentTime, ctx.state === "suspended")
     },
   }
 }
@@ -119,8 +84,23 @@ function needsNewNotes(old: Song, song: Song, id: TrackId) {
   )
 }
 
+// The microphone joins the graph through the shared context. Remember its
+// tracks, so that the clock keeps running for as long as one is live.
+class StudioContext extends AudioContext {
+  private tracks: MediaStreamTrack[] = []
+  get capturing() {
+    this.tracks = this.tracks.filter((track) => track.readyState === "live")
+    return this.tracks.length > 0
+  }
+  createMediaStreamSource(stream: MediaStream) {
+    this.tracks.push(...stream.getAudioTracks())
+    void this.resume()
+    return super.createMediaStreamSource(stream)
+  }
+}
+
 export class Engine {
-  context?: AudioContext
+  context?: StudioContext
   private audio?: AudioGraph
   private loading?: Promise<void>
   private project: Project
@@ -133,7 +113,11 @@ export class Engine {
   private request = 0
   private auditionRequest = 0
   private auditionBus?: { id: TrackId; bus: Bus; timer: number }
+  private preparing = false
+  private disposed = false
+  private resting?: number
   playing = false
+  private unlocking = 0
   performance: Score
   onError: (message: string) => void = () => {}
   onState: () => void = () => {}
@@ -165,21 +149,71 @@ export class Engine {
     return this.epoch + beat * secondsPerBeat(this.song)
   }
 
-  async unlock() {
-    const ctx = (this.context ??= new AudioContext({ latencyHint: "interactive" }))
-    const resumed = ctx.resume()
-    if (!this.loading) {
-      this.loading = loadSynth(ctx)
-        .then((module) => {
-          this.audio = graph(ctx, module, this.song, (message) => this.onError(message))
-        })
-        .catch((e) => {
-          this.loading = undefined
-          throw e
-        })
+  // Everything that needs no gesture: compile the synthesizer and build the
+  // graph on a suspended clock, so that the first click only has to start it.
+  prepare() {
+    if (this.preparing || this.context || this.disposed) return
+    this.preparing = true
+    // The first AudioContext of a page waits for the browser's audio service.
+    // Listing the devices starts that service without blocking the interface.
+    const service = Promise.resolve(navigator.mediaDevices?.enumerateDevices?.()).catch(() => {})
+    void service
+      .then(() => {
+        if (this.context || this.disposed) return
+        void this.open().suspend()
+        return this.load()
+      })
+      .catch(() => {})
+  }
+
+  private open() {
+    if (!this.context) {
+      const ctx = (this.context = new StudioContext({ latencyHint: "interactive" }))
+      ctx.addEventListener("statechange", () => {
+        if (ctx.state === "running") this.rest()
+      })
     }
-    await Promise.all([resumed, this.loading])
+    return this.context
+  }
+
+  private load() {
+    const ctx = this.open()
+    return (this.loading ??= loadSynth(ctx)
+      .then((module) => {
+        if (this.disposed) return
+        this.audio = graph(ctx, module, this.song, (message) => this.onError(message))
+      })
+      .catch((e) => {
+        this.loading = undefined
+        throw e
+      }))
+  }
+
+  async unlock() {
+    const ctx = this.open()
+    this.unlocking++
+    try {
+      await Promise.all([ctx.resume(), this.load()])
+    } finally {
+      this.unlocking--
+      if (!this.disposed) this.rest()
+    }
     return ctx
+  }
+
+  // Stop the audio clock once the last tail has faded. A silent graph costs
+  // almost as much as a playing one, and resuming takes a few milliseconds.
+  private rest() {
+    window.clearTimeout(this.resting)
+    this.resting = window.setTimeout(
+      () => {
+        if (this.playing || this.auditionBus) return
+        // A slow download of the synthesizer may outlast the timer.
+        if (this.context?.capturing || this.unlocking) this.rest()
+        else void this.context?.suspend()
+      },
+      tailSeconds(this.song) * 1000,
+    )
   }
 
   private clearBus(id: TrackId, at: number) {
@@ -208,7 +242,8 @@ export class Engine {
     window.clearTimeout(timer)
     const now = bus.input.context.currentTime
     this.fade(bus, now)
-    this.audio?.mixer.strips[id].set(this.song, now)
+    this.audio?.mixer.strip(id).set(this.song, now)
+    this.rest()
     this.onState()
   }
 
@@ -229,7 +264,7 @@ export class Engine {
       const start = ctx.currentTime + 0.024
       const end = start + step * Math.max(...notes.map((n) => n.at + n.length)) + 0.82
       const bus = this.audio.start(id, notes, 0, start, undefined, true)
-      this.audio.mixer.strips[id].set(song, ctx.currentTime)
+      this.audio.mixer.strip(id).set(song, ctx.currentTime)
       // Fade in audio time even when the main thread is busy.
       bus.input.gain.setTargetAtTime(0, end - 0.18, 0.035)
       const timer = window.setTimeout(() => this.stopAudition(), (end - ctx.currentTime) * 1000)
@@ -254,7 +289,12 @@ export class Engine {
     this.stopAudition()
     const ticket = ++this.request
     const ctx = await this.unlock()
-    if (audible(this.song, "vocal")) await this.preparingVoice
+    if (this.preparingVoice && audible(this.song, "vocal")) {
+      await this.preparingVoice
+      // A long take may outlast the idle timer started by the unlock.
+      this.rest()
+      await ctx.resume()
+    }
     if (ticket !== this.request) return
     this.stopAudition()
     this.epoch = ctx.currentTime + 0.046 + (countInBeats - this.pausedBeat) * secondsPerBeat(this.song)
@@ -271,6 +311,7 @@ export class Engine {
     this.playing = false
 
     for (const id of trackIds) this.clearBus(id, this.context?.currentTime ?? 0)
+    if (this.context) this.rest()
     this.onState()
   }
 
@@ -349,38 +390,9 @@ export class Engine {
   dispose() {
     this.voiceRevision++
     this.pause()
+    this.disposed = true
+    window.clearTimeout(this.resting)
     this.audio?.mixer.close()
     void this.context?.close()
   }
-}
-
-export async function renderLoop(project: Project) {
-  const { song, take } = project
-  const step = secondsPerBeat(song)
-  const size = loopBeats(song)
-  const rate = 44100
-  const frames = Math.round(size * step * rate)
-  // Render the previous lap to include reverb, delay and release tails over the seam.
-  const ctx = new OfflineAudioContext(2, frames * 2 + Math.ceil(rate * 0.1), rate)
-  const [module, voice] = await Promise.all([
-    loadSynth(ctx),
-    take && audible(song, "vocal") ? prepareVocal(take, song.tracks.vocal.instrument, song.bpm) : undefined,
-  ])
-  let failure = ""
-  const mix = graph(ctx, module, song, (message) => {
-    failure = message
-  })
-  const performance = score(song)
-  for (const id of trackIds) {
-    if (!audible(song, id)) continue
-    mix.start(id, performance[id], 0, 0, voice)
-  }
-  const audio = await ctx.startRendering()
-  if (failure) throw new Error(failure)
-  const loop = ctx.createBuffer(2, frames, rate)
-  // Keep both look-ahead stages aligned to the sample.
-  const first = frames + Math.floor(rate * 0.006) * 2
-  for (let ear = 0; ear < 2; ear++)
-    loop.copyToChannel(audio.getChannelData(ear).subarray(first, first + frames), ear)
-  return loop
 }

@@ -12,6 +12,7 @@ import {
   canEncodeAudio,
   canEncodeVideo,
 } from "mediabunny"
+import { loopSize } from "../audio/bounce.ts"
 import { score } from "../music/score.ts"
 import { secondsPerBeat, type Project } from "../music/session.ts"
 import { webgl } from "./webgl.ts"
@@ -148,9 +149,16 @@ async function opusPackets(mix: AudioBuffer, quality: Quality, signal: AbortSign
   }))
 }
 
-function audioTrack(codec: "aac" | "opus", quality: Quality, mix: AudioBuffer, signal: AbortSignal) {
+function audioTrack(
+  codec: "aac" | "opus",
+  quality: Quality,
+  bounce: Promise<AudioBuffer>,
+  signal: AbortSignal,
+) {
   const source = new EncodedAudioPacketSource(codec)
   async function write() {
+    const mix = await bounce
+    signal.throwIfAborted()
     const packets =
       codec === "opus"
         ? await opusPackets(mix, quality, signal)
@@ -166,15 +174,21 @@ function audioTrack(codec: "aac" | "opus", quality: Quality, mix: AudioBuffer, s
   }
   return { source, write }
 }
-// All frame timestamps come from the offline mix. No screen capture, device
-// permissions or real-time scheduling is involved, even on a slow GPU.
+// All frame timestamps come from the length of the offline mix. No screen
+// capture, device permissions or real-time scheduling is involved, even on a
+// slow GPU. Pass a mix still in progress to draw while it renders.
 export async function renderVideo(
   project: Project,
-  mix: AudioBuffer,
+  mix: AudioBuffer | Promise<AudioBuffer>,
   progress: (percent: number) => void,
   signal: AbortSignal,
 ) {
-  const media = await codecs(mix.sampleRate)
+  const bounce = Promise.resolve(mix)
+  // A failed mix is reported by the audio track, or not at all once cancelled.
+  bounce.catch(() => {})
+  const { frames: samples, rate } = loopSize(project.song)
+  const seconds = samples / rate
+  const media = await codecs(rate)
   signal.throwIfAborted()
   const canvas = document.createElement("canvas")
   const context = canvas.getContext("webgl2", {
@@ -189,11 +203,11 @@ export async function renderVideo(
     view.resize(width, height, 1)
     const { codec, quality, frameRate } = media.video
     const video = new CanvasSource(canvas, { codec, quality, keyFrameInterval: 1 })
-    const audio = audioTrack(media.audio.codec, media.audio.quality, mix, signal)
+    const audio = audioTrack(media.audio.codec, media.audio.quality, bounce, signal)
     output.addVideoTrack(video)
     output.addAudioTrack(audio.source)
     const notes = score(project.song)
-    const frames = Math.ceil(mix.duration * frameRate)
+    const frames = Math.ceil(seconds * frameRate)
     let checkpoint = performance.now()
     const draw = async () => {
       for (let i = 0; i < frames; i++) {
@@ -209,7 +223,7 @@ export async function renderVideo(
           power: 1,
           mic: 0,
         })
-        await video.add(time, Math.min(mix.duration - time, 1 / frameRate))
+        await video.add(time, Math.min(seconds - time, 1 / frameRate))
         if (performance.now() - checkpoint > 65) {
           progress(Math.floor(((i + 1) * 99) / frames))
           await new Promise((resolve) => setTimeout(resolve, 0))
@@ -224,7 +238,7 @@ export async function renderVideo(
     await output.finalize()
     const file = output.target.buffer
     if (!file) throw new Error("Video non disponibile.")
-    if (media.ext === "webm") media.finish(file, mix.duration)
+    if (media.ext === "webm") media.finish(file, seconds)
     return { blob: new Blob([file], { type: "video/" + media.ext }), extension: media.ext }
   } catch (error) {
     await output.cancel().catch(() => {})

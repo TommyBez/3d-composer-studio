@@ -1,6 +1,7 @@
 //! Stereo-linked peak protection. Only the detector sees upsampling, so a
 //! quiet passage comes out bit-identical, with a fixed six ms of delay.
-use crate::math::{pole, Stereo};
+use crate::math::pole;
+use crate::simd::F4;
 use crate::BLOCK;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -43,6 +44,10 @@ impl Average {
         }
     }
     #[inline]
+    fn value(&self) -> f32 {
+        (self.sum * self.scale) as f32
+    }
+    #[inline]
     fn push(&mut self, value: f32) -> f32 {
         self.sum += value as f64 - self.history[self.cursor] as f64;
         self.history[self.cursor] = value;
@@ -50,20 +55,24 @@ impl Average {
         if self.cursor == self.history.len() {
             self.cursor = 0
         }
-        (self.sum * self.scale) as f32
+        self.value()
     }
 }
 
 struct Master {
     filters: [[f32; TAPS]; 3],
-    ring: Vec<Stereo>,
-    cursor: usize,
+    // No interpolated value can exceed the sample peak by more than this.
+    overshoot: f32,
+    // The delayed input followed by the block being processed.
+    lines: [Vec<f32>; 2],
     delay: usize,
     attenuation: f32,
     release: f32,
     pending: VecDeque<(usize, f32)>,
     frame: usize,
     smoothing: [Average; 2],
+    // Frames since the last reduction, up to the memory of both averages.
+    calm: usize,
     buffer: [f32; BLOCK * 2],
 }
 
@@ -73,38 +82,97 @@ impl Master {
         // allowing for the group delay of the interpolation filter.
         let delay = ((rate * 0.006) as usize).max(TAPS + 2);
         let width = (delay - TAPS) / 2;
+        let filters = [kernel(0.25), kernel(0.5), kernel(0.75)];
+        let gains = filters.map(|w| w.iter().map(|x| x.abs()).sum::<f32>());
         Self {
-            filters: [kernel(0.25), kernel(0.5), kernel(0.75)],
-            ring: vec![(0., 0.); (delay + 1).next_power_of_two()],
-            cursor: 0,
+            filters,
+            overshoot: gains.into_iter().fold(1., f32::max) * 1.0001,
+            lines: [vec![0.; delay + BLOCK], vec![0.; delay + BLOCK]],
             delay,
             attenuation: 0.,
             release: pole(0.073, rate),
             pending: VecDeque::with_capacity(delay + TAPS + 1),
             frame: 0,
             smoothing: [Average::new(width), Average::new(width)],
+            calm: 2 * width,
             buffer: [0.; BLOCK * 2],
         }
     }
 
-    #[inline]
-    fn tick(&mut self, input: Stereo) -> Stereo {
-        let mask = self.ring.len() - 1;
-        let index = self.cursor;
-        self.ring[index] = input;
-        let out = self.ring[index.wrapping_sub(self.delay) & mask];
-        self.cursor = (index + 1) & mask;
-        let mut peak = input.0.abs().max(input.1.abs());
-        // Detect peaks on the original timeline and at 1/4 sample spacing.
-        for weights in &self.filters {
-            let (mut l, mut r) = (0., 0.);
-            for (i, &w) in weights.iter().enumerate() {
-                let x = self.ring[index.wrapping_sub(i) & mask];
-                l += w * x.0;
-                r += w * x.1;
+    // Detect peaks on the original timeline and at 1/4 sample spacing, for
+    // four consecutive frames.
+    #[inline(always)]
+    fn peaks(&self, frame: usize) -> F4 {
+        let taps = self.lines.each_ref().map(|line| -> &[f32; TAPS + 3] {
+            line[self.delay + frame - (TAPS - 1)..][..TAPS + 3]
+                .try_into()
+                .unwrap()
+        });
+        // Three phases of both channels, independent of each other.
+        let mut sums = [[F4::splat(0.); 3]; 2];
+        for i in 0..TAPS {
+            for (sums, taps) in sums.iter_mut().zip(taps) {
+                let x = F4::load(&taps[TAPS - 1 - i..]);
+                for (sum, weights) in sums.iter_mut().zip(&self.filters) {
+                    *sum = *sum + F4::splat(weights[i]) * x;
+                }
             }
-            peak = peak.max(l.abs()).max(r.abs());
         }
+        let samples = taps.map(|taps| F4::load(&taps[TAPS - 1..]).abs());
+        let mut peak = samples[0].max(samples[1]);
+        for sum in sums.into_iter().flatten() {
+            peak = peak.max(sum.abs());
+        }
+        peak
+    }
+
+    fn render(&mut self, count: usize) {
+        let delay = self.delay;
+        let mut loudest = 0_f32;
+        for (line, input) in self.lines.iter_mut().zip(self.buffer.chunks_exact(count)) {
+            line[delay..delay + count].copy_from_slice(input);
+            for x in &line[delay + 1 - TAPS..delay + count] {
+                loudest = loudest.max(x.abs());
+            }
+        }
+        // Up to three frames after a short last group are never read.
+        let mut peaks = [0.; BLOCK];
+        if loudest * self.overshoot > CEILING {
+            for (i, group) in peaks[..count.next_multiple_of(4)]
+                .chunks_exact_mut(4)
+                .enumerate()
+            {
+                self.peaks(4 * i).store(group);
+            }
+        }
+        let peaks = &peaks[..count];
+        let quiet = peaks.iter().all(|peak| *peak <= CEILING);
+        let (left, right) = self.buffer[..2 * count].split_at_mut(count);
+        left.copy_from_slice(&self.lines[0][..count]);
+        right.copy_from_slice(&self.lines[1][..count]);
+        // Once both averages only contain equal values the gain is constant.
+        if quiet && self.calm == 2 * self.smoothing[0].history.len() {
+            let gain = 1. - self.smoothing[1].value();
+            if gain != 1. {
+                for x in left.iter_mut().chain(right) {
+                    *x *= gain;
+                }
+            }
+            self.frame = self.frame.wrapping_add(count);
+        } else {
+            for (i, peak) in peaks.iter().enumerate() {
+                let gain = self.gain(*peak);
+                self.buffer[i] *= gain;
+                self.buffer[count + i] *= gain;
+            }
+        }
+        for line in &mut self.lines {
+            line.copy_within(count..count + delay, 0);
+        }
+    }
+
+    #[inline]
+    fn gain(&mut self, peak: f32) -> f32 {
         let needed = if peak > CEILING {
             1. - CEILING / peak
         } else {
@@ -136,9 +204,13 @@ impl Master {
         if self.attenuation < 1e-8 {
             self.attenuation = 0.
         }
+        self.calm = if self.attenuation > 0. {
+            0
+        } else {
+            (self.calm + 1).min(2 * self.smoothing[0].history.len())
+        };
         let ramp = self.smoothing[0].push(self.attenuation);
-        let gain = 1. - self.smoothing[1].push(ramp);
-        (out.0 * gain, out.1 * gain)
+        1. - self.smoothing[1].push(ramp)
     }
 }
 
@@ -161,11 +233,8 @@ pub extern "C" fn limit(count: usize) {
     OUTPUT.with(|cell| {
         let mut slot = cell.borrow_mut();
         let Some(master) = slot.as_mut() else { return };
-        let count = count.min(BLOCK);
-        for i in 0..count {
-            let frame = master.tick((master.buffer[i], master.buffer[i + count]));
-            master.buffer[i] = frame.0;
-            master.buffer[i + count] = frame.1;
+        if count > 0 {
+            master.render(count.min(BLOCK))
         }
     })
 }
@@ -173,6 +242,13 @@ pub extern "C" fn limit(count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    impl Master {
+        fn tick(&mut self, input: (f32, f32)) -> (f32, f32) {
+            (self.buffer[0], self.buffer[1]) = input;
+            self.render(1);
+            (self.buffer[0], self.buffer[1])
+        }
+    }
     #[test]
     fn below_ceiling_only_delays_the_input() {
         for rate in [32000., 44100., 48000., 96000., 192000.] {

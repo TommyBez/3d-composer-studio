@@ -1,4 +1,4 @@
-import { instructions, parseCommands, userMessage } from "./prompt.ts"
+import { instructions, parseCommands, scoreMessage, userMessage } from "./prompt.ts"
 import { modelPath, models } from "./models.ts"
 import { styles, trackIds, tracks } from "../src/music/session.ts"
 import { qualities } from "../src/music/theory.ts"
@@ -51,18 +51,36 @@ async function openComposer() {
   const grammar = await llama.createGrammar({ grammar: grammarSource, trimWhitespaceSuffix: true })
   const chatWrapper = new QwenChatWrapper({ variation: "3.5", thoughts: "discourage" })
   const session = new LlamaChatSession({ contextSequence: context.getSequence(), systemPrompt, chatWrapper })
+  // The state of this hybrid model cannot be rewound. Without a checkpoint
+  // every request would evaluate all of the instructions again.
+  await session.preloadPrompt("")
+  await session.sequence.takeCheckpoint()
   return { session, grammar, device: llama.gpu || "cpu" }
 }
 
 let runtime: ReturnType<typeof openComposer> | undefined
 
-export async function compose(request: string, state: string, signal?: AbortSignal) {
-  const start = performance.now()
-  runtime ??= openComposer().catch((error) => {
+function composer() {
+  return (runtime ??= openComposer().catch((error) => {
     runtime = undefined
     throw error
-  })
-  const { session, grammar, device } = await runtime
+  }))
+}
+
+// Read the score while the musician is still speaking. A later request is
+// always compared token by token, so another score only loses the head start.
+export async function readScore(state: string, signal?: AbortSignal) {
+  const { session } = await composer()
+  signal?.throwIfAborted()
+  if (!state) return
+  session.resetChatHistory()
+  await session.preloadPrompt(scoreMessage(state), { signal })
+  await session.sequence.takeCheckpoint()
+}
+
+export async function compose(request: string, state: string, signal?: AbortSignal) {
+  const start = performance.now()
+  const { session, grammar, device } = await composer()
   signal?.throwIfAborted()
   session.resetChatHistory()
   const prompt = userMessage(request, state)

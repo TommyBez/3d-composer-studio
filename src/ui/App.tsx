@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import {
   ChevronDown,
   CircleHelp,
@@ -14,31 +14,60 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react"
-import { startScene } from "../scene/view.ts"
 import type { Studio } from "../studio.ts"
 import { CommandBar, SmallMic, Activity } from "./Command.tsx"
 import { Transport } from "./Transport.tsx"
 import { Panels } from "./Panels.tsx"
-import { IconButton, type Panel } from "./common.tsx"
+import { IconButton, useStudio, type Panel } from "./common.tsx"
 
-function Scene({ studio: s, wake }: { studio: Studio; wake: () => void }) {
+// Fetched together with the interface, which does not wait for it. Compiling the
+// shaders takes longer than drawing the controls, so let one frame go first.
+const frame = new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)))
+const scene = Promise.all([import("../scene/view.ts"), frame]).then(([view]) => view)
+
+const Scene = memo(function Scene({ studio: s, wake }: { studio: Studio; wake: () => void }) {
   const element = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const canvas = element.current!
-    return startScene(canvas, () => ({
-      project: s.project,
-      performance: s.engine.performance,
-      beat: s.engine.audiblePosition,
-      playing: s.playing,
-      mic: s.recorder.level,
-      preview: s.recorder.preview,
-    }))
+    let mounted = true
+    let stop = () => {}
+    void scene.then(({ startScene }) => {
+      if (!mounted) return
+      stop = startScene(canvas, () => ({
+        project: s.project,
+        performance: s.engine.performance,
+        beat: s.engine.audiblePosition,
+        playing: s.playing,
+        mic: s.recorder.level,
+        preview: s.recorder.preview,
+      }))
+    })
+    return () => {
+      mounted = false
+      stop()
+    }
   }, [s])
   return <canvas ref={element} id="stage" aria-label="Partitura tridimensionale" onClick={wake} />
-}
+})
 
 export function App({ studio: s }: { studio: Studio }) {
-  useSyncExternalStore(s.subscribe, s.getSnapshot)
+  const view = useStudio(s, (s) => ({
+    playing: s.playing,
+    projection: s.projection,
+    locked: s.locked,
+    listening: s.recorder.listening,
+    opening: s.recorder.opening,
+    isNew: s.isNew,
+    working: !!s.working,
+    busy: !!s.working || s.recorder.analysing,
+    exporting: s.exporting,
+    notice: !!s.notice,
+    problem: !!s.notice?.error,
+    canUndo: s.previous.length > 0,
+    canRedo: s.future.length > 0,
+    silent: s.song.volume === 0,
+  }))
+  const { playing, projection, locked, listening } = view
   const [active, setActive] = useState<Panel>()
   const [still, setStill] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -74,28 +103,27 @@ export function App({ studio: s }: { studio: Studio }) {
       window.removeEventListener("pointermove", wake)
       window.removeEventListener("pointerdown", wake)
     }
-  }, [active, s, s.playing, s.projection, wake, show])
+  }, [active, s, playing, projection, wake, show])
   useEffect(() => {
-    if (s.projection || s.locked) setActive(undefined)
-  }, [s.projection, s.locked])
+    if (projection || locked) setActive(undefined)
+  }, [projection, locked])
   const controls = { studio: s, active, show }
-  const hide = s.projection || (!active && !editing && still && (s.playing || s.recorder.listening))
-  const { recorder } = s
-  const empty = !s.playing && !s.locked && s.isNew
-  const compactMic = hide && recorder.listening && !s.locked
+  const hide = projection || (!active && !editing && still && (playing || listening))
+  const empty = !playing && !locked && view.isNew
+  const compactMic = hide && listening && !locked
   const showActivity =
     !hide ||
-    s.exporting ||
-    s.locked ||
-    s.notice?.error ||
-    (!compactMic && (s.working || recorder.analysing || (!s.projection && s.notice)))
+    view.exporting ||
+    locked ||
+    view.problem ||
+    (!compactMic && (view.busy || (!projection && view.notice)))
   return (
     <main
       className={
         "studio" +
         (hide ? " clean" : "") +
-        (s.projection ? " projection" : "") +
-        (s.locked ? " armed" : "") +
+        (projection ? " projection" : "") +
+        (locked ? " armed" : "") +
         (empty ? " empty" : "")
       }
       onFocus={(e) => {
@@ -147,7 +175,7 @@ export function App({ studio: s }: { studio: Studio }) {
           <IconButton icon={Maximize} label="Proiezione · F" onClick={s.toggleProjection} />
         </div>
       </header>
-      {empty && !hide && !active && !s.working && !recorder.listening && !recorder.opening && (
+      {empty && !hide && !active && !view.working && !listening && !view.opening && (
         <div className="start">
           <button className="start-mic" aria-label="Inizia con la voce" onClick={() => void s.listen()}>
             <Mic size={31} strokeWidth={1.7} />
@@ -163,13 +191,13 @@ export function App({ studio: s }: { studio: Studio }) {
           <IconButton
             icon={Undo2}
             label="Annulla modifica"
-            disabled={!s.previous.length || s.locked}
+            disabled={!view.canUndo || locked}
             onClick={() => s.undo()}
           />
           <IconButton
             icon={Redo2}
             label="Ripristina modifica"
-            disabled={!s.future.length || s.locked}
+            disabled={!view.canRedo || locked}
             onClick={() => s.undo(true)}
           />
           <span className="divider" />
@@ -180,10 +208,10 @@ export function App({ studio: s }: { studio: Studio }) {
             onClick={() => show("history")}
           />
         </div>
-        {!s.locked && <CommandBar {...controls} />}
+        {!locked && <CommandBar {...controls} />}
         <div className="utility glass group">
           <IconButton
-            icon={s.song.volume === 0 ? VolumeX : Volume2}
+            icon={view.silent ? VolumeX : Volume2}
             label="Volume"
             active={active === "volume"}
             onClick={() => show("volume")}
@@ -197,12 +225,12 @@ export function App({ studio: s }: { studio: Studio }) {
         </div>
       </footer>
       <div className="activity" aria-live="polite">
-        {showActivity && <Activity {...controls} />}
+        {showActivity && <Activity studio={s} show={show} />}
         {compactMic && <SmallMic studio={s} />}
       </div>
-      {s.projection && !still && (
+      {projection && !still && (
         <div className="exit glass group">
-          {!s.locked && !recorder.listening && (
+          {!locked && !listening && (
             <IconButton label="Attiva comandi vocali" icon={Mic} onClick={() => void s.listen()} />
           )}
           <IconButton icon={Minimize} label="Esci dalla proiezione" onClick={s.toggleProjection} />

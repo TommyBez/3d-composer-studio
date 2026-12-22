@@ -273,3 +273,204 @@ test("WebM mantiene l’attacco e la durata del giro quando il codec MP4 non è 
     input.dispose()
   }
 })
+
+test("la presa si scrive una volta sola e i progetti salvati nel formato precedente si aprono", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put
+    const writes: string[] = ((window as any).writes = [])
+    IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+      writes.push(String(key))
+      return put.call(this, value, key)
+    }
+  })
+  await page.goto("/")
+  const press = (name: string) => control(page, name).click()
+  const writes = () => page.evaluate(() => (window as any).writes as string[])
+  const stored = () =>
+    page.evaluate(async () => {
+      const { loadProject } = await import("/src/music/project.ts")
+      const project = await loadProject()
+      return project && { peak: project.take?.samples[100], volume: project.song.volume }
+    })
+  // The record written by earlier versions: song and take together.
+  await page.evaluate(async () => {
+    const { session } = await import("/src/music/session.ts")
+    const song = session(true)
+    song.tracks.vocal.enabled = true
+    const samples = new Float32Array(8000 * 2).fill(0.25)
+    const project = { song, take: { samples, sampleRate: 8000, bpm: 120, beats: 4 } }
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open("helium-3d-composer", 1)
+      request.onsuccess = () => resolve(request.result)
+    })
+    await new Promise((resolve) => {
+      const tx = db.transaction("session", "readwrite")
+      tx.objectStore("session").put(project, "current")
+      tx.oncomplete = resolve
+    })
+  })
+  await page.reload()
+  await press("Volume")
+  const master = page.getByLabel("Volume generale")
+  const set = async (key: string, volume: number) => {
+    await master.press(key)
+    await expect.poll(stored).toEqual({ peak: 0.25, volume })
+  }
+  await set("End", 1)
+  expect((await writes()).filter((key) => key === "take")).toHaveLength(1)
+  await set("Home", 0)
+  await set("End", 1)
+  expect((await writes()).filter((key) => key === "take")).toHaveLength(1)
+  await page.reload()
+  await press("Volume")
+  await set("Home", 0)
+  expect((await writes()).filter((key) => key === "take")).toHaveLength(0)
+  // Another tab replaces the take. The next save here must bring ours back.
+  const other = await page.context().newPage()
+  await other.goto("/")
+  await other.evaluate(async () => {
+    const { loadProject, saveProject } = await import("/src/music/project.ts")
+    const { song, take } = (await loadProject())!
+    await saveProject({ song, take: { ...take!, samples: take!.samples.map(() => 0.5) } })
+  })
+  expect((await stored())?.peak).toBe(0.5)
+  await set("End", 1)
+  await other.close()
+  await press("Mixer")
+  await press("Modifica Voce")
+  await press("Elimina registrazione")
+  await expect.poll(stored).toEqual({ peak: undefined, volume: 1 })
+  await press("Annulla modifica")
+  await expect.poll(stored).toEqual({ peak: 0.25, volume: 1 })
+})
+
+test("una presa nuova si salva senza attendere letture, perché la scheda può chiudersi", async ({ page }) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { loadProject, saveProject } = await import("/src/music/project.ts")
+    const { session } = await import("/src/music/session.ts")
+    await loadProject()
+    const { get } = IDBObjectStore.prototype
+    let reads = 0
+    IDBObjectStore.prototype.get = function (key) {
+      reads++
+      return get.call(this, key)
+    }
+    const take = { samples: new Float32Array(48000 * 8).fill(0.5), sampleRate: 48000, bpm: 120, beats: 16 }
+    await saveProject({ song: session(true), take })
+    IDBObjectStore.prototype.get = get
+    return { reads, peak: (await loadProject())?.take?.samples[100] }
+  })
+  expect(result).toEqual({ reads: 0, peak: 0.5 })
+})
+
+test("ogni pannello aperto mostra lo stesso stato di uno appena creato", async ({ page }) => {
+  await page.goto("/")
+  const checked = await page.evaluate(async () => {
+    // Use the very same React as the page.
+    const source = await (await fetch("/src/main.tsx")).text()
+    const { default: dom } = await import(/"([^"]*react-dom_client[^"]*)"/.exec(source)![1])
+    const app = await (await fetch("/src/ui/Panels.tsx")).text()
+    const { default: react } = await import(/"([^"]*\/react\.js[^"]*)"/.exec(app)![1])
+    const { Studio } = await import("/src/studio.ts")
+    const { Panels } = await import("/src/ui/Panels.tsx")
+    const { Transport } = await import("/src/ui/Transport.tsx")
+    const { CommandBar, Activity } = await import("/src/ui/Command.tsx")
+    const { exampleSong } = await import("/src/music/examples.ts")
+    const { trackIds } = await import("/src/music/session.ts")
+    const s = new Studio()
+    const show = () => {}
+    const panels = ["mixer", "download", "history", "models", "volume", "record"] as const
+    const views = [
+      ...panels.map((active) => () => react.createElement(Panels, { studio: s, show, active })),
+      ...[Transport, CommandBar, Activity].map(
+        (view) => () => react.createElement(view, { studio: s, show }),
+      ),
+    ]
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+    async function mount(view: () => unknown) {
+      const box = document.createElement("div")
+      const root = dom.createRoot(box)
+      root.render(view())
+      await settle()
+      return { box, root }
+    }
+    async function expand(box: HTMLElement) {
+      for (const label of ["Modifica Batteria", "Note"]) {
+        const buttons = [...box.querySelectorAll("button")]
+        buttons.find((b) => (b.getAttribute("aria-label") ?? b.textContent!.trim()) === label)?.click()
+        await settle()
+      }
+    }
+    const read = (box: HTMLElement) => {
+      // The frame loop owns the beat lights and the current chord.
+      const copy = box.cloneNode(true) as HTMLElement
+      copy.querySelectorAll(".current-chord").forEach((e) => e.remove())
+      const values = [...box.querySelectorAll("input,select")].map((e) => (e as HTMLInputElement).value)
+      return copy.innerHTML.replaceAll(' style=""', "") + values.join()
+    }
+    const open = await Promise.all(views.map(mount))
+    await expand(open[0].box)
+    const samples = new Float32Array(96000)
+    const take = { samples, sampleRate: 48000, bpm: 120, beats: 4 }
+    const steps: (() => void)[] = [
+      () => s.commit({ song: exampleSong("Vespro") }),
+      () => s.track("drums", { enabled: true, volume: 0.31, pan: -0.4 }),
+      () => s.track("drums", { volume: 0 }),
+      () => s.edit({ volume: 0 }),
+      () => s.undo(),
+      () => s.track("bass", { solo: true, enabled: true }),
+      () => s.edit({ progression: ["Am7", "D7"], bpm: 91 }),
+      () => s.track("drums", { variant: 3, instrument: "machine" }),
+      () => s.edit({ style: "Funk" }),
+      () => s.track("drums", { notes: [{ at: 1, length: 1, pitch: 38, velocity: 0.5 }] }),
+      () => s.track("drums", { touch: 0.9 }),
+      () => s.commit({ song: { ...s.song, leslie: true }, take }),
+      () => s.track("vocal", { enabled: true }),
+      () => s.setProvider("local"),
+      () => {
+        s.models = { composer: true, speech: true, localModel: "Prova" }
+        s.changed()
+      },
+      () => {
+        s.history = [{ text: "Prova", changes: ["Uno"], at: 0, source: "text" }]
+        s.working = "Trascrivo…"
+        s.changed()
+      },
+      () => s.abortCommands(),
+      () => {
+        s.exporting = true
+        s.progress = 42
+        s.changed()
+      },
+      () => {
+        s.exporting = false
+        s.progress = undefined
+        s.recorder.listening = true
+        s.changed()
+      },
+      () => s.removeTake(),
+      () => s.undo(),
+      () => s.undo(true),
+      () => s.newSession(),
+      ...trackIds.map((id) => () => s.track(id, id === "vocal" ? { reverb: 1 } : { enabled: true })),
+    ]
+    const stale: string[] = []
+    for (const [i, step] of steps.entries()) {
+      step()
+      await settle()
+      const fresh = await Promise.all(views.map(mount))
+      await expand(fresh[0].box)
+      for (const [j, { box, root }] of fresh.entries()) {
+        if (read(box) !== read(open[j].box)) stale.push(i + "/" + j)
+        root.unmount()
+      }
+    }
+    for (const { root } of open) root.unmount()
+    s.dispose()
+    return { stale, steps: steps.length }
+  })
+  expect(checked).toEqual({ stale: [], steps: 31 })
+})

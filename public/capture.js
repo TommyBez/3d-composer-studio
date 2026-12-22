@@ -26,9 +26,12 @@ class StudioCapture extends AudioWorkletProcessor {
       this.nextFrame = currentFrame
       this.used = 0
     }
-    for (let i = 0; i < input.length; i++) {
+    for (let i = 0; i < input.length;) {
       if (!this.used) this.start = (this.nextFrame + i) / sampleRate
-      this.block[this.used++] = input[i]
+      const size = Math.min(this.block.length - this.used, input.length - i)
+      this.block.set(size === input.length ? input : input.subarray(i, i + size), this.used)
+      this.used += size
+      i += size
       if (this.used === this.block.length) {
         this.port.postMessage({ at: this.start, samples: this.block }, [this.block.buffer])
         this.block = new Float32Array(1024)

@@ -15,6 +15,7 @@ import { quantize, type MelodyTrack } from "./melody.ts"
 import { pianoPattern } from "./rhythm.ts"
 import { analysePhrase } from "./analysis.ts"
 import { TakeMonitor, placeInLoop } from "./monitor.ts"
+import type { Transcript } from "./service.ts"
 
 type Recording = {
   start: number
@@ -32,7 +33,10 @@ type Recording = {
 type Callbacks = {
   changed: () => void
   error: (message: string) => void
-  phrase: (data: Float32Array, rate: number, endAt: number) => void
+  phrase: (data: Float32Array, rate: number, endAt: number, heard?: Promise<Transcript>) => void
+  // Optional head starts while listening. Neither may change the session.
+  speaking?: () => void
+  pausing?: (data: Float32Array, rate: number, signal: AbortSignal) => Promise<Transcript>
   cancelSpeech: () => void
   take: (take: Take) => void
   piano: (phrase: PianoPattern) => void
@@ -72,6 +76,7 @@ export class Recorder {
   private window = new Float32Array(2048)
   private analysis?: AbortController
   private recent: Chunk[] = []
+  private early?: { controller: AbortController; heard: Promise<Transcript>; lastSound: number }
 
   constructor(engine: Engine, callbacks: Callbacks) {
     this.callbacks = callbacks
@@ -133,7 +138,31 @@ export class Recorder {
     }
   }
 
+  // Recognise a phrase during the silence that confirms its end. Nothing is
+  // done with the words until then, and none are kept if the voice resumes.
+  private anticipate(gate: SpeechGate, rate: number) {
+    if (!gate.pausing) this.forget()
+    else if (!this.early && this.callbacks.pausing) {
+      const controller = new AbortController()
+      const heard = this.callbacks.pausing(gate.preview(), rate, controller.signal)
+      heard.catch(() => {})
+      this.early = { controller, heard, lastSound: gate.lastSound }
+    }
+  }
+  private forget() {
+    this.early?.controller.abort()
+    this.early = undefined
+  }
+  private commit(gate: SpeechGate, samples: Float32Array, rate: number, endAt: number) {
+    // The longest phrases may be cut on the very chunk where the voice resumes.
+    if (this.early?.lastSound !== gate.lastSound) this.forget()
+    const heard = this.early?.heard
+    this.early = undefined
+    this.callbacks.phrase(samples, rate, endAt, heard)
+  }
+
   private close() {
+    this.forget()
     ++this.revision
     this.release?.()
     this.release = undefined
@@ -149,11 +178,11 @@ export class Recorder {
       return
     }
     if (this.listening) {
-      const phrase = this.gate?.flush()
+      const gate = this.gate!
+      const phrase = gate.flush()
       this.listening = false
+      if (phrase) this.commit(gate, phrase, this.engine.context!.sampleRate, this.engine.context!.currentTime)
       this.close()
-      if (phrase)
-        this.callbacks.phrase(phrase, this.engine.context!.sampleRate, this.engine.context!.currentTime)
     } else {
       this.listening = await this.open()
     }
@@ -179,11 +208,15 @@ export class Recorder {
       rec.chunks.push(chunk)
       rec.monitor.push(chunk, rec.song, rec.start, rec.offset)
       if (chunk.at + chunk.samples.length / rate >= rec.start + rec.duration) this.finish()
-    } else if (this.listening) {
+    } else if (this.listening && this.gate) {
+      const gate = this.gate
       this.recent.push(chunk)
       while (this.recent.length > 1 && chunk.at - this.recent[0].at > 16) this.recent.shift()
-      const samples = this.gate?.push(chunk, rms)
-      if (samples) this.callbacks.phrase(samples, rate, chunk.at + chunk.samples.length / rate)
+      const speaking = gate.speaking
+      const samples = gate.push(chunk, rms)
+      if (samples) this.commit(gate, samples, rate, chunk.at + chunk.samples.length / rate)
+      else this.anticipate(gate, rate)
+      if (!speaking && gate.speaking) this.callbacks.speaking?.()
     }
   }
 
@@ -226,6 +259,7 @@ export class Recorder {
   async begin(target: CaptureTarget, afterPhrase?: number) {
     if (this.recording || !(await this.open())) return
     this.gate?.reset()
+    this.forget()
     this.callbacks.cancelSpeech()
     const ticket = this.revision
     try {
@@ -336,6 +370,7 @@ export class Recorder {
     this.recording?.clicks.forEach((tone) => tone.stop())
     this.recording = undefined
     this.gate?.reset()
+    this.forget()
     if (!this.listening) this.close()
     this.callbacks.changed()
   }

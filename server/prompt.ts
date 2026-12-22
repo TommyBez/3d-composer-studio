@@ -22,8 +22,12 @@ export const instructions = [
   "record lead|piano|bass arms the microphone to sing a NEW instrumental part NEXT. record vocal records actual singing/lyrics. Only arm it when asked for recording. To change an existing voice use sound vocal INSTRUMENT. If a microphone input consists of sung syllables or humming, use hum lead|piano|bass to transcribe THIS phrase. Transport only when explicitly requested: play, pause, rewind, undo, redo, stopListening. Leave playback running during all music and timbre edits.",
 ].join("\n")
 
+export function scoreMessage(state: string) {
+  return "Current score:\n" + state
+}
+
 export function userMessage(request: string, state: string) {
-  return "Current score:\n" + state + "\nMusician: " + JSON.stringify(request)
+  return scoreMessage(state) + "\nMusician: " + JSON.stringify(request)
 }
 
 export const editSchema = {

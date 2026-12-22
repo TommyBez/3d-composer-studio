@@ -104,3 +104,17 @@ test("una sequenza non valida non avvia mai un altro giro o una melodia automati
   await expect(page.locator(".history pre").first()).toContainText("pitch piano high")
   expect(i).toBe(2)
 })
+
+test("la preparazione dei modelli locali accetta solo richieste dello studio", async ({ request }) => {
+  const send = (headers: Record<string, string>, data: unknown) =>
+    request.post("/studio-api/warm", { headers, data })
+  const studio = { "X-Studio": "1" }
+  expect((await send({ ...studio, Origin: "https://other.invalid" }, { model: "speech" })).status()).toBe(403)
+  expect((await send({ ...studio, "sec-fetch-site": "cross-site" }, { model: "speech" })).status()).toBe(403)
+  expect((await send({}, { model: "speech" })).status()).toBe(400)
+  expect((await request.get("/studio-api/warm", { headers: studio })).status()).toBe(400)
+  for (const data of [{}, { model: "../speech" }, { model: "composer", state: 1 }])
+    expect((await send(studio, data)).status()).toBe(400)
+  const long = await send(studio, { model: "composer", state: "x".repeat(4001) })
+  expect(long.status()).toBe(400)
+})

@@ -62,8 +62,9 @@ function travel(from: Hand, to: Hand) {
   return 0.137 * (nearest(a, b) + nearest(b, a)) + 0.45 * top + 0.22 * bass + Math.max(0, top - 5) ** 2
 }
 
-// Choose the whole sequence of inversions including the seam of the loop.
-// Judging pairs greedily can leave a jarring leap from bar four back to one.
+// The search below is by far the slowest step of an arrangement, while a
+// session returns to the same few chords. A chord's name spells it completely.
+const known = new Map<string, number[][]>()
 export function keyboardVoicings(
   chords: Chord[],
   part: "piano" | "harmony",
@@ -81,7 +82,18 @@ export function keyboardVoicings(
           ? 60.2
           : 61
   const open = instrument === "rhodes" || instrument === "strings" || instrument === "pad"
-  const hands = chords.map((c) => candidates(c, center, open, bass))
+  const key = [center, open, bass, ...chords.map((c) => c.name)].join()
+  let voicing = known.get(key)
+  if (!voicing) {
+    if (known.size >= 64) known.clear()
+    known.set(key, (voicing = search(chords.map((c) => candidates(c, center, open, bass)))))
+  }
+  return voicing
+}
+
+// Choose the whole sequence of inversions including the seam of the loop.
+// Judging pairs greedily can leave a jarring leap from bar four back to one.
+function search(hands: Hand[][]) {
   let best = Infinity,
     answer: number[][] = []
   for (const start of hands[0]) {

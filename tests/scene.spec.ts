@@ -78,3 +78,100 @@ test("proiezione e coda vocale tornano al fotogramma iniziale per giri di lunghe
     expect(sample.motion, JSON.stringify(sample)).toBeGreaterThan(1)
   }
 })
+
+test("un fotogramma non dipende dai precedenti, dal ridimensionamento né da un contesto perso", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { webgl } = await import("/src/scene/webgl.ts")
+    const { session } = await import("/src/music/session.ts")
+    const { score } = await import("/src/music/score.ts")
+    const canvas = document.createElement("canvas")
+    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: true })!
+    const view = webgl(canvas, gl)
+    const draw = (demo: boolean) => {
+      const song = session(demo)
+      view.draw({
+        project: { song },
+        performance: score(song),
+        beat: 3,
+        time: 1,
+        pulse: 0.5,
+        power: 1,
+        mic: 0,
+      })
+      const rgba = new Uint8Array(canvas.width * canvas.height * 4)
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
+      return rgba
+    }
+    const distance = (a: Uint8Array, b: Uint8Array) => {
+      let sum = a.length === b.length ? 0 : Infinity
+      for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i])
+      return sum / a.length
+    }
+    view.resize(480, 270, 1)
+    const empty = draw(false)
+    const busy = draw(true)
+    const afterBusy = distance(empty, draw(false))
+    view.resize(300, 400, 1)
+    draw(true)
+    view.resize(480, 270, 1)
+    const afterResize = distance(busy, draw(true))
+    const extension = gl.getExtension("WEBGL_lose_context")!
+    const event = (name: string) => new Promise((done) => canvas.addEventListener(name, done, { once: true }))
+    const lost = event("webglcontextlost")
+    extension.loseContext()
+    await lost
+    draw(true)
+    const restored = event("webglcontextrestored")
+    setTimeout(() => extension.restoreContext())
+    await restored
+    const afterLoss = distance(busy, draw(true))
+    view.dispose()
+    return { notes: distance(empty, busy), afterBusy, afterResize, afterLoss, error: gl.getError() }
+  })
+  expect(result.notes).toBeGreaterThan(1)
+  expect(result).toMatchObject({ afterBusy: 0, afterResize: 0, error: 0 })
+  expect(result.afterLoss).toBeLessThan(0.02)
+})
+
+test("a riposo la scena dorme fra un fotogramma e l’altro e riparte con la musica", async ({ page }) => {
+  await page.goto("/")
+  const frames = await page.evaluate(async () => {
+    const { startScene } = await import("/src/scene/view.ts")
+    const { session } = await import("/src/music/session.ts")
+    const { score } = await import("/src/music/score.ts")
+    const canvas = document.createElement("canvas")
+    canvas.style.cssText = "position:fixed;width:200px;height:100px"
+    document.body.append(canvas)
+    const project = { song: session(true) }
+    const performance = score(project.song)
+    let playing = false
+    let reads = 0
+    const stop = startScene(canvas, () => {
+      reads++
+      return { project, performance, beat: 0, mic: 0, playing }
+    })
+    const count = async (ms: number) => {
+      reads = 0
+      await new Promise((done) => setTimeout(done, ms))
+      return reads
+    }
+    await count(200)
+    const idle = await count(1000)
+    playing = true
+    await count(100)
+    const active = await count(1000)
+    stop()
+    const stopped = await count(200)
+    canvas.remove()
+    return { idle, active, stopped }
+  })
+  expect(frames.idle).toBeGreaterThan(5)
+  // One drawn frame every 50 ms, plus at most one early wake-up when the
+  // browser delivers a frame late: 40 a second, against 60 without sleeping.
+  expect(frames.idle).toBeLessThan(45)
+  expect(frames.active).toBeGreaterThan(frames.idle * 1.3)
+  expect(frames.stopped).toBe(0)
+})

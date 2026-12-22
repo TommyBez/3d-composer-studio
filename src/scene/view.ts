@@ -44,35 +44,51 @@ export function startScene(
   const display = context ? webgl(canvas, context, software) : canvasView(canvas)
   canvas.dataset.renderer = context ? "WebGL 2" : "Canvas"
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)")
+  let size = ""
   function resize() {
     const w = canvas.clientWidth,
       h = canvas.clientHeight
     if (!w || !h) return
     const budget = software ? 518400 : 4_000_000
-    display.resize(w, h, Math.min(devicePixelRatio, 2, Math.sqrt(budget / (w * h))))
+    const ratio = Math.min(devicePixelRatio, 2, Math.sqrt(budget / (w * h)))
+    // The observer also reports the initial size, which would allocate twice.
+    const wanted = [w, h, ratio].join()
+    if (wanted === size) return
+    size = wanted
+    display.resize(w, h, ratio)
   }
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   resize()
   let raf = 0,
+    timer = 0,
     last = -Infinity,
     power = 0
   function loop(now: number) {
-    raf = requestAnimationFrame(loop)
-    if (document.hidden) return
     const data = read()
     const { playing, beat, mic } = data
     const delta = now - last
-    if (!playing && !mic && power < 0.01 && delta < (reduced.matches ? 90 : 41)) return
-    last = now
+    const idle = !playing && !mic && power < 0.01
+    const pause = idle ? (reduced.matches ? 90 : 41) : 0
+    const due = !document.hidden && delta >= pause
+    if (due) last = now
+    // At rest a frame is due only every few refreshes. Sleep until the one
+    // before it rather than waking up at each refresh to do nothing.
+    if (pause) timer = window.setTimeout(next, last + pause - 7 - now)
+    else next()
+    if (!due) return
     const target = playing ? 1 : 0
     power += (target - power) * Math.min(1, delta / 140)
     const pulse = power * Math.exp(-6.75 * (beat % 1))
     display.draw({ ...data, time: reduced.matches ? 0 : now / 1000, power, pulse })
   }
+  function next() {
+    raf = requestAnimationFrame(loop)
+  }
   loop(performance.now())
   return () => {
     observer.disconnect()
+    clearTimeout(timer)
     cancelAnimationFrame(raf)
     display.dispose()
   }

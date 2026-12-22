@@ -1,4 +1,5 @@
-import type { Instrument, Take } from "../music/session.ts"
+import { loopBeats, secondsPerBeat, type Instrument, type Song, type Take } from "../music/session.ts"
+import { mod } from "../music/theory.ts"
 
 const cache = new WeakMap<Take, Map<string, Promise<AudioBuffer>>>()
 
@@ -123,4 +124,33 @@ async function renderTake(take: Take, sound: Instrument, bpm: number) {
       data[i] *= Math.min(1.7, 0.84 / peak) * Math.min(1, i / 96, (length - i) / 192)
   }
   return buffer
+}
+
+export const vocalLevel = (song: Song) => (song.tracks.vocal.instrument === "bright" ? 0.91 : 0.68)
+
+export function loopVoice(ctx: BaseAudioContext, voice: AudioBuffer, song: Song, from: number, at: number) {
+  const size = loopBeats(song)
+  const seconds = size * secondsPerBeat(song)
+  const frames = Math.round(seconds * voice.sampleRate)
+  // Adapt differing take and loop lengths without touching the actual take.
+  const buffer = ctx.createBuffer(voice.numberOfChannels, frames, voice.sampleRate)
+  const ramp = Math.round(0.004 * voice.sampleRate)
+  for (let c = 0; c < voice.numberOfChannels; c++) {
+    const source = voice.getChannelData(c)
+    const target = buffer.getChannelData(c)
+    for (let start = 0; start < frames; start += source.length) {
+      const count = Math.min(source.length, frames - start)
+      target.set(source.subarray(0, count), start)
+      for (let j = 0; j < Math.min(ramp, count / 2); j++) {
+        target[start + j] *= j / ramp
+        target[start + count - j - 1] *= j / ramp
+      }
+    }
+  }
+  const clip = ctx.createBufferSource()
+  clip.buffer = buffer
+  clip.loop = true
+  clip.playbackRate.value = buffer.duration / seconds
+  clip.start(at, (mod(from, size) / size) * buffer.duration)
+  return clip
 }

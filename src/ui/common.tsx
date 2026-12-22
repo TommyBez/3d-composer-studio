@@ -1,4 +1,11 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type CSSProperties } from "react"
+import {
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+  type CSSProperties,
+} from "react"
 import { X, type LucideIcon } from "lucide-react"
 import type { Studio } from "../studio.ts"
 
@@ -14,6 +21,22 @@ export type Panel =
   | "models"
   | "volume"
 export type Controls = { studio: Studio; show: (panel?: Panel) => void; active?: Panel }
+
+// The studio is mutable, so a memoised component must draw only what it selects
+// here and read the studio directly just in event handlers and frame loops.
+// It then renders again exactly when one of the selected values changes.
+export function useStudio<T extends object>(studio: Studio, select: (studio: Studio) => T): T {
+  const last = useRef<T>(undefined)
+  return useSyncExternalStore(studio.subscribe, () => {
+    const next = select(studio)
+    if (!last.current || !same(last.current, next)) last.current = next
+    return last.current
+  })
+}
+function same<T extends object>(a: T, b: T) {
+  const keys = Object.keys(a) as (keyof T)[]
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && Object.is(a[k], b[k]))
+}
 
 export function IconButton({
   icon: Icon,
@@ -139,15 +162,25 @@ export function useFrame(render: (time: number) => void, fps = 30) {
   })
   useEffect(() => {
     let id = 0,
+      timer = 0,
       last = -Infinity
-    const draw = (time: number) => {
+    const period = 1000 / fps - 1
+    const next = () => {
       id = requestAnimationFrame(draw)
-      if (time - last < 1000 / fps - 1) return
-      last = time
-      latest.current(time)
     }
-    id = requestAnimationFrame(draw)
-    return () => cancelAnimationFrame(id)
+    // Sleep until shortly before a frame is due, so that a page at rest does
+    // not wake up at every refresh.
+    const draw = (time: number) => {
+      const due = time - last >= period
+      if (due) last = time
+      timer = window.setTimeout(next, last + period - 7 - time)
+      if (due) latest.current(time)
+    }
+    next()
+    return () => {
+      clearTimeout(timer)
+      cancelAnimationFrame(id)
+    }
   }, [fps])
 }
 
