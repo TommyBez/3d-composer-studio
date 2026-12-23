@@ -136,6 +136,78 @@ test("un fotogramma non dipende dai precedenti, dal ridimensionamento né da un 
   expect(result.afterLoss).toBeLessThan(0.02)
 })
 
+test("trentadue tracce fitte si vedono tutte, senza errori e senza rallentare il fotogramma", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { webgl } = await import("/src/scene/webgl.ts")
+    const { canvasView } = await import("/src/scene/canvas.ts")
+    const { drawField } = await import("/src/scene/field.ts")
+    const { session, trackIds, roles, addTrack } = await import("/src/music/session.ts")
+    const { hitNames } = await import("/src/music/catalog.ts")
+    let song = session(true)
+    song.tracks.vocal.enabled = false
+    for (let i = 0; trackIds(song).length < 32; i++) {
+      const role = roles[i % 7]
+      if (role !== "vocal") song = addTrack(song, role).song
+    }
+    const hits = Object.keys(hitNames).map(Number)
+    const music = {} as Record<string, unknown[]>
+    for (const id of trackIds(song))
+      music[id] = Array.from({ length: id === "vocal" ? 0 : 192 }, (_, i) => ({
+        at: Math.floor(i / 3) / 4,
+        length: 0.5,
+        pitch: /drums|percussion/.test(id) ? hits[i % hits.length] : 48 + ((i * 7) % 36),
+        velocity: 0.8,
+      }))
+    const picture = (mode: "webgl2" | "2d") => {
+      const canvas = document.createElement("canvas")
+      const gl =
+        mode === "webgl2"
+          ? canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: true })
+          : null
+      if (!gl) canvas.getContext("2d", { alpha: false, willReadFrequently: true })
+      const view = gl ? webgl(canvas, gl) : canvasView(canvas)
+      view.resize(960, 540, 1)
+      return {
+        draw(performance: any) {
+          view.draw({ project: { song }, performance, beat: 3.1, time: 1, pulse: 0, power: 1, mic: 0 })
+          if (!gl) return canvas.getContext("2d")!.getImageData(0, 0, 960, 540).data
+          const rgba = new Uint8Array(960 * 540 * 4)
+          gl.readPixels(0, 0, 960, 540, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
+          return rgba
+        },
+        error: () => gl?.getError() ?? 0,
+        dispose: view.dispose,
+      }
+    }
+    const hidden: string[] = []
+    let error = 0
+    for (const mode of ["webgl2", "2d"] as const) {
+      const view = picture(mode)
+      const full = view.draw(music).slice()
+      for (const id of trackIds(song)) {
+        if (id === "vocal") continue
+        const without = view.draw({ ...music, [id]: [] })
+        let changed = 0
+        for (let i = 0; i < full.length; i += 4) if (Math.abs(full[i] - without[i]) > 12) changed++
+        if (changed < 40) hidden.push(mode + " " + id)
+      }
+      error ||= view.error()
+      view.dispose()
+    }
+    const times = Array.from({ length: 120 }, (_, i) => {
+      const start = performance.now()
+      drawField({ song }, music as any, i / 8, 1.6, () => {})
+      return performance.now() - start
+    })
+    return { hidden, error, median: times.sort((a, b) => a - b)[60] }
+  })
+  expect(result).toMatchObject({ hidden: [], error: 0 })
+  expect(result.median).toBeLessThan(4)
+})
+
 test("a riposo la scena dorme fra un fotogramma e l’altro e riparte con la musica", async ({ page }) => {
   await page.goto("/")
   const frames = await page.evaluate(async () => {

@@ -1,6 +1,6 @@
 import { loopBeats } from "../music/session.ts"
 import { mod } from "../music/theory.ts"
-import { drawField, type Place } from "./field.ts"
+import { drawField, hasBass, type Place } from "./field.ts"
 import { lighting } from "./light.ts"
 import type { Renderer } from "./view.ts"
 
@@ -34,7 +34,7 @@ export function canvasView(canvas: HTMLCanvasElement): Renderer {
       ctx.fillRect(0, 0, w, h)
       ctx.save()
       ctx.translate(w / 2, h / 2)
-      if (performance.bass.length || preview?.target === "bass") {
+      if (hasBass({ project, performance, preview })) {
         const floor = ctx.createLinearGradient(0, 0, 0, h * 0.6)
         floor.addColorStop(0, "#04adff00")
         floor.addColorStop(1, "#03b3ffcb")

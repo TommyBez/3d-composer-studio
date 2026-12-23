@@ -3,8 +3,17 @@ import { test } from "node:test"
 import { encodeWav } from "../src/audio/encoding.ts"
 import { encodeMidi } from "../src/audio/midi.ts"
 import { applyEdits } from "../src/music/edits.ts"
+import { catalog } from "../src/music/catalog.ts"
 import { parseProject, projectText } from "../src/music/project.ts"
-import { isNewProject, session, setTrack, type Project } from "../src/music/session.ts"
+import {
+  addTrack,
+  isNewProject,
+  maxTracks,
+  session,
+  setTrack,
+  trackIds,
+  type Project,
+} from "../src/music/session.ts"
 
 test("progetto e audio mono riaperti senza modificare i campioni", () => {
   const base = session()
@@ -132,4 +141,83 @@ test("il bounce a 24 bit conserva i dettagli oltre i 16 bit, con padding RIFF so
   assert.equal(stereo.readUInt16LE(32), 6)
   assert.equal(stereo.readIntLE(44, 3), -8388607)
   assert.equal(stereo.readIntLE(47, 3), 8388607)
+})
+
+type MidiEvent = { status: number; data: number[] }
+function readMidi(bytes: Uint8Array) {
+  const midi = Buffer.from(bytes)
+  const tracks: MidiEvent[][] = []
+  for (let at = 14; at < midi.length; at += 8 + midi.readUInt32BE(at + 4)) {
+    const events: MidiEvent[] = []
+    const end = at + 8 + midi.readUInt32BE(at + 4)
+    let i = at + 8
+    while (i < end) {
+      while (midi[i++] & 128);
+      const status = midi[i++]
+      const size = status === 255 ? 2 + midi[i + 1] : status >> 4 === 12 ? 1 : 2
+      events.push({ status, data: [...midi.subarray(i, i + size)] })
+      i += size
+    }
+    tracks.push(events)
+  }
+  return tracks
+}
+const meta = (events: MidiEvent[], type: number) =>
+  events.find((e) => e.status === 255 && e.data[0] === type)?.data.slice(2)
+
+test("trentadue tracce MIDI hanno ognuna il suo canale, la sua porta e il suo strumento", () => {
+  const notes = [{ at: 0, length: 1, pitch: 60, velocity: 0.8 }]
+  let song = setTrack(session(true), "drums", { instrument: "jazz" })
+  const melodic = ["violin", "trumpet", "sitar", "marimba"] as const
+  for (let i = 0; trackIds(song).length < maxTracks - 2; i++)
+    song = addTrack(song, "lead", { instrument: melodic[i % 4], notes }).song
+  song = addTrack(song, "drums", { instrument: "tr808", notes: [{ ...notes[0], pitch: 36 }] }).song
+  song = addTrack(song, "percussion", { instrument: "taiko", notes: [{ ...notes[0], pitch: 102 }] }).song
+  const [, ...parts] = readMidi(encodeMidi(song))
+  assert.equal(parts.length, maxTracks - 1)
+  const seats = new Set<string>()
+  for (const events of parts) {
+    const name = Buffer.from(meta(events, 3)!).toString()
+    const [port] = meta(events, 33)!
+    const channels = new Set(events.filter((e) => e.status < 240).map((e) => e.status & 15))
+    assert.equal(channels.size, 1, name)
+    const [channel] = channels
+    const programs = events.filter((e) => e.status >> 4 === 12).map((e) => e.data[0])
+    if (/^(Drums|Percussion)/.test(name)) {
+      assert.deepEqual([port, channel], [0, 9], name)
+      assert.deepEqual(programs, name === "Drums" ? [catalog.jazz.gm] : [])
+      continue
+    }
+    assert.notEqual(channel, 9)
+    assert.equal(programs.length, 1)
+    assert.ok(!seats.has(port + "/" + channel), name)
+    seats.add(port + "/" + channel)
+  }
+  assert.equal(seats.size, 27)
+  const named = (name: string) => parts.find((p) => Buffer.from(meta(p, 3)!).toString() === name)!
+  assert.ok(named("Melody 2 - Violin").some((e) => e.status >> 4 === 12 && e.data[0] === catalog.violin.gm))
+  assert.ok(named("Percussion 2 - Taiko").some((e) => e.status === 0x99 && e.data[0] === 41))
+})
+
+test("un brano che sta in una porta MIDI non ne nomina nessuna, e la demo resta com’era", () => {
+  const parts = readMidi(encodeMidi(session(true)))
+  assert.ok(parts.every((events) => !meta(events, 33)))
+  const programs = parts.flatMap((p) => p.filter((e) => e.status >> 4 === 12))
+  const expected = [
+    [0xc0, 16],
+    [0xc1, 33],
+    [0xc2, 1],
+    [0xc3, 98],
+    [0xc5, 81],
+  ]
+  assert.deepEqual(
+    programs.map((e) => [e.status, e.data[0]]),
+    expected,
+  )
+  const { song } = addTrack(session(true), "harmony", {
+    instrument: "cello",
+    notes: [{ at: 0, length: 1, pitch: 48, velocity: 0.8 }],
+  })
+  const names = readMidi(encodeMidi(song)).map((events) => Buffer.from(meta(events, 3)!).toString())
+  assert.deepEqual(names.slice(1, 3), ["Chords", "Chords 2 - Cello"])
 })

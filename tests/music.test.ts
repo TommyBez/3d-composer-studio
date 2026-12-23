@@ -8,14 +8,20 @@ import {
   setTrack,
   styles,
   synthParams,
-  trackIds,
+  roles,
   tracks,
+  addTrack,
+  feels,
+  roleOf,
+  trackIds,
   type Channel,
   type Song,
+  type TrackId,
 } from "../src/music/session.ts"
 import { keyboardVoicings } from "../src/music/voicing.ts"
 import { arrangeTrack, auditionNotes, score } from "../src/music/score.ts"
 import { chordAt, parseChord, transposed, qualities } from "../src/music/theory.ts"
+import { entry, kitHits, type SynthSound } from "../src/music/catalog.ts"
 import { occurrences } from "../src/audio/timeline.ts"
 import { gatewayBody } from "../server/cloud.ts"
 import { parseCommands } from "../server/prompt.ts"
@@ -53,7 +59,7 @@ test("solo stato musicale e testo vanno al compositore, nessun formato audio", (
   assert.ok(body.messages[1].content.includes(state))
   assert.equal(body.response_format.json_schema.strict, true)
   assert.throws(() => parseCommands(["sound piano house", null]))
-  assert.throws(() => parseCommands(Array(25).fill("play")))
+  assert.throws(() => parseCommands(Array(161).fill("play")))
 })
 
 test("le note e i motivi del modello controllano davvero gli eventi, con cambio di tonalità reversibile", () => {
@@ -101,6 +107,9 @@ test("sigle musicali, alterazioni e rivolti", () => {
   assert.equal(parseChord("Gbmaj9")?.name, "Gbmaj9")
   assert.equal(parseChord("Fa♯m7")?.name, "F#m7")
   assert.equal(parseChord("FM7")?.name, "Fmaj7")
+  assert.equal(parseChord("Fadd9")?.name, "Fadd9")
+  assert.equal(parseChord("Faug")?.name, "Faug")
+  assert.equal(parseChord("Fa")?.name, "F")
   assert.equal(transposed("Em7/B", 3), "Gm7/D")
   assert.equal(parseChord("C/flute"), null)
   assert.equal(parseChord("Cconstructor"), null)
@@ -152,7 +161,7 @@ test("il validatore blocca istruzioni malformate e limita l’estensione della p
     "notes lead 1:55:1:4",
     "notes lead 64:12:8",
     "bpm NaN",
-    "chords C D E F G A B C D",
+    "chords" + " C".repeat(33),
     "figure arp ................",
     "tempo 400",
     "on drums extra",
@@ -170,13 +179,13 @@ test("il validatore blocca istruzioni malformate e limita l’estensione della p
   assert.equal(restricted.song.volume, 1)
   assert.equal(restricted.song.tracks.lead.pan, 1)
   assert.equal(restricted.song.tracks.bass.volume, 0)
-  assert.throws(() => setTrack(song, "bass", { instrument: "piano" }))
+  assert.throws(() => setTrack(song, "bass", { instrument: "live" }))
 })
 
-test("tutti gli stili e i timbri producono note finite, ordinate e dentro il giro", () => {
-  for (const style of styles)
-    for (const id of trackIds)
-      for (const instrument of tracks[id].sounds) {
+test("tutti gli stili e i timbri producono note finite, ordinate, dentro il giro e l’estensione", () => {
+  for (const id of roles)
+    for (const instrument of tracks[id].sounds)
+      for (const style of styles) {
         const base = { ...session(), style, swing: 1, progression: ["Dbm9", "D7sus4", "Bdim7", "G13"] }
         const song = setTrack(base, id, { instrument, enabled: true })
         const part = score(song)[id]
@@ -184,14 +193,17 @@ test("tutti gli stili e i timbri producono note finite, ordinate e dentro il gir
           assert.equal(part.length, 0)
           continue
         }
-        assert.ok(part.length)
+        const label = [style, id, instrument].join(" ")
+        assert.ok(part.length, label)
+        const { range, hits = kitHits } = entry(instrument as SynthSound)
+        const beats = loopBeats(song) + 1e-8
         let previous = -1
         for (const n of part) {
-          assert.ok(
-            n.at >= previous && n.at >= 0 && n.length > 0 && n.at + n.length <= loopBeats(song) + 1e-8,
-          )
-          assert.ok(Number.isInteger(n.pitch) && n.pitch >= 12 && n.pitch <= 119)
-          assert.ok(n.velocity > 0 && n.velocity <= 1)
+          const inside = range ? n.pitch >= range[0] && n.pitch <= range[1] : hits.includes(n.pitch)
+          if (!(n.at >= previous && n.at >= 0 && n.length > 0 && n.at + n.length <= beats))
+            assert.fail(label + " at " + n.at)
+          if (!(Number.isInteger(n.pitch) && inside)) assert.fail(label + " pitch " + n.pitch)
+          if (!(n.velocity > 0 && n.velocity <= 1)) assert.fail(label + " velocity " + n.velocity)
           previous = n.at
         }
       }
@@ -238,31 +250,36 @@ test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifi
       pitch: pick([38, 42, 46, 60, 67]),
       velocity: 0.7,
     }))
-  const patches: ((song: Song, id: (typeof trackIds)[number]) => Partial<Channel>)[] = [
+  const patches: ((song: Song, id: TrackId) => Partial<Channel>)[] = [
     (song, id) => ({ enabled: !song.tracks[id].enabled }),
     (song, id) => ({ enabled: true, solo: !song.tracks[id].solo }),
-    (_, id) => ({ instrument: pick(tracks[id].sounds) }),
+    (_, id) => ({ instrument: pick(tracks[roleOf(id)].sounds) }),
     () => ({ volume: pick([0, 0.3, 0.8]) }),
     () => ({ variant: Math.floor(random() * 12), notes: undefined }),
     () => ({ octave: pick([-2, -1, 0, 1, 2]) }),
     () => ({ notes: notes() }),
     () => ({ figure: pick(grids) }),
     (_, id) =>
-      id === "piano" || id === "harmony"
+      ["piano", "harmony"].includes(roleOf(id))
         ? { pattern: { period: pick([4, 8]), strokes: [{ at: random() * 3, length: 0.5, velocity: 0.8 }] } }
         : { notes: undefined },
   ]
   let song = session(true)
   const history = [song]
   for (let step = 0; step < 500; step++) {
-    const id = pick(trackIds)
-    if (random() < 0.12) song = pick(history)
+    const from = random() < 0.12 ? pick(history) : song
+    const id = pick(trackIds(from))
+    if (from !== song) song = from
+    else if (random() < 0.08 && trackIds(song).length < 14)
+      song = addTrack(song, pick(["bass", "piano", "harmony", "drums", "lead"] as const)).song
     else if (random() < 0.3)
       song = {
         ...song,
         ...pick<Partial<Song>>([
           { bpm: 55 + Math.floor(random() * 145) },
           { swing: random() },
+          { swings: pick([8, 16, undefined]) },
+          { feel: pick([...feels, undefined]) },
           { style: pick(styles) },
           { progression: pick(progressions) },
           { volume: random() },
@@ -274,13 +291,14 @@ test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifi
     // A new instance of the module has nothing in memory.
     const fresh = await import("../src/music/score.ts?" + step)
     assert.deepEqual(score(song), fresh.score(song))
-    for (const each of trackIds) assert.deepEqual(arrangeTrack(song, each), fresh.arrangeTrack(song, each))
+    for (const each of trackIds(song))
+      assert.deepEqual(arrangeTrack(song, each), fresh.arrangeTrack(song, each))
     assert.deepEqual(auditionNotes(song, id, 4), fresh.auditionNotes(song, id, 4))
     // A move of the mixer alone returns the very same arrays.
     const played = score(song)
     const knob = pick(["pan", "reverb", "delay", "tone", ...synthParams])
     const mixed = setTrack({ ...song, volume: random() }, id, { [knob]: random() })
-    for (const each of trackIds) if (played[each].length) assert.equal(score(mixed)[each], played[each])
+    for (const each of trackIds(song)) if (played[each].length) assert.equal(score(mixed)[each], played[each])
     const chords = song.progression.map(chordAt)
     const { instrument } = song.tracks.piano
     const bass = song.tracks.bass.enabled
@@ -291,10 +309,10 @@ test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifi
     )
   }
   // The left hand of a keyboard depends on who else is playing.
-  const trio = ["bass", "piano", "harmony"] as const
-  song = session()
+  const trio = ["bass2", "piano", "harmony"] as const
+  song = addTrack(session(), "bass", { enabled: false }).song
   for (const id of ["piano", "harmony"] as const) song = setTrack(song, id, { instrument: "piano" })
-  for (const id of [...trio, ...trio, "piano", "bass", "harmony", "piano", "harmony"] as const) {
+  for (const id of [...trio, ...trio, "piano", "bass2", "harmony", "piano", "bass", "harmony"] as const) {
     song = setTrack(song, id, { enabled: !song.tracks[id].enabled })
     const fresh = await import("../src/music/score.ts?trio-" + history.push(song))
     assert.deepEqual(score(song), fresh.score(song))

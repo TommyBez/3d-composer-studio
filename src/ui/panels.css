@@ -148,6 +148,7 @@
   display: block;
 }
 .sheet select,
+.sheet textarea,
 .sheet input:not([type="range"], [type="file"]) {
   background: var(--fill);
   border: 1px solid var(--line);
@@ -164,6 +165,17 @@
   display: block;
   cursor: pointer;
   margin-top: 8px;
+}
+.sheet textarea {
+  display: block;
+  height: auto;
+  padding: 8px 10px;
+  line-height: 20px;
+  resize: none;
+}
+.sheet optgroup {
+  color: #c9bfe6;
+  background: #1b1832;
 }
 .sheet option {
   color: #fff;
@@ -320,13 +332,51 @@ input[type="number"]::-webkit-outer-spin-button {
 .timing .columns {
   margin-top: 13px;
 }
+.sheet .thirds {
+  grid-template-columns: 1fr 1fr 0.8fr;
+  gap: 8px;
+}
+.sheet .thirds select {
+  padding: 0 6px;
+}
+.preset {
+  min-height: 24px;
+  margin-top: 8px;
+}
+.preset button {
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--fill);
+}
+.preset button:hover {
+  background: var(--light);
+}
+.sheet #preset {
+  margin-top: 6px;
+}
+.sheet #preset-help {
+  margin: 8px 0 9px;
+  font-size: 11.5px;
+}
+.sheet .band {
+  width: 100%;
+  padding: 7px 12px;
+  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+.band small {
+  display: block;
+}
 .chord-form {
   margin: 12px 0 0;
 }
 .chord-form div {
   margin-top: 8px;
 }
-.chord-form input {
+.chord-form textarea {
   font-family: var(--mono);
 }
 .chord-form [role="alert"] {
@@ -428,6 +478,15 @@ kbd {
   color: #d6d2fb;
   overflow-wrap: anywhere;
 }
+.history details:not([open]) summary :is(b, span) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.history details[open]:has(ol) summary span {
+  display: none;
+}
 .history details[open] summary {
   margin-bottom: 10px;
 }
@@ -435,7 +494,19 @@ kbd {
   font-size: 11px;
   margin: 1px 4px 6px;
 }
+.history ol {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0 0 10px;
+  padding: 0 4px 0 28px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #d6d2fb;
+  overflow-wrap: anywhere;
+}
 .history pre {
+  max-height: 260px;
+  overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: #0d0a2180;
@@ -454,6 +525,9 @@ kbd {
   padding: 7px 4px;
   border-radius: 15px;
   position: relative;
+}
+.channel:focus {
+  outline: none;
 }
 .channel.expanded {
   background: #ffffff0b;
@@ -491,6 +565,11 @@ kbd {
 .channel-title b {
   font-size: 12.5px;
   font-weight: 680;
+}
+.channel-title > * {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .channel-title small {
   font-size: 10px;
@@ -569,6 +648,109 @@ kbd {
   height: 25px;
   border-radius: 7px;
 }
+.sheet .remove {
+  margin-top: 9px;
+}
+.sheet > footer {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding: 8px 13px 7px;
+}
+.sheet .add-instrument {
+  width: 100%;
+  min-height: 38px;
+  justify-content: center;
+}
+.sheet #track-limit {
+  margin: 6px 0 0;
+  text-align: center;
+}
+.sheet.picker .contents {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.catalogue {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff30 transparent;
+  border-top: 1px solid var(--line);
+  padding: 0 13px 13px;
+}
+.picker-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 13px 11px;
+}
+.sheet .picker-search label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sheet .picker-search .icon {
+  width: 30px;
+  height: 30px;
+  margin-left: -5px;
+}
+.search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.search svg {
+  position: absolute;
+  left: 11px;
+  opacity: 0.7;
+}
+.sheet .search input {
+  padding: 0 8px 0 33px;
+}
+.sheet .plays select {
+  width: 124px;
+  padding: 0 6px;
+  margin: 0;
+}
+.picker h3 {
+  margin: 13px 2px 8px;
+}
+.sounds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.sounds button {
+  display: grid;
+  gap: 1px;
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.35;
+  padding: 8px 11px;
+  background: var(--fill);
+}
+.sounds button:hover {
+  background: var(--light);
+}
+.sounds button:focus-visible {
+  outline-offset: 1px;
+}
+.sounds b {
+  font-size: 12.5px;
+  font-weight: 640;
+}
+.sounds small {
+  font-size: 10.5px;
+}
+.picker [role="status"] {
+  text-align: center;
+  margin: 12px 0 0;
+}
+.picker [role="status"]:empty {
+  display: none;
+}
 .master-strip {
   margin: 6px 6px 0;
   padding: 13px 4px 3px;
@@ -621,6 +803,12 @@ kbd {
 .piano-roll small {
   font: 9.5px var(--mono);
 }
+.piano-roll.hits {
+  grid-template-columns: 54px repeat(16, minmax(0, 1fr));
+}
+.hits small {
+  line-height: 1.15;
+}
 .piano-roll button {
   width: 100%;
   background: #ffffff12;
@@ -636,6 +824,11 @@ kbd {
 }
 .piano-roll button[aria-pressed="true"] {
   background: var(--accent);
+}
+/* A stroke off the grid, or more than one in the same cell. */
+.piano-roll button.loose {
+  background: linear-gradient(100deg, transparent 32%, var(--accent) 34%);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 @media (max-width: 700px) {
   .sheet.glass {
@@ -657,7 +850,7 @@ kbd {
   }
   .sheet.timing {
     top: calc(var(--top) + 110px);
-    max-height: calc(100% - var(--top) - var(--bottom) - 124px);
+    max-height: calc(100% - var(--top) - var(--bottom) - 180px);
   }
   .guide,
   .history,
@@ -669,7 +862,11 @@ kbd {
     gap: 6px;
     grid-template-columns: 27px 82px minmax(22px, 1fr) 22px 23px 24px;
   }
+  .channel-title > * {
+    max-width: 82px;
+  }
   .sheet input:not([type="range"], [type="file"]),
+  .sheet textarea,
   .sheet select {
     font-size: 16px;
   }

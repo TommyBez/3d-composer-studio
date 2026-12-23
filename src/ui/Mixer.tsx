@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type CSSProperties } from "react"
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
 import {
   AudioLines,
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Dices,
   Grid2x2,
+  Plus,
   Power,
   RotateCcw,
   Square,
@@ -13,22 +14,32 @@ import {
   Upload,
   Volume2,
 } from "lucide-react"
-import { drumNames, arrangeTrack } from "../music/score.ts"
+import { entry, hitNames, kitHits, type SynthSound } from "../music/catalog.ts"
+import { arrangeTrack } from "../music/score.ts"
 import {
   audible,
   instruments,
+  isExtra,
   isPitched,
-  tracks,
+  loopBeats,
+  maxTracks,
+  roleOf,
+  roles,
   trackIds,
+  trackName,
   synthesis,
   synthParams,
   type Instrument,
+  type Note,
   type TrackId,
 } from "../music/session.ts"
 import { clamp, noteName } from "../music/theory.ts"
 import type { Studio } from "../studio.ts"
-import { IconButton, Range, Sheet, useStudio, type Controls } from "./common.tsx"
+import { IconButton, Range, Sheet, SoundOptions, useStudio, type Controls } from "./common.tsx"
+import { isFree, soundGroups, trackColor } from "./instruments.ts"
+import { InstrumentPicker } from "./Picker.tsx"
 
+type Expand = { expand: (id?: TrackId) => void }
 type Strip = { studio: Studio; id: TrackId }
 const sends = { reverb: "Reverb", delay: "Delay", tone: "Filter", pan: "Pan" }
 const sendNames = Object.keys(sends) as (keyof typeof sends)[]
@@ -44,7 +55,8 @@ const ChannelSettings = memo(function ChannelSettings({
   studio: s,
   id,
   show,
-}: Strip & Pick<Controls, "show">) {
+  expand,
+}: Strip & Pick<Controls, "show"> & Expand) {
   const [grid, setGrid] = useState(false)
   const [design, setDesign] = useState(false)
   const c = useStudio(s, ({ song, project, playing, engine }) => {
@@ -52,6 +64,7 @@ const ChannelSettings = memo(function ChannelSettings({
     const { enabled: _, solo: __, volume, ...sound } = song.tracks[id]
     return {
       ...sound,
+      style: song.style,
       muted: !volume || !song.volume,
       leslie: song.leslie,
       phaser: song.phaser,
@@ -61,28 +74,25 @@ const ChannelSettings = memo(function ChannelSettings({
     }
   })
   const { previewing } = c
-  const description = tracks[id]
+  const name = trackName(id)
+  const color = trackColor(id)
   useEffect(() => () => s.engine.stopAudition(), [s, id])
   return (
     <div className="settings">
       <div className="instrument">
         <select
-          aria-label={description.name + " sound"}
+          aria-label={name + " sound"}
           value={c.instrument}
           onChange={(e) => {
             const instrument = e.target.value as Instrument
             s.track(id, { instrument, enabled: id !== "vocal" || !!s.project.take })
           }}
         >
-          {description.sounds.map((sound) => (
-            <option key={sound} value={sound}>
-              {instruments[sound]}
-            </option>
-          ))}
+          <SoundOptions groups={soundGroups(roleOf(id), c.style)} />
         </select>
         {id !== "vocal" && !c.playing && (
           <IconButton
-            label={(previewing ? "Stop previewing " : "Preview ") + description.name}
+            label={(previewing ? "Stop previewing " : "Preview ") + name}
             icon={previewing ? Square : Volume2}
             size={16}
             active={previewing}
@@ -112,24 +122,24 @@ const ChannelSettings = memo(function ChannelSettings({
         </div>
       )}
       <div className="sends">
-        {(design ? synthParams : sendNames).map((name) => {
-          const label = labels[name]
-          const value = Math.round((c[name] ?? 0.5) * 100)
+        {(design ? synthParams : sendNames).map((param) => {
+          const label = labels[param]
+          const value = Math.round((c[param] ?? 0.5) * 100)
           const display =
-            name === "pan" ? (value === 0 ? "C" : Math.abs(value) + (value < 0 ? " L" : " R")) : value + "%"
+            param === "pan" ? (value === 0 ? "C" : Math.abs(value) + (value < 0 ? " L" : " R")) : value + "%"
           return (
-            <label key={name}>
+            <label key={param}>
               <span className="lined">
                 {label}
                 <small>{display}</small>
               </span>
               <Range
-                label={description.name + " " + label.toLowerCase()}
-                color={description.color}
-                min={name === "pan" ? -100 : 0}
+                label={name + " " + label.toLowerCase()}
+                color={color}
+                min={param === "pan" ? -100 : 0}
                 value={value}
                 display={display}
-                change={(v) => s.track(id, { [name]: v / 100 }, id + "-" + name)}
+                change={(v) => s.track(id, { [param]: v / 100 }, id + "-" + param)}
               />
             </label>
           )
@@ -188,6 +198,19 @@ const ChannelSettings = memo(function ChannelSettings({
             )}
           </div>
           {grid && <NoteEditor studio={s} id={id} />}
+          {isExtra(id) && (
+            <button
+              className="soft-action remove"
+              onClick={(e) => {
+                // The focus must outlive the button.
+                e.currentTarget.closest<HTMLElement>(".sheet")?.focus({ preventScroll: true })
+                expand()
+                s.removeTrack(id)
+              }}
+            >
+              <Trash2 size={14} /> Remove {name}
+            </button>
+          )}
         </>
       ) : (
         <>
@@ -230,37 +253,57 @@ const ChannelSettings = memo(function ChannelSettings({
   )
 })
 
+// The rows a beginner needs. The other pieces of the kit appear when a part
+// uses them or on request.
+const mainHits = [49, 46, 42, 41, 38, 36]
+function hitRows(id: TrackId, instrument: Instrument, used: Set<number>, all: boolean) {
+  const kit = roleOf(id) === "drums"
+  const own: readonly number[] = kit ? kitHits : (entry(instrument as SynthSound).hits ?? [])
+  const shown = kit && !all ? own.filter((pitch) => mainHits.includes(pitch) || used.has(pitch)) : own
+  // Strokes written for another instrument are still part of the music.
+  return [...shown, ...[...used].filter((pitch) => !own.includes(pitch))]
+}
+
 const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
   // An unchanged part keeps its identity, see arrangeTrack.
-  const { part, progression } = useStudio(s, ({ song }) => ({
+  const { part, progression, instrument } = useStudio(s, ({ song }) => ({
     part: arrangeTrack(song, id),
     progression: song.progression,
+    instrument: song.tracks[id].instrument,
   }))
   const [position, setPosition] = useState(0)
   const [duration, setDuration] = useState(1)
   const [velocity, setVelocity] = useState(107)
+  const [all, setAll] = useState(false)
   const [low, setLow] = useState(() => clamp(Math.round((part[0]?.pitch ?? 60) / 12) * 12 - 7, 12, 107))
   const bar = Math.min(position, progression.length - 1)
-  const notes = part.filter((n) => n.at >= bar * 4 && n.at < bar * 4 + 4)
+  const start = bar * 16
+  // The cell of a note is the nearest sixteenth. A note between two of them
+  // keeps its own time, even when it leans over the end of the loop.
+  const last = progression.length * 16 - 1
+  const cell = (n: Note) => Math.min(last, Math.round(n.at * 4))
+  const notes = part.filter((n) => cell(n) >= start && cell(n) < start + 16)
   const pitched = isPitched(id)
+  const used = new Set(part.map((n) => n.pitch))
   const pitches = pitched
     ? Array.from({ length: 13 }, (_, i) => low + 12 - i)
-    : id === "drums"
-      ? [49, 46, 42, 41, 38, 36]
-      : [54, 70]
+    : hitRows(id, instrument, used, all)
   function toggle(pitch: number, step: number) {
-    const at = bar * 4 + step / 4
-    const here = part.filter((n) => n.pitch === pitch && Math.round(n.at * 4) === at * 4)
-    const next = part.filter((n) => !here.includes(n))
+    const { song } = s
+    const isHere = (n: Note) => n.pitch === pitch && cell(n) === start + step
+    // Bars left out of a shorter progression are kept in the written part.
+    const next = (song.tracks[id].notes ?? part).filter((n) => n.at >= loopBeats(song) || !isHere(n))
+    const at = (start + step) / 4
     const note = {
       pitch,
       at,
       velocity: velocity / 127,
       length: Math.min(pitched ? duration / 4 : 0.24, 4 - step / 4),
     }
-    if (!here.length) next.push(note)
+    const adding = !notes.some(isHere)
+    if (adding) next.push(note)
     s.track(id, { enabled: true, notes: next.sort((a, b) => a.at - b.at || a.pitch - b.pitch) })
-    if (!here.length && !s.playing) void s.engine.audition(id, note)
+    if (adding && !s.playing) void s.engine.audition(id, note)
   }
   return (
     <div className="editor">
@@ -273,9 +316,13 @@ const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
             disabled={bar === 0}
             onClick={() => setPosition(bar - 1)}
           />
-          <b>
-            {bar + 1} / {progression.length} · {progression[bar]}
-          </b>
+          <select aria-label="Bar" value={bar} onChange={(e) => setPosition(+e.target.value)}>
+            {progression.map((chord, i) => (
+              <option key={i} value={i}>
+                {i + 1} / {progression.length} · {chord}
+              </option>
+            ))}
+          </select>
           <IconButton
             icon={ChevronRight}
             size={14}
@@ -296,6 +343,11 @@ const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
               </option>
             ))}
           </select>
+        )}
+        {roleOf(id) === "drums" && (
+          <button aria-pressed={all} onClick={() => setAll(!all)}>
+            {all ? "Fewer pieces" : "All pieces"}
+          </button>
         )}
       </div>
       {pitched && (
@@ -319,26 +371,36 @@ const NoteEditor = memo(function NoteEditor({ studio: s, id }: Strip) {
           max={127}
           value={velocity}
           change={setVelocity}
-          color={tracks[id].color}
+          color={trackColor(id)}
         />
         <small>{velocity}</small>
       </label>
       {pitches.map((pitch) => {
-        const label = pitched ? noteName(pitch) : drumNames[pitch]
+        const label = pitched ? noteName(pitch) : (hitNames[pitch] ?? noteName(pitch))
         return (
-          <div key={pitch} className="piano-roll">
+          <div key={pitch} className={"piano-roll" + (pitched ? "" : " hits")}>
             <small>{label}</small>
             {Array.from({ length: 16 }, (_, i) => {
-              const at = bar * 4 + i / 4
-              const note = notes.find((n) => n.pitch === pitch && Math.round(n.at * 4) === at * 4)
-              const held = notes.some((n) => n.pitch === pitch && n.at < at && n.at + n.length > at)
+              const at = (start + i) / 4
+              const here = notes.filter((n) => n.pitch === pitch && cell(n) === start + i)
+              const [note] = here
+              const loose = here.length > 1 || (note && Math.abs(note.at - at) > 0.02)
+              const held =
+                !note && part.some((n) => n.pitch === pitch && n.at < at && n.at + n.length > at + 0.02)
               return (
                 <button
                   aria-label={label + " · " + (i + 1)}
                   key={i}
                   aria-pressed={!!note}
-                  className={held ? "held" : ""}
-                  title={note ? label + " · " + Math.round(note.velocity * 127) : label}
+                  className={loose ? "loose" : held ? "held" : ""}
+                  title={
+                    note
+                      ? label +
+                        " · " +
+                        here.map((n) => Math.round(n.velocity * 127)).join(", ") +
+                        (loose ? " · between the sixteenths" : "")
+                      : label
+                  }
                   style={note ? { opacity: 0.42 + note.velocity * 0.58 } : undefined}
                   onClick={() => toggle(pitch, i)}
                 />
@@ -357,22 +419,26 @@ const ChannelStrip = memo(function ChannelStrip({
   open,
   expand,
   show,
-}: Strip & { open: boolean; expand: (id?: TrackId) => void } & Pick<Controls, "show">) {
+}: Strip & { open: boolean } & Expand & Pick<Controls, "show">) {
   const { channel, heard, hasTake } = useStudio(s, ({ song, project }) => ({
     channel: song.tracks[id],
     heard: audible(song, id),
     hasTake: !!project.take,
   }))
-  const info = tracks[id]
+  const name = trackName(id)
+  const color = trackColor(id)
   const volume = Math.round(channel.volume * 100)
   return (
     <section
       className={"channel" + (open ? " expanded" : "") + (heard ? " audible" : "")}
-      style={{ "--accent": info.color } as CSSProperties}
+      id={"track-" + id}
+      tabIndex={-1}
+      aria-label={name}
+      style={{ "--accent": color } as CSSProperties}
     >
       <div className="channel-strip">
         <IconButton
-          label={(channel.enabled ? "Turn off " : "Turn on ") + info.name}
+          label={(channel.enabled ? "Turn off " : "Turn on ") + name}
           aria-pressed={channel.enabled}
           size={14}
           className="power"
@@ -385,19 +451,19 @@ const ChannelStrip = memo(function ChannelStrip({
           onClick={() => expand(open ? undefined : id)}
           aria-expanded={open}
         >
-          <b>{info.name}</b>
+          <b>{name}</b>
           <small>{id === "vocal" && !hasTake ? "No take" : instruments[channel.instrument]}</small>
         </button>
         <Range
-          label={info.name + " volume"}
+          label={name + " volume"}
           value={volume}
-          color={info.color}
+          color={color}
           change={(n) => s.track(id, { volume: n / 100 }, "volume-" + id)}
         />
         <span className="percent">{volume}</span>
         <button
           className="solo"
-          aria-label={"Solo " + info.name}
+          aria-label={"Solo " + name}
           aria-pressed={channel.solo}
           onClick={() => s.track(id, { enabled: true, solo: !channel.solo })}
         >
@@ -405,27 +471,75 @@ const ChannelStrip = memo(function ChannelStrip({
         </button>
         <IconButton
           icon={ChevronDown}
-          label={"Edit " + info.name}
+          label={"Edit " + name}
           aria-expanded={open}
           size={15}
           onClick={() => expand(open ? undefined : id)}
         />
       </div>
-      {open && <ChannelSettings studio={s} id={id} show={show} />}
+      {open && <ChannelSettings studio={s} id={id} show={show} expand={expand} />}
     </section>
   )
 })
 
 export function Mixer({ studio: s, show }: Controls) {
   const [expanded, setExpanded] = useState<TrackId>()
-  const { locked, volume } = useStudio(s, (s) => ({
+  const [picking, setPicking] = useState(false)
+  const { locked, volume, list, full } = useStudio(s, (s) => ({
     locked: s.locked,
     volume: Math.round(s.song.volume * 100),
+    // Any edit of a track makes a new list, usually with the same names.
+    list: trackIds(s.song).join(" "),
+    // At the limit, an instrument can still take a first track nobody has used.
+    full:
+      trackIds(s.song).length >= maxTracks && !roles.some((role) => role !== "vocal" && isFree(s.song, role)),
   }))
+  const ids = list.split(" ") as TrackId[]
+  // Come back from the picker to the new track, or to where it was opened.
+  const landing = useRef("")
+  useEffect(() => {
+    if (picking || !landing.current) return
+    const element = document.getElementById(landing.current)
+    element?.focus({ preventScroll: true })
+    element?.scrollIntoView({ block: "nearest" })
+    landing.current = ""
+  }, [picking])
+  if (picking && !locked)
+    return (
+      <InstrumentPicker
+        studio={s}
+        show={show}
+        done={(added) => {
+          landing.current = added ? "track-" + added : "add-instrument"
+          if (added) setExpanded(added)
+          setPicking(false)
+        }}
+      />
+    )
   return (
-    <Sheet title="Mixer" show={show} className="mixer">
+    <Sheet
+      title="Mixer"
+      show={show}
+      className="mixer"
+      footer={
+        <>
+          <button
+            id="add-instrument"
+            className="soft-action add-instrument"
+            disabled={full || locked}
+            aria-describedby={full ? "track-limit" : undefined}
+            onClick={() => setPicking(true)}
+          >
+            <Plus size={15} /> Add instrument
+          </button>
+          {full && (
+            <p id="track-limit">A song can have up to {maxTracks} tracks. Remove one to add another.</p>
+          )}
+        </>
+      }
+    >
       <fieldset disabled={locked}>
-        {trackIds.map((id) => (
+        {ids.map((id) => (
           <ChannelStrip key={id} studio={s} id={id} open={expanded === id} expand={setExpanded} show={show} />
         ))}
         <div className="master-strip">

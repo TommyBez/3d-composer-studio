@@ -1,9 +1,14 @@
+// Synthesizers of closed tracks, ready for the next ones. Every seek and every
+// edit replaces a processor, and an instance takes more than a megabyte.
+const spare = []
+
 // A complete, immutable lap is sent when the part changes. Repeat it in
 // audio frames so a long main-thread task can never delay the next beat.
 class InstrumentProcessor extends AudioWorkletProcessor {
   constructor({ processorOptions: { module, events, period, step } }) {
     super()
-    this.dsp = new WebAssembly.Instance(module).exports
+    this.dsp = spare.pop() ?? new WebAssembly.Instance(module).exports
+    // Also clears whatever the last track left ringing.
     const address = this.dsp.init(sampleRate)
     this.audio = new Float32Array(this.dsp.memory.buffer, address, 1024)
     this.events = events
@@ -15,10 +20,12 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     this.lap = 0
     this.at = this.eventFrame()
     this.closed = false
+    this.broken = false
     this.port.onmessage = ({ data }) => {
       if (!data) {
         this.closed = true
         this.port.close()
+        if (!this.broken) spare.push(this.dsp)
         return
       }
       // Edits take effect at the next attack. A held key keeps its phase.
@@ -81,6 +88,9 @@ class InstrumentProcessor extends AudioWorkletProcessor {
 
   process(_inputs, outputs) {
     if (this.closed) return false
+    // A synthesizer that stops halfway never answers again: until the end of
+    // the block, take it for lost, and no other track will receive it.
+    this.broken = true
     const left = outputs[0][0],
       right = outputs[0][1]
     const control = outputs.length === 2 ? outputs[1][0] : null
@@ -110,6 +120,7 @@ class InstrumentProcessor extends AudioWorkletProcessor {
       cursor += count
     }
     this.renderFrame += left.length
+    this.broken = false
     return true
   }
 }

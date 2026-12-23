@@ -1,7 +1,7 @@
 // Reference render for listening tests. Drive exactly the WASM shipped to
 // the browser from score events, without Web Audio, mix effects or any PCM input.
 import { readFileSync } from "node:fs"
-import { legato, synthEvent, type SynthEvent } from "../src/audio/instruments.ts"
+import { joins, legato, synthEvent, type SynthEvent } from "../src/audio/instruments.ts"
 import type { Song, TrackId, Note } from "../src/music/session.ts"
 
 const module = new WebAssembly.Module(readFileSync(new URL("../public/instruments.wasm", import.meta.url)))
@@ -29,6 +29,7 @@ export function drySynth(
   const address = dsp.init(rate)
   const samples = new Float32Array(dsp.memory.buffer, address, 1024)
   const step = 60 / song.bpm
+  const joined = joins(id, song.tracks[id].instrument)
   const events = notes.map((note, i) =>
     synthEvent(
       song.tracks[id],
@@ -36,7 +37,7 @@ export function drySynth(
       Math.round(note.at * rate * step),
       note.length * step,
       0,
-      legato(id === "lead" ? notes[i - 1] : undefined, note),
+      legato(joined ? notes[i - 1] : undefined, note, song.tracks[id].instrument),
     ),
   )
   function begin(e: SynthEvent) {

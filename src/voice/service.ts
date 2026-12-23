@@ -24,12 +24,18 @@ export async function modelStatus(): Promise<ModelStatus> {
 
 const json = { "Content-Type": "application/json" }
 
-async function send(path: string, body: BodyInit, signal: AbortSignal, headers: Record<string, string>) {
+async function send(
+  path: string,
+  body: BodyInit,
+  signal: AbortSignal,
+  headers: Record<string, string>,
+  limit = 32000,
+) {
   const response = await fetch("/studio-api/" + path, {
     method: "POST",
     body,
     headers: { "X-Studio": "1", ...headers },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(32000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(limit)]),
   })
   const data = await response.json().catch(() => {
     throw new Error("Start the studio with pnpm dev or pnpm start.")
@@ -82,5 +88,5 @@ export function recognize(data: Float32Array, rate: number, signal: AbortSignal)
 }
 
 export function generate(prompt: string, state: string, signal: AbortSignal): Promise<Inference> {
-  return send("compose", JSON.stringify({ prompt, state }), signal, json)
+  return send("compose", JSON.stringify({ prompt, state }), signal, json, 100000)
 }

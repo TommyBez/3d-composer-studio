@@ -181,6 +181,15 @@ impl Bank {
             s2: F4::splat(0.),
         }
     }
+    // Change the coefficients without resetting the state.
+    pub fn tune(&mut self, filters: [Filter; 4]) {
+        let (s1, s2) = (self.s1, self.s2);
+        *self = Self {
+            s1,
+            s2,
+            ..Self::new(filters)
+        };
+    }
     #[inline(always)]
     pub fn tick(&mut self, x: F4) -> (F4, F4, F4) {
         let half = F4::splat(0.5);

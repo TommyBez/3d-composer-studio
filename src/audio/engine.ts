@@ -1,6 +1,7 @@
 import {
   audible,
   loopBeats,
+  roles,
   secondsPerBeat,
   setTrack,
   synthParams,
@@ -13,7 +14,7 @@ import {
 import { auditionNotes, score, type Score } from "../music/score.ts"
 import { mod } from "../music/theory.ts"
 import { createMixer, tailSeconds } from "./mixer.ts"
-import { lapEvents, loadSynth, send, disposeBus, type Bus } from "./instruments.ts"
+import { disposeBus, hasKick, lapEvents, loadSynth, send, type Bus } from "./instruments.ts"
 import { loopVoice, prepareVocal, vocalLevel, voiceKey, type Voice } from "./vocal.ts"
 
 export { renderLoop } from "./bounce.ts"
@@ -44,9 +45,9 @@ function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fa
       }
       return bus
     }
-    if (id === "drums") {
+    if (hasKick(id, notes)) {
       bus.control = ctx.createGain()
-      bus.control.connect(mixer.sidechain)
+      bus.control.connect(mixer.strip(id).kick!)
     }
     const events = lapEvents(song, id, notes, from, time * ctx.sampleRate, ctx.sampleRate)
     const step = secondsPerBeat(song)
@@ -65,25 +66,35 @@ function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fa
 }
 type AudioGraph = ReturnType<typeof graph>
 
-function needsNewNotes(old: Song, song: Song, id: TrackId) {
+function sameNotes(a: Note[], b: Note[]) {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((note, i) => {
+        const other = b[i]
+        return (
+          note.at === other.at &&
+          note.pitch === other.pitch &&
+          note.length === other.length &&
+          note.velocity === other.velocity &&
+          note.expression === other.expression
+        )
+      }))
+  )
+}
+
+// Whatever changes the music, from the chords to another player, shows in the
+// notes. The rest is what turns those notes into sound on the clock.
+function needsNewNotes(old: Song, song: Song, id: TrackId, before: Score, after: Score) {
   const a = old.tracks[id],
     b = song.tracks[id]
   return (
+    !a ||
     old.bpm !== song.bpm ||
-    old.style !== song.style ||
-    old.swing !== song.swing ||
-    old.progression.join() !== song.progression.join() ||
-    a.notes !== b.notes ||
-    ((id === "harmony" || id === "piano") &&
-      (old.tracks.bass.enabled !== song.tracks.bass.enabled ||
-        old.tracks.piano.enabled !== song.tracks.piano.enabled ||
-        old.tracks.harmony.enabled !== song.tracks.harmony.enabled)) ||
+    loopBeats(old) !== loopBeats(song) ||
     a.instrument !== b.instrument ||
-    a.octave !== b.octave ||
-    a.variant !== b.variant ||
-    a.figure !== b.figure ||
-    a.pattern !== b.pattern ||
-    audible(old, id) !== audible(song, id)
+    audible(old, id) !== audible(song, id) ||
+    !sameNotes(before[id], after[id])
   )
 }
 
@@ -143,6 +154,11 @@ export class Engine {
     if (!this.playing || !this.context) return this.pausedBeat
     const ctx = this.context
     return Math.max(0, (ctx.currentTime - this.monitorDelay - this.epoch) / secondsPerBeat(this.song))
+  }
+
+  // What the speakers play, except for the clicks of the count-in.
+  get output(): AudioNode | undefined {
+    return this.audio?.mixer.output
   }
 
   get monitorDelay() {
@@ -219,6 +235,17 @@ export class Engine {
     )
   }
 
+  private get sounding() {
+    return Object.keys(this.generation) as TrackId[]
+  }
+  // A large arrangement takes longer to hand over to the audio thread. Start a
+  // little later, so that the last track is as punctual as the first.
+  private get setup() {
+    return (
+      0.003 * Math.max(0, trackIds(this.song).filter((id) => audible(this.song, id)).length - roles.length)
+    )
+  }
+
   private clearBus(id: TrackId, at: number) {
     const bus = this.generation[id]
     if (!bus) return
@@ -230,7 +257,8 @@ export class Engine {
     bus.input.gain.cancelScheduledValues(at)
     bus.input.gain.setTargetAtTime(0, at, 0.006)
     // Keep scheduled audio connected through the fade, then release the graph.
-    window.setTimeout(() => disposeBus(bus), 110)
+    const wait = Math.max(0, at - bus.input.context.currentTime) * 1000
+    window.setTimeout(() => disposeBus(bus), wait + 90)
   }
 
   get auditioning() {
@@ -299,9 +327,10 @@ export class Engine {
     }
     if (ticket !== this.request) return
     this.stopAudition()
-    this.epoch = ctx.currentTime + 0.046 + (countInBeats - this.pausedBeat) * secondsPerBeat(this.song)
+    this.epoch =
+      ctx.currentTime + 0.046 + this.setup + (countInBeats - this.pausedBeat) * secondsPerBeat(this.song)
     this.playing = true
-    for (const id of trackIds) this.resetTrack(id, this.pausedBeat)
+    for (const id of trackIds(this.song)) this.resetTrack(id, this.pausedBeat)
 
     this.onState()
   }
@@ -312,7 +341,7 @@ export class Engine {
     this.pausedBeat = rewind ? 0 : mod(this.position, loopBeats(this.song))
     this.playing = false
 
-    for (const id of trackIds) this.clearBus(id, this.context?.currentTime ?? 0)
+    for (const id of this.sounding) this.clearBus(id, this.context?.currentTime ?? 0)
     if (this.context) this.rest()
     this.onState()
   }
@@ -321,8 +350,8 @@ export class Engine {
     this.stopAudition()
     this.pausedBeat = mod(beat, loopBeats(this.song))
     if (this.playing && this.context) {
-      this.epoch = this.context.currentTime + 0.02 - this.pausedBeat * secondsPerBeat(this.song)
-      for (const id of trackIds) this.resetTrack(id, this.pausedBeat)
+      this.epoch = this.context.currentTime + 0.02 + this.setup - this.pausedBeat * secondsPerBeat(this.song)
+      for (const id of trackIds(this.song)) this.resetTrack(id, this.pausedBeat)
     }
     this.onState()
   }
@@ -330,6 +359,7 @@ export class Engine {
   setProject(next: Project) {
     this.stopAudition()
     const old = this.project
+    const before = this.performance
     const beat = this.position
     this.project = next
     const song = next.song
@@ -338,14 +368,17 @@ export class Engine {
       if (old.song.bpm !== song.bpm) this.epoch = this.context.currentTime - beat * secondsPerBeat(song)
       if (!this.playing) this.pausedBeat = mod(beat, loopBeats(song))
       this.audio.change(song)
-      if (this.playing)
-        for (const id of trackIds) {
-          if (needsNewNotes(old.song, song, id)) this.resetTrack(id, beat + 0.023 / secondsPerBeat(song))
+      if (this.playing) {
+        for (const id of this.sounding) if (!song.tracks[id]) this.clearBus(id, this.context.currentTime)
+        for (const id of trackIds(song)) {
+          if (needsNewNotes(old.song, song, id, before, this.performance))
+            this.resetTrack(id, beat + (0.023 + this.setup) / secondsPerBeat(song))
           else if (synthParams.some((p) => old.song.tracks[id][p] !== song.tracks[id][p])) {
             const controls = Object.fromEntries(synthParams.map((p) => [p, song.tracks[id][p] ?? 0.5]))
             this.generation[id]?.source?.port.postMessage(controls)
           }
         }
+      }
     }
     if (old.take !== next.take || voiceKey(old.song) !== voiceKey(song)) {
       const revision = ++this.voiceRevision

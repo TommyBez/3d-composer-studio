@@ -1,4 +1,16 @@
-import { audible, loopBeats, secondsPerBeat, type Song, type TrackId } from "../music/session.ts"
+import {
+  audible,
+  duckOf,
+  loopBeats,
+  roleOf,
+  secondsPerBeat,
+  trackIds,
+  type Role,
+  type Song,
+  type TrackId,
+} from "../music/session.ts"
+import { entry, type SynthSound } from "../music/catalog.ts"
+import { cutoffOf, places, timbreOf } from "./timbres.ts"
 
 function gain(ctx: BaseAudioContext, value: number) {
   const node = ctx.createGain()
@@ -130,23 +142,7 @@ function ensemble(input: AudioNode, output: AudioNode, id: TrackId) {
   return {
     set(song: Song, glide: Glide) {
       const channel = song.tracks[id]
-      const sound = channel.instrument
-      const amount =
-        sound === "organ"
-          ? 0
-          : sound === "saw"
-            ? 0.29
-            : sound === "house"
-              ? 0.32
-              : sound === "rhodes"
-                ? 0.36
-                : sound === "synth"
-                  ? 0.153
-                  : sound === "strings"
-                    ? 0.23
-                    : sound === "piano"
-                      ? 0.06
-                      : 0.14
+      const amount = timbreOf(channel.instrument).chorus
       const target = amount * (0.47 + 1.06 * (channel.motion ?? 0.5))
       if (target && !lfos.length) build()
       glide(wet.gain, target, 0.019)
@@ -161,7 +157,7 @@ function ensemble(input: AudioNode, output: AudioNode, id: TrackId) {
 
 // A dual-speed rotor modulates short delays and stereo position, with a
 // separate all-pass cascade so phaser and rotary speaker remain independent.
-function rotary(keys: AudioNode, output: AudioNode) {
+function rotary(keys: AudioNode, output: AudioNode, id: TrackId) {
   const ctx = keys.context
   const lfos: { node: OscillatorNode; hz: number }[] = []
   function lfo(hz: number, phase = 0) {
@@ -237,20 +233,25 @@ function rotary(keys: AudioNode, output: AudioNode) {
     horn = false
   return {
     set(song: Song, glide: Glide) {
-      if (song.phaser && !phaser) buildPhaser()
-      if (song.leslie && !horn) buildHorn()
-      phaser ||= song.phaser
-      horn ||= song.leslie
+      const timbre = song.tracks[id]
+      // The first chords always go through the cabinet. Behind them only other
+      // keyboards do: a string section would not spin with the organ.
+      const plugged = id === "harmony" || entry(timbre.instrument as SynthSound).family === "Keyboards"
+      const phasing = song.phaser && plugged
+      const turning = song.leslie && plugged
+      if (phasing && !phaser) buildPhaser()
+      if (turning && !horn) buildHorn()
+      phaser ||= phasing
+      horn ||= turning
       for (const { node, hz } of lfos) glide(node.frequency, periodic(hz, song), 0)
-      const timbre = song.tracks.harmony
-      const shape = song.phaser
+      const shape = phasing
         ? (timbre.instrument === "organ" ? 0.93 : 0.48) * (0.6 + 0.8 * (timbre.motion ?? 0.5))
         : 0
       glide(direct.gain, Math.max(0.064, 1 - shape), 0.018)
       glide(contour.gain, shape * 1.94, 0.018)
-      glide(clean.gain, song.leslie ? 0.27 : song.phaser ? 0.6 : 1, 0.018)
-      glide(phased.gain, song.phaser ? 0.5 : 0, 0.018)
-      glide(wet.gain, song.leslie ? 0.88 : 0, 0.018)
+      glide(clean.gain, turning ? 0.27 : phasing ? 0.6 : 1, 0.018)
+      glide(phased.gain, phasing ? 0.5 : 0, 0.018)
+      glide(wet.gain, turning ? 0.88 : 0, 0.018)
     },
     close() {
       for (const { node } of lfos) node.stop()
@@ -299,9 +300,46 @@ export function createEcho(ctx: BaseAudioContext, song: Song, output: AudioNode)
   }
 }
 
-export function duckDepth(s: Song) {
-  const strength = s.style === "House" || s.style === "Techno" ? 1.2 : s.style === "Disco" ? 0.94 : 0.48
-  return audible(s, "drums") ? strength * s.tracks.drums.volume : 0
+const playing = (s: Song, role: Role) => trackIds(s).filter((id) => roleOf(id) === role && audible(s, id))
+const loudest = (s: Song) => Math.max(0, ...playing(s, "drums").map((id) => s.tracks[id].volume))
+export const duckDepth = (s: Song) => duckOf(s) * loudest(s)
+// What a drums track adds to the common pump, next to the loudest one.
+export const kickShare = (s: Song, id: TrackId) => (audible(s, id) ? s.tracks[id].volume / loudest(s) : 1)
+
+// The kicks of all the drums tracks, scaled by the depth of the ducking. Two
+// on the same beat push as much as one: the shaper gives back whatever goes
+// beyond a full stroke, and is exactly zero up to there.
+export function createPump(ctx: BaseAudioContext, depth: number) {
+  const input = gain(ctx, 1)
+  const output = gain(ctx, depth)
+  const excess = ctx.createWaveShaper()
+  excess.curve = Float32Array.from({ length: 33 }, (_, i) => Math.max(0, 15 - i))
+  input.connect(output)
+  input
+    .connect(gain(ctx, 1 / 16))
+    .connect(excess)
+    .connect(output)
+  return { input, output }
+}
+
+// The typical power of each part in a finished mix, the whole band being one.
+// More players would push the bus compressor and the limiter ever harder: turn
+// the sum down instead, so that thirty tracks are as loud as eight and keep
+// their dynamics. Parts that share a beat add up a little more than noise does.
+const power: Record<Role, number> = {
+  bass: 0.48,
+  drums: 0.22,
+  harmony: 0.07,
+  lead: 0.07,
+  piano: 0.06,
+  vocal: 0.06,
+  arp: 0.025,
+  percussion: 0.015,
+}
+export function makeRoom(s: Song) {
+  const load = trackIds(s).reduce((sum, id) => sum + (audible(s, id) ? power[roleOf(id)] : 0), 0)
+  // The eight base tracks fill the room exactly, whatever their sum rounds to.
+  return load > 1.001 ? load ** -0.6 : 1
 }
 
 // The backing gives way to the voice in proportion to how loud it is meant to be.
@@ -310,10 +348,11 @@ export function voiceDepth(s: Song) {
 }
 
 export function sendLevels(s: Song, id: TrackId) {
-  const { reverb, delay } = s.tracks[id]
+  const { reverb, delay, instrument } = s.tracks[id]
+  const { studio, hall } = places[roleOf(id)]
   return {
-    studio: reverb * (id === "drums" ? 4.03 : id === "percussion" ? 1.46 : id === "bass" ? 1 : 1.09),
-    room: reverb * (id === "lead" ? 1.47 : id === "drums" ? 0.65 : id === "bass" ? 0.55 : 1.01),
+    studio: reverb * studio,
+    room: reverb * hall * (timbreOf(instrument).hall ?? 1),
     echo: delay,
     dry: 1,
   }
@@ -329,116 +368,51 @@ export function createStrip(
   sidechain: AudioNode,
   voice: AudioNode,
 ) {
+  const role = roleOf(id)
+  const place = places[role]
   const input = ctx.createGain()
   const filter = ctx.createBiquadFilter()
   filter.type = "lowpass"
   filter.Q.value = -0.25
   const source = gain(ctx, 1)
-  const horn = id === "harmony" ? rotary(input, source) : undefined
+  const horn = role === "harmony" ? rotary(input, source, id) : undefined
   if (!horn) input.connect(source)
-  const chorus = ["harmony", "lead", "piano", "arp"].includes(id) ? ensemble(source, filter, id) : undefined
+  const chorus = place.wide ? ensemble(source, filter, id) : undefined
   if (!chorus) source.connect(filter)
   const lowCut = ctx.createBiquadFilter()
   lowCut.type = "highpass"
   const body = ctx.createBiquadFilter()
   body.type = "peaking"
-  body.frequency.value = id === "drums" ? 1350 : id === "bass" ? 330 : id === "lead" ? 670 : 555
-  body.Q.value = id === "drums" ? 1.5 : 0.85
+  body.frequency.value = place.body.hz
+  body.Q.value = place.body.q
   const presence = ctx.createBiquadFilter()
   presence.type = "highshelf"
-  presence.frequency.value = id === "piano" ? 3300 : 3800
+  presence.frequency.value = place.shelf
   const volume = gain(ctx, 0)
   const pan = ctx.createStereoPanner()
   const duck = gain(ctx, 1)
-  const amount =
-    id === "bass" ? 0.29 : id === "harmony" ? 0.18 : id === "piano" ? 0.063 : id === "arp" ? 0.11 : 0
-  if (amount) sidechain.connect(gain(ctx, amount)).connect(duck.gain)
-  // Tracks in the register of the words step back the most, the rhythm never.
-  const room = id === "lead" ? 0.3 : ["harmony", "piano", "arp"].includes(id) ? 0.24 : 0
-  if (room) voice.connect(gain(ctx, room)).connect(duck.gain)
+  const taps = [
+    { from: sidechain, tap: gain(ctx, place.kick) },
+    { from: voice, tap: gain(ctx, place.voice) },
+  ].filter(({ tap }) => tap.gain.value)
+  for (const { from, tap } of taps) from.connect(tap).connect(duck.gain)
   filter.connect(lowCut).connect(body).connect(presence).connect(volume).connect(duck).connect(pan)
   const control = controls()
   function set(s: Song, at: number, immediate = false) {
     const glide = control(at, immediate)
     const channel = s.tracks[id]
     const setValue = (param: AudioParam, target: number) => glide(param, target, 0.012)
-    const balance = {
-      harmony: 0.765,
-      piano: 0.944,
-      bass: 0.969,
-      drums: 0.918,
-      lead: 0.944,
-      arp: 0.849,
-      percussion: 1.04,
-      vocal: 1,
-    }
-    // Match perceived solo levels so a change of patch keeps the line
-    // in front of the keyboards. A chord normally sounds 3–4 notes.
-    const patch = channel.instrument
+    const { instrument } = channel
+    const { trim, presence: shine = place.presence } = timbreOf(instrument)
     // A solo piano needs the left hand. Carve out space only when
     // a real bass part is active, including when a channel is soloed.
-    const hasBass = audible(s, "bass")
-    const keys = patch === "piano" || patch === "rhodes"
-    const cutoff =
-      id === "bass" || id === "drums"
-        ? 28
-        : id === "percussion"
-          ? 460
-          : keys
-            ? hasBass
-              ? 116
-              : 43
-            : id === "piano"
-              ? hasBass
-                ? 221
-                : 121
-              : id === "harmony"
-                ? hasBass
-                  ? 163
-                  : 69
-                : 95
-    setValue(lowCut.frequency, cutoff)
-    const trim =
-      id === "lead"
-        ? patch === "synth"
-          ? 1.83
-          : patch === "piano"
-            ? 1.55
-            : patch === "bell"
-              ? 1.96
-              : patch === "rhodes"
-                ? 1.23
-                : patch === "pluck"
-                  ? 1.13
-                  : 1
-        : (id === "harmony" || id === "piano") && patch === "synth"
-          ? 1.23
-          : patch === "piano"
-            ? 0.88
-            : patch === "organ" && id === "harmony" && s.phaser
-              ? 0.87
-              : 1
-    setValue(volume.gain, audible(s, id) ? channel.volume * balance[id] * trim : 0)
+    setValue(lowCut.frequency, cutoffOf(role, instrument, playing(s, "bass").length > 0))
+    // The phaser brings the organ forward.
+    const level = instrument === "organ" && role === "harmony" && s.phaser ? 0.87 : (trim?.[role] ?? 1)
+    setValue(volume.gain, audible(s, id) ? channel.volume * place.level * level : 0)
     setValue(pan.pan, channel.pan)
-    const bright = channel.instrument === "house"
-    setValue(
-      body.gain,
-      id === "lead" ? -1.6 : id === "harmony" ? -2.15 : id === "bass" ? -0.63 : id === "drums" ? 1.52 : 0,
-    )
-    setValue(
-      presence.gain,
-      bright
-        ? 7.75
-        : id === "drums"
-          ? -0.7
-          : patch === "rhodes"
-            ? 3.9
-            : patch === "piano"
-              ? 3.2
-              : id === "lead"
-                ? 1.5
-                : 0,
-    )
+    setValue(body.gain, place.body.db)
+    setValue(presence.gain, shine)
     setValue(filter.frequency, Math.min(ctx.sampleRate * 0.46, 260 * 2 ** (channel.tone * 7.35)))
     // Modulated paths fade in even on a new graph.
     const fade = control(at, false)
@@ -454,6 +428,8 @@ export function createStrip(
       horn?.close()
       chorus?.close()
       input.disconnect()
+      pan.disconnect()
+      for (const { from, tap } of taps) from.disconnect(tap)
     },
   }
 }
@@ -464,7 +440,7 @@ export function createMixer(
   song: Song,
   fail: (msg: string) => void,
 ) {
-  const sum = gain(ctx, 1)
+  const sum = gain(ctx, makeRoom(song))
   const master = gain(ctx, 0)
   const ceiling = new AudioWorkletNode(ctx, "composer-master", {
     numberOfInputs: 1,
@@ -481,18 +457,20 @@ export function createMixer(
   const studio = createRoom(ctx, true)
   studio.output.connect(sum)
   const echo = createEcho(ctx, song, sum)
-  const sidechain = gain(ctx, 0)
+  const pump = createPump(ctx, duckDepth(song))
   const voice = gain(ctx, 0)
   const control = controls()
 
   function channel(id: TrackId) {
-    const strip = createStrip(ctx, id, song, sidechain, voice)
+    const strip = createStrip(ctx, id, song, pump.output, voice)
     const send = controls()
     const levels = { studio: gain(ctx, 0), room: gain(ctx, 0), echo: gain(ctx, 0) }
     strip.output.connect(sum)
     strip.output.connect(levels.studio).connect(studio.input)
     strip.output.connect(levels.room).connect(room.input)
     strip.output.connect(levels.echo).connect(echo.input)
+    const kick = roleOf(id) === "drums" ? gain(ctx, 0) : undefined
+    kick?.connect(pump.input)
     function set(s: Song, at: number, immediate = false) {
       strip.set(s, at, immediate)
       const glide = send(at, immediate)
@@ -500,9 +478,15 @@ export function createMixer(
       glide(levels.studio.gain, next.studio, 0.012)
       glide(levels.room.gain, next.room, 0.012)
       glide(levels.echo.gain, next.echo, 0.012)
+      if (kick) glide(kick.gain, kickShare(s, id), 0.009)
     }
     set(song, ctx.currentTime, true)
-    return { input: strip.input, set, close: strip.close }
+    function close() {
+      strip.close()
+      kick?.disconnect()
+      for (const level of Object.values(levels)) level.disconnect()
+    }
+    return { input: strip.input, kick, set, close }
   }
   // Tracks that have never sounded cost nothing on the audio thread.
   const channels = new Map<TrackId, ReturnType<typeof channel>>()
@@ -510,16 +494,24 @@ export function createMixer(
   function set(next: Song, at: number, immediate = false) {
     song = next
     const glide = control(at, immediate)
-    glide(sidechain.gain, duckDepth(next), 0.009)
+    glide(sum.gain, makeRoom(next), 0.03)
+    glide(pump.output.gain, duckDepth(next), 0.009)
     glide(voice.gain, voiceDepth(next), 0.03)
     glide(master.gain, next.volume, 0.012)
     echo.set(next, glide)
-    for (const strip of channels.values()) strip.set(next, at, immediate)
+    for (const [id, strip] of channels) {
+      if (next.tracks[id]) strip.set(next, at, immediate)
+      else {
+        // Forget it now, so that a track of the same name starts afresh, and
+        // take it apart once its last notes have faded.
+        channels.delete(id)
+        setTimeout(strip.close, 250)
+      }
+    }
   }
   set(song, ctx.currentTime, true)
   return {
     output: ceiling,
-    sidechain,
     voice,
     strip(id: TrackId) {
       let strip = channels.get(id)

@@ -5,6 +5,7 @@ const scores = {
   Vespers: [
     [
       "bpm 116",
+      "style Disco",
       "chords Am9 Dm9 G13 Cmaj9",
       "sound harmony rhodes",
       "figure harmony ..x...x...x...x. ..x...x...x..x.. ..x...x...x...x. ..x...x..x..x...",
@@ -22,6 +23,7 @@ const scores = {
       "rhythm snare 4@115 7@42 12@118 | 4@115 9@40 12@118 15@52",
       "rhythm hat 0@92 2@58 4@88 6@60 8@92 10@58 12@88 14@62 | 0@92 2@58 4@88 6@60 8@92 10@58 12@88 14@68",
       "rhythm open 2@80 10@76 | 2@80 10@84",
+      "rhythm crash 1| 0@42",
     ],
     [
       "sound lead synth",
@@ -42,6 +44,7 @@ const scores = {
   Nocturne: [
     [
       "bpm 92",
+      "style Disco",
       "chords Fm9 Dbmaj9 Bbm9 C7b9 Fm9 Abmaj7 Gm7b5 C7alt",
       "sound piano piano",
       "touch piano 30",
@@ -65,6 +68,7 @@ const scores = {
       "rhythm kick 0@78 8@65 10@55 | 0@75 6@50 11@68",
       "rhythm snare 4@75 7@28 12@72 15@25 | 4@74 9@30 12@76 14@28",
       "rhythm hat 0@60 2@38 4@58 6@35 8@62 10@38 12@56 14@40 | 0@58 2@35 4@60 6@38 8@55 10@40 12@62 14@36",
+      "rhythm crash 1| 0@42",
     ],
     [
       "sound lead flute",

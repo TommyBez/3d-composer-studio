@@ -18,7 +18,7 @@ export function gatewayBody(request: string, state: string) {
       { role: "system", content: instructions },
       { role: "user", content: userMessage(request, state) },
     ],
-    max_tokens: 2048,
+    max_tokens: 16384,
     reasoning_effort: "minimal",
     response_format: {
       type: "json_schema",
@@ -60,16 +60,28 @@ export async function gateway(
   return response.json()
 }
 
+function readCommands(content: string) {
+  try {
+    return parseCommands(JSON.parse(content).edits)
+  } catch {
+    throw new GatewayError(502, "The model gave an answer that cannot be read as music. Try again.")
+  }
+}
+
 // Only server-generated text messages may be sent. There is deliberately no
 // pass-through payload, file reference, audio or executable tool.
 export async function cloudCompose(key: string, request: string, state: string, signal?: AbortSignal) {
   const start = performance.now()
   const reply = await gateway(key, "/v1/chat/completions", gatewayBody(request, state), signal)
   const choice = reply.choices?.[0]
-  if (choice?.finish_reason !== "stop" || typeof choice.message?.content !== "string") {
-    throw new GatewayError(502, "The model did not complete its response. Try a shorter request.")
-  }
-  const edits = parseCommands(JSON.parse(choice.message.content).edits)
+  if (choice?.finish_reason === "length")
+    throw new GatewayError(
+      502,
+      "The piece was too long for one answer. Ask for fewer bars or instruments, then add the rest.",
+    )
+  if (choice?.finish_reason !== "stop" || typeof choice.message?.content !== "string")
+    throw new GatewayError(502, "The model did not complete its response. Try again.")
+  const edits = readCommands(choice.message.content)
   return {
     edits,
     model: reply.model ?? model,

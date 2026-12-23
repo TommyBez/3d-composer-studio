@@ -1,6 +1,6 @@
 # 3D Composer Studio
 
-A music studio for composing by voice, humming a part and changing the sound while the loop keeps playing. Eight tracks share one score across the mixer, the 3D projection and the exports.
+A music studio for composing by voice, humming a part and changing the sound while the loop keeps playing. Up to 32 tracks, played by 142 synthesized instruments, share one score across the mixer, the 3D projection and the exports.
 
 **To listen right away**, open the studio and use the **3D Composer Studio → Example songs** menu. You can edit the three examples without a microphone or keys.
 
@@ -27,6 +27,10 @@ Both servers listen on the local interface. Browser storage is separate for each
 
 In **Mixer**, open a track by its name. The speaker next to the instrument plays an excerpt while the song is stopped, even on a channel that is turned off. **S** isolates a track during playback. **Notes** lets you add or remove events, choose their length and set the accents.
 
+**Add instrument** opens the catalog, from keyboards, guitars and orchestra to synthesizers, drum kits and percussion from many traditions. Each choice becomes a new track, even when another track already has the same part.
+
+**Style preset** offers 79 starting points, from House and Drill to Bebop, Samba and Baroque. A preset decides how the automatic parts play. It never touches notes you or the composer have written, and new songs start on **Free**, with no style at all. **Add the band** also brings in the usual instruments of the preset.
+
 In **Synthesis**, **Attack** sets how quickly the note emerges, **Release** decides how much remains after it is let go, and **Touch** changes the energy and color of the attack. **Motion** acts differently on each instrument, for example on the flute's vibrato, the beating of the strings or the variability of the hits. Synthesis changes are heard from the next attack. The reset button returns the four controls to the center.
 
 ## Composing with words and singing
@@ -35,12 +39,16 @@ Voice commands and written requests use cloud models chosen by the server. Set `
 
 While the microphone listens for commands, each phrase it picks up is sent as audio while you speak, to be transcribed, and its language is detected automatically. The composer then receives the text and a description of the score, including any indication of detected singing. Recorded takes, imported files and video stay on the machine.
 
+The microphone is opened without the browser's call processing, which can make the music sound muffled while it is on. The studio removes its own playback from the microphone signal instead. If a Bluetooth headset is connected, the studio prefers a built-in microphone, because using the headset's microphone lowers the quality of what you hear in it.
+
 With a composer ready, try these requests one at a time in an empty song.
 
 1. “Four bars of disco at 122 BPM, two of D minor seventh, then F major seventh and G major. Play them with an organ.”
 2. “Add a syncopated electric bass and tambourine. Leave room for the piano.”
 3. “I'd like a house piano that hits the offbeats harder. Keep the chords.”
 4. “Keep the same notes and shorten the piano's release.”
+
+The composer is not tied to the presets. It can write every note, drum stroke, chord and rhythm by itself, add and remove instruments, and use a preset only when you ask for a genre and it helps.
 
 **Activity** shows the text, the returned instructions, the context, any rejected changes and the costs reported by the gateway. Each response depends on the model and the current score. If something fails, you can carry on with the manual controls.
 
@@ -58,7 +66,7 @@ With a composer ready, try these requests one at a time in an empty song.
 
 The studio saves the latest project in IndexedDB. From **Export** you can download a `.composer` project with any recording, a 24-bit 44.1 kHz stereo WAV, a multitrack MIDI file or a 1080p video of one loop. MIDI keeps the notes and dynamics. To get back the same sounds, effects and any vocals, use the project or the WAV.
 
-The current music format covers one to eight bars in 4/4, one chord per bar and 55–200 BPM. The projection uses WebGL 2 and has a 2D fallback view. Video encoding requires WebCodecs with H.264/AAC or VP9/Opus.
+The current music format covers 1 to 32 bars in 4/4, one chord per bar and 55–200 BPM. The projection uses WebGL 2 and has a 2D fallback view. Video encoding requires WebCodecs with H.264/AAC or VP9/Opus.
 
 ## Development and tests
 

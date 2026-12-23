@@ -1,119 +1,158 @@
+import { entry, type SynthSound } from "./catalog.ts"
+import {
+  drumLanes,
+  inOrder,
+  laneHit,
+  lanesOf,
+  maxNotes,
+  readLane,
+  readNotes,
+  readPattern,
+  writeLane,
+  writeNotes,
+  writePattern,
+} from "./notation.ts"
 import { arrangeTrack } from "./score.ts"
 import {
+  addTrack,
   changeKey,
+  duckOf,
+  feelOf,
+  feels,
   instruments,
+  isExtra,
   isPitched,
+  isTrackId,
   loopBeats,
+  maxBars,
+  removeTrack,
+  roleOf,
+  session,
   setTrack,
+  styleInfo,
   styles,
+  swingsOf,
   synthesis,
   synthParams,
   trackIds,
+  trackName,
   tracks,
   validFigure,
   type Channel,
+  type ExtraId,
+  type Feel,
   type Instrument,
   type Note,
-  type PianoPattern,
+  type PlayedRole,
   type Song,
   type Style,
   type TrackId,
 } from "./session.ts"
 import { clamp, keyName, parseChord, plural } from "./theory.ts"
 
+// What a request, its answer and the description of the song may weigh.
+export const limits = { prompt: 2000, state: 48000, described: 40000, edits: 160, edit: 6000 }
+
 const pct = (value: number) => clamp(value, 0, 100) / 100
-const number = (arg: string) => (/^-?\d{1,3}$/.test(arg) ? Number(arg) : NaN)
+const percent = (n: number) => Math.round(n * 100)
+const number = (arg = "") => (/^-?\d{1,3}$/.test(arg) ? Number(arg) : NaN)
+const isPercussion = (id: TrackId) => roleOf(id) === "drums" || roleOf(id) === "percussion"
+const isKeyboard = (id: TrackId) => roleOf(id) === "piano" || roleOf(id) === "harmony"
+const isWritten = (c: Channel) => !!(c.notes || c.figure || c.pattern)
 
-function withVelocity(token: string, defaultLevel: number) {
-  const [field, level, ...extra] = token.split("@")
-  if (extra.length) return
-  const velocity = level === undefined ? defaultLevel : number(level) / 127
-  if (velocity > 0 && velocity <= 1) return { field, velocity }
+// A preset brings its feel. The tempo, the instruments and whatever has been
+// written stay as they are.
+export function applyStyle(song: Song, style: Style): Song {
+  const { swing } = styleInfo[style]
+  return { ...song, style, swing, swings: undefined, feel: undefined, duck: undefined }
 }
 
-function noteSequence(args: string[], beats: number, id: TrackId): Note[] {
-  const part: Note[] = []
-  if (args.length > 64) return []
-  for (const token of args) {
-    const value = withVelocity(token, 0.84)
-    if (!value) return []
-    const fields = value.field.split(":")
-    if (fields.length !== 3) return []
-    const [start, midi, duration] = fields.map(number)
-    if (!(start >= 0 && start < beats * 4 && midi >= 21 && midi <= 108 && duration > 0)) return []
-    part.push({
-      at: start / 4,
-      pitch: id === "bass" ? clamp(midi, 24, 57) : midi,
-      length: Math.min(duration / 4, beats - start / 4),
-      velocity: value.velocity,
-    })
-  }
-  if (!part.length) return part
-  const phraseBeats = Math.ceil(Math.max(...part.map((n) => n.at + n.length)) / 4) * 4
-  const repeated = [...part]
-  for (let offset = phraseBeats; offset < beats; offset += phraseBeats) {
-    for (const n of part) {
-      if (n.at + offset >= beats) continue
-      repeated.push({ ...n, at: n.at + offset, length: Math.min(n.length, beats - n.at - offset) })
-    }
-  }
-  return repeated.sort((a, b) => a.at - b.at)
+// Drop an added track, or bring one of the first eight back to how it started.
+// Settings left behind would bend the next part written there, unseen.
+export function dropTrack(song: Song, id: TrackId): Song {
+  if (isExtra(id)) return removeTrack(song, id)
+  if (id === "vocal") return setTrack(song, id, { enabled: false })
+  return { ...song, tracks: { ...song.tracks, [id]: session().tracks[id] } }
 }
 
-// Absolute attacks inside each written bar. The duration and velocity
-// belong to a gesture, so later key and chord changes revoice it intact.
-function comping(tokens: string[]): PianoPattern | undefined {
-  const strokes: PianoPattern["strokes"] = []
-  let bar = 0,
-    previous = -1
-  for (const token of tokens) {
-    if (token === "|") {
-      if (previous < 0 || ++bar >= 8) return
-      previous = -1
-      continue
-    }
-    const value = withVelocity(token, 0.8)
-    if (!value) return
-    const [position, duration = "2", ...rest] = value.field.split(":")
-    const step = number(position),
-      length = number(duration)
-    if (rest.length || !(step > previous && step < 16 && length > 0 && length <= 16)) return
-    const at = 4 * bar + step / 4
-    const last = strokes.at(-1)
-    if (last) last.length = Math.min(last.length, (at - last.at) * 0.97)
-    strokes.push({ at, length: Math.min(length, 16 - step) * 0.24, velocity: value.velocity })
-    previous = step
-  }
-  if (previous >= 0) return { period: 4 * (bar + 1), strokes }
+// The hits of a hand percussion move to the matching ones of the next.
+export function changeSound(song: Song, id: TrackId, instrument: Instrument): Partial<Channel> {
+  const { notes, instrument: old } = song.tracks[id]
+  if (!notes || roleOf(id) !== "percussion") return { instrument }
+  const [from, to] = [old, instrument].map((sound) => [...lanesOf(sound).values()])
+  const moved = (hit: number) => to[Math.max(0, from.indexOf(hit)) % to.length]
+  return { instrument, notes: notes.map((n) => ({ ...n, pitch: moved(n.pitch) })) }
 }
 
-const drums: Record<string, number> = { kick: 36, snare: 38, hat: 42, open: 46, tom: 41, rim: 37, crash: 49 }
-function beatPattern(song: Song, lane: string, tokens: string[]) {
-  const pitch = drums[lane]
-  const bars = [new Map<number, number>()]
-  for (const token of tokens) {
-    const bar = bars.at(-1)!
-    if (token === "|") {
-      if (bars.length >= 8 || !bar.size) return
-      bars.push(new Map())
-      continue
+// The other edits of an answer depend on this one: apply all of them or none.
+class Blocking extends Error {}
+function anotherTrack(song: Song, role: PlayedRole, id?: ExtraId) {
+  try {
+    return addTrack(song, role, {}, id)
+  } catch (error) {
+    throw new Blocking((error as Error).message)
+  }
+}
+const chord = (symbol: string) => {
+  const parsed = parseChord(symbol)
+  if (!parsed) throw new Blocking("Unrecognized chord · " + symbol.slice(0, 20))
+  return parsed.name
+}
+
+const switchedOn = (channel: Channel) => ({ enabled: true, volume: channel.volume || 0.7 })
+
+const isAutomatic = (channel: Channel) => channel.enabled && !isWritten(channel)
+type Player = (typeof styleInfo)[Style]["band"][number]
+const plays = (song: Song, id: TrackId, [role, sound]: Player) =>
+  roleOf(id) === role && song.tracks[id].instrument === sound && song.tracks[id].enabled
+
+// The tracks that are the band of a preset, the largest one. It is still the
+// same band if one of its players was turned off or given another instrument.
+function currentBand(song: Song) {
+  let largest: TrackId[] = []
+  for (const style of styles) {
+    const found: TrackId[] = []
+    for (const player of styleInfo[style].band) {
+      const id = trackIds(song).find((id) => !found.includes(id) && plays(song, id, player))
+      if (id) found.push(id)
     }
-    const value = withVelocity(token, pitch === 42 ? 0.64 : 0.93)
-    if (!value) return
-    const step = number(value.field)
-    if (!(step >= 0 && step < 16) || bar.has(step)) return
-    bar.set(step, value.velocity)
+    const { length } = styleInfo[style].band
+    if (found.length >= (length > 4 ? length - 1 : length) && found.length > largest.length) largest = found
   }
-  if (!bars.at(-1)!.size) return
-  const notes = arrangeTrack(song, "drums").filter(
-    (n) => n.pitch !== pitch && !(pitch === 42 && n.pitch === 46),
-  )
-  for (let step = 0; step < loopBeats(song) * 4; step++) {
-    const velocity = bars[Math.floor(step / 16) % bars.length].get(step % 16)
-    if (!velocity) continue
-    notes.push({ at: step / 4, pitch, length: pitch === 46 ? 0.46 : pitch === 49 ? 1.5 : 0.24, velocity })
+  return largest
+}
+
+// The players of the preset join the song without replacing an instrument that
+// somebody chose: each one takes a track that already plays that sound, or one
+// that is off and unwritten, or a new one. Only a previous band makes room for
+// the next, or trying two presets would pile up two bands. Its written parts
+// stay.
+export function playBand(song: Song) {
+  const { band } = styleInfo[song.style]
+  const leaving = new Set(currentBand(song).filter((id) => isAutomatic(song.tracks[id])))
+  for (const player of band) {
+    const stays = [...leaving].find((id) => plays(song, id, player))
+    if (stays) leaving.delete(stays)
   }
-  return notes.sort((a, b) => a.at - b.at)
+  for (const id of leaving) song = dropTrack(song, id)
+  const busy = new Set<TrackId>()
+  for (const player of band) {
+    const [role, sound] = player
+    const others = trackIds(song).filter((id) => roleOf(id) === role && !busy.has(id))
+    let id =
+      others.find((id) => plays(song, id, player)) ??
+      others.find((id) => !song.tracks[id].enabled && !isWritten(song.tracks[id]))
+    if (!id) ({ song, id } = anotherTrack(song, role))
+    busy.add(id)
+    if (isWritten(song.tracks[id])) continue
+    song = setTrack(song, id, { instrument: sound, ...switchedOn(song.tracks[id]) })
+    // Two different bass lines would collide, so the second doubles the first.
+    if (role === "bass") {
+      const first = trackIds(song).find((id) => roleOf(id) === role && isAutomatic(song.tracks[id]))!
+      song = setTrack(song, id, { variant: song.tracks[first].variant })
+    }
+  }
+  return song
 }
 
 const params = {
@@ -129,18 +168,19 @@ export type CaptureTarget = (typeof targets)[number]
 const controls = ["play", "pause", "rewind", "undo", "redo", "stopListening"] as const
 export type Control = (typeof controls)[number]
 const arity = new Map<string, number>([
-  ...["unsolo", ...controls].map((op) => [op, 0] as const),
+  ...["unsolo", "band", ...controls].map((op) => [op, 0] as const),
   ...[
     "on",
     "off",
+    "remove",
     "solo",
     "up",
     "down",
     "vary",
     "bpm",
-    "style",
     "master",
-    "swing",
+    "feel",
+    "duck",
     "leslie",
     "phaser",
     "key",
@@ -149,6 +189,14 @@ const arity = new Map<string, number>([
   ].map((op) => [op, 1] as const),
   ...["sound", ...Object.keys(params)].map((op) => [op, 2] as const),
 ])
+// These write a part, and give an added track its first sound.
+const writing = ["notes", "add", "figure", "rhythm"]
+const starting = ["sound", "on", ...writing]
+const plain = (name: string) =>
+  name
+    .toLowerCase()
+    .replaceAll("&", "and")
+    .replace(/[^a-z]/g, "")
 
 export interface Changes {
   control?: Control
@@ -156,6 +204,10 @@ export interface Changes {
   hum?: Exclude<CaptureTarget, "vocal">
   accepted: string[]
   rejected: string[]
+  // Why the first rejected edit could not be read, and whether the others
+  // depend on it.
+  problem?: string
+  blocked: boolean
   song: Song
   labels: string[]
   last?: TrackId
@@ -169,11 +221,16 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
   let last: TrackId | undefined,
     needsVoice = false
   let chordEdit = false,
-    harmonyMuted = false
+    harmonyMuted = false,
+    beat = false
   let control: Control | undefined, capture: CaptureTarget | undefined, hum: Changes["hum"]
+  let problem: string | undefined,
+    blocked = false
   const accepted: string[] = []
   const rejected: string[] = []
   const labels = new Set<string>()
+  const unread = new Set<TrackId>()
+  const removed = new Set<TrackId>()
   const add = (id: TrackId, patch: Partial<Channel>, label: string) => {
     if (id === "vocal" && patch.enabled && !hasVoice) {
       needsVoice = true
@@ -183,6 +240,59 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
     last = id
     labels.add(label)
   }
+  const change = (patch: Partial<Song>, label: string) => {
+    song = { ...song, ...patch }
+    labels.add(label)
+  }
+  // What the track is playing, as notes. An automatic part counts only if it
+  // was there before this answer: a new part starts from silence.
+  function playing(id: TrackId): Note[] {
+    const channel = song.tracks[id]
+    if (channel.notes) return channel.notes
+    const known = Object.hasOwn(original.tracks, id) && original.tracks[id].enabled && !removed.has(id)
+    return isWritten(channel) || known ? arrangeTrack(song, id) : []
+  }
+  function write(id: TrackId, notes: Note[], label: string) {
+    if (notes.length > maxNotes) throw new Error(`A track can hold up to ${maxNotes} notes`)
+    add(id, { enabled: true, notes }, label)
+    if (isPercussion(id) && notes.length) beat = true
+  }
+  function rhythm(name: string, args: string[]) {
+    const id = drumLanes.has(name) ? "drums" : (name as TrackId)
+    const bars = song.progression.length
+    const { instrument } = song.tracks[id]
+    if (isKeyboard(id)) {
+      const pattern = readPattern(args, bars)
+      add(id, { enabled: true, pattern }, trackName(id) + " · " + plural(pattern.strokes.length, "chord"))
+      return
+    }
+    if (!isPercussion(id)) throw new Error("A rhythm needs chords, drums or percussion")
+    const [lane, ...rest] = id === name ? args : [name, ...args]
+    let hit = laneHit(instrument, lane)
+    let tokens = rest
+    // An instrument with a single sound does not need its name.
+    if (hit === undefined && lanesOf(instrument).size === 1) {
+      hit = laneHit(instrument, "1")
+      tokens = args
+    }
+    if (hit === undefined) throw new Error("Unknown lane · " + lane.slice(0, 20))
+    if (!tokens.length) throw new Error("There are no hits")
+    const others = playing(id).filter((n) => n.pitch !== hit && !(hit === 42 && n.pitch === 46))
+    const notes = tokens.join() === "off" ? [] : readLane(tokens, bars, hit)
+    write(id, inOrder([...others, ...notes]), trackName(id) + " · " + lane)
+  }
+  function clear(id: TrackId, first: string, second = first) {
+    if (id === "vocal") throw new Error("A recorded voice has no written notes")
+    const label = trackName(id) + " · Cleared"
+    if (!first) return add(id, { notes: [] }, label)
+    const [from, to] = [number(first) - 1, number(second)].map((bar) => bar * 4)
+    if (!(from >= 0 && to > from && to <= loopBeats(song)))
+      throw new Error("Invalid bars · " + first + " " + second)
+    const notes = playing(id)
+      .filter((n) => n.at < from || n.at >= to)
+      .map((n) => (n.at < from && n.at + n.length > from ? { ...n, length: from - n.at } : n))
+    add(id, { notes }, label)
+  }
   function apply(edit: string) {
     const args = edit.trim().split(/\s+/)
     const [op, name, value, ...more] = args
@@ -191,77 +301,94 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
     if (controls.includes(edit as Control)) control = edit as Control
     else if (op === "record" && targets.includes(name as CaptureTarget)) capture = name as CaptureTarget
     else if (op === "hum" && (name === "lead" || name === "bass" || name === "piano")) hum = name
-    else if (op === "style" && styles.includes(name as Style)) {
-      song = { ...song, style: name as Style }
-      labels.add(name)
+    else if (op === "style") {
+      const style = styles.find((style) => plain(style) === plain(args.slice(1).join(" ")))
+      if (!style) throw new Error("Unknown style · " + args.slice(1).join(" ").slice(0, 20))
+      song = applyStyle(song, style)
+      labels.add(style === "Free" ? "No style" : style)
+    } else if (op === "band") {
+      song = playBand(song)
+      labels.add("Band · " + song.style)
     } else if (op === "bpm" && Number.isFinite(n)) {
-      song = { ...song, bpm: clamp(n, 55, 200) }
-      labels.add(song.bpm + " BPM")
+      const bpm = clamp(n, 55, 200)
+      change({ bpm }, bpm + " BPM")
     } else if (op === "master" && Number.isFinite(n)) {
-      song = { ...song, volume: pct(n) }
-      labels.add("Volume " + Math.round(song.volume * 100) + "%")
-    } else if (op === "swing" && Number.isFinite(n)) {
-      song = { ...song, swing: pct(n) }
-      labels.add("Swing " + Math.round(song.swing * 100) + "%")
-    } else if (op === "key" && name && parseChord(name)) {
-      song = changeKey(song, name)
+      change({ volume: pct(n) }, "Volume " + percent(pct(n)) + "%")
+    } else if (op === "swing" && Number.isFinite(n) && !more.length) {
+      if (value && value !== "8" && value !== "16") return false
+      change(
+        { swing: pct(n), ...(value && { swings: value === "8" ? 8 : 16 }) },
+        "Swing " + percent(pct(n)) + "%",
+      )
+    } else if (op === "feel" && feels.includes(name as Feel)) {
+      change({ feel: name as Feel }, "Feel " + name)
+    } else if (op === "duck" && Number.isFinite(n)) {
+      change({ duck: pct(n) * 1.2 }, "Duck " + percent(pct(n)) + "%")
+    } else if (op === "key" && name) {
+      song = changeKey(song, chord(name))
       labels.add("Key " + keyName(song.progression[0]))
     } else if (op === "chords" && name) {
-      const chords = [name, ...(value ? [value] : []), ...more].map(parseChord)
-      if (chords.length > 8 || !chords.every((c) => c !== null)) return false
-      song = { ...song, progression: chords.map((c) => c.name) }
+      const progression = args
+        .slice(1)
+        .filter((symbol) => symbol !== "|")
+        .map(chord)
+      if (progression.length > maxBars) throw new Blocking(`A song can have up to ${maxBars} bars`)
+      if (!progression.length) return false
+      const { piano, harmony } = song.tracks
+      change({ progression }, progression.slice(0, 8).join(" · ") + (progression.length > 8 ? " …" : ""))
       chordEdit = true
-      last = song.tracks.piano.enabled && !song.tracks.harmony.enabled ? "piano" : "harmony"
-      labels.add(song.progression.join(" · "))
+      last = piano.enabled && !harmony.enabled ? "piano" : "harmony"
     } else if ((op === "leslie" || op === "phaser") && (name === "on" || name === "off")) {
-      song = { ...song, [op]: name === "on" }
-      labels.add((op === "leslie" ? "Leslie" : "Phaser") + (name === "off" ? " off" : ""))
-    } else if (op === "unsolo") {
-      for (const id of trackIds) if (song.tracks[id].solo) song = setTrack(song, id, { solo: false })
-      labels.add("Full mix")
-    } else if (op === "rhythm" && (name === "piano" || name === "harmony") && value) {
-      const pattern = comping([value, ...more])
-      if (!pattern) return false
-      add(
-        name,
-        { enabled: true, pattern },
-        tracks[name].name + " · " + plural(pattern.strokes.length, "chord"),
+      change(
+        { [op]: name === "on" },
+        (op === "leslie" ? "Leslie" : "Phaser") + (name === "off" ? " off" : ""),
       )
-    } else if (op === "rhythm" && Object.hasOwn(drums, name) && value) {
-      const notes = beatPattern(song, name, [value, ...more])
-      if (!notes) return false
-      add("drums", { enabled: true, notes }, "Drums · " + name)
-    } else if (trackIds.includes(name as TrackId)) {
-      const id = name as TrackId
-      const target = tracks[id]
+    } else if (op === "unsolo") {
+      for (const id of trackIds(song)) if (song.tracks[id].solo) song = setTrack(song, id, { solo: false })
+      labels.add("Full mix")
+    } else if (op === "rhythm" && value && drumLanes.has(name)) rhythm(name, [value, ...more])
+    else if (name && (starting.includes(op) || Object.hasOwn(song.tracks, name))) {
+      if (!isTrackId(name)) throw new Error("Unknown track · " + name.slice(0, 20))
+      const id = name
+      if (!Object.hasOwn(song.tracks, id))
+        ({ song } = anotherTrack(song, roleOf(id) as PlayedRole, id as ExtraId))
+      const title = trackName(id)
       const current = song.tracks[id]
       const amount = number(value)
       const before = song
       switch (op) {
         case "on":
-          add(id, { enabled: true, volume: current.volume || 0.7 }, target.name)
+          add(id, switchedOn(current), title)
           break
         case "off":
           if (id === "harmony") harmonyMuted = true
-          add(id, { enabled: false }, target.name + " off")
+          add(id, { enabled: false }, title + " off")
+          break
+        case "remove":
+          if (id === "harmony") harmonyMuted = true
+          song = dropTrack(song, id)
+          removed.add(id)
+          if (last === id) last = undefined
+          labels.add(title + " removed")
           break
         case "solo":
-          for (const other of trackIds)
+          for (const other of trackIds(song))
             if (song.tracks[other].solo) song = setTrack(song, other, { solo: false })
-          add(id, { enabled: true, solo: true }, target.name + " · Solo")
+          add(id, { enabled: true, solo: true }, title + " · Solo")
           break
-        case "sound":
-          if (target.sounds.includes(value as Instrument)) {
-            const instrument = value as Instrument
-            add(id, { instrument, enabled: true, volume: current.volume || 0.7 }, instruments[instrument])
-          }
+        case "sound": {
+          const instrument = value as Instrument
+          if (!tracks[roleOf(id)].sounds.includes(instrument))
+            throw new Error("Unavailable sound · " + value.slice(0, 20))
+          add(id, { ...changeSound(song, id, instrument), ...switchedOn(current) }, instruments[instrument])
           break
+        }
         case "vary":
           if (id !== "vocal")
             add(
               id,
               { variant: (current.variant + 1) % 12, enabled: true, notes: undefined },
-              target.name + " · Variation",
+              title + " · Variation",
             )
           break
         case "up":
@@ -270,25 +397,40 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
             add(
               id,
               { octave: clamp(current.octave + (op === "up" ? 1 : -1), -2, 2) },
-              target.name + " · " + (op === "up" ? "+1" : "−1") + " octave",
+              title + " · " + (op === "up" ? "+1" : "−1") + " octave",
             )
           break
         case "figure": {
-          if (!value || id === "drums" || id === "vocal") break
-          const bars = [value, ...more]
+          const bars = [value, ...more].filter((bar) => bar && bar !== "|")
           const figure = bars.join("")
-          if (bars.every((bar) => bar.length % 16 === 0) && validFigure(figure)) {
-            add(id, { enabled: true, figure }, target.name + " · New pattern")
-          }
+          if (roleOf(id) === "drums" || id === "vocal") throw new Error("A figure needs a melodic track")
+          if (!bars.every((bar) => bar.length % 16 === 0) || !validFigure(figure))
+            throw new Error("Invalid figure, each bar has 16 characters")
+          add(id, { enabled: true, figure }, title + " · New pattern")
+          if (isPercussion(id)) beat = true
           break
         }
-        case "notes": {
-          if (!value || !isPitched(id)) break
-          const notes = noteSequence([value, ...more], loopBeats(song), id)
-          if (notes.length)
-            add(id, { enabled: true, notes }, target.name + " · " + plural(notes.length, "note"))
+        case "notes":
+        case "add": {
+          if (id === "vocal") throw new Error("Notes need an instrument")
+          if (!value) throw new Error("There are no notes")
+          const notes = readNotes(
+            [value, ...more],
+            song.progression.length,
+            isPercussion(id) ? current.instrument : undefined,
+            op === "add" ? playing(id) : undefined,
+          )
+          write(id, notes, title + " · " + plural(notes.length, "note"))
           break
         }
+        case "rhythm":
+          if (!value) throw new Error("There are no attacks")
+          rhythm(id, [value, ...more])
+          break
+        case "clear":
+          if (more.length > 1) return false
+          clear(id, value, more[0])
+          break
         case "volume":
         case "reverb":
         case "tone":
@@ -302,7 +444,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
           add(
             id,
             { [op]: op === "pan" ? pct(amount) * 2 - 1 : pct(amount) },
-            params[op] + " · " + target.name + " " + Math.round(pct(amount) * 100) + "%",
+            params[op] + " · " + title + " " + percent(pct(amount)) + "%",
           )
           break
       }
@@ -311,104 +453,148 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
     return true
   }
   for (const [index, edit] of edits.entries()) {
-    if (index >= 24 || typeof edit !== "string" || edit.length > 950 || !apply(edit)) rejected.push(edit)
-    else accepted.push(edit)
+    const before = song
+    let done = false
+    try {
+      done = index < limits.edits && typeof edit === "string" && edit.length <= limits.edit && apply(edit)
+    } catch (error) {
+      problem ??= (error as Error).message
+      const [op, name] = edit.trim().split(/\s+/)
+      const id = drumLanes.has(name) ? "drums" : name
+      if (writing.includes(op) && isTrackId(id)) unread.add(id)
+      blocked ||= error instanceof Blocking
+    }
+    if (done) accepted.push(edit)
+    else {
+      song = before
+      rejected.push(edit)
+    }
   }
-  // A chord progression provides a default bed only if the arrangement
-  // has no keyboard. In particular, "chords" + "sound piano" is one part.
-  if (chordEdit && !song.tracks.harmony.enabled && !song.tracks.piano.enabled && !harmonyMuted) {
+  // Never start an automatic part when the model actually wrote one but the
+  // score reader could not represent it.
+  for (const id of unread) {
+    const was = Object.hasOwn(original.tracks, id) ? original.tracks[id] : undefined
+    if (!Object.hasOwn(song.tracks, id) || isWritten(song.tracks[id])) continue
+    if (was?.enabled && !removed.has(id)) continue
+    song = was && !removed.has(id) ? { ...song, tracks: { ...song.tracks, [id]: was } } : dropTrack(song, id)
+    if (last === id) last = undefined
+  }
+  if (unread.size && same(song, original)) {
+    song = original
+    labels.clear()
+  }
+  // A chord progression provides a default bed only if nobody plays it yet: no
+  // keyboard, and no part that the composer has written. An answer that writes
+  // a beat with its chords wants the length, not the bed.
+  const played = trackIds(song).some((id) => {
+    const channel = song.tracks[id]
+    return channel.enabled && isPitched(id) && (isKeyboard(id) || isWritten(channel))
+  })
+  if (chordEdit && !played && !beat && !harmonyMuted && !unread.size)
     song = setTrack(song, "harmony", { enabled: true, volume: song.tracks.harmony.volume || 0.66 })
+  return {
+    song,
+    labels: [...labels],
+    last,
+    needsVoice,
+    control,
+    capture,
+    hum,
+    accepted,
+    rejected,
+    problem,
+    blocked,
   }
-  return { song, labels: [...labels], last, needsVoice, control, capture, hum, accepted, rejected }
 }
+
+const same = ({ tracks: a, ...one }: Song, { tracks: b, ...two }: Song) =>
+  Object.keys({ ...one, ...two }).every(
+    (key) => one[key as keyof typeof one] === two[key as keyof typeof two],
+  ) && Object.keys({ ...a, ...b }).every((id) => a[id as TrackId] === b[id as TrackId])
 
 // Inspect individual edits for diagnostics, then validate their dependencies
-// before committing any change or starting playback.
-export function scoreError({ rejected }: Changes): string | undefined {
-  // A failed progression changes the available time range for every track.
-  // Never start an unrelated default pattern when the model actually wrote
-  // a part but the score reader couldn't represent it.
-  for (const edit of rejected) {
-    if (typeof edit !== "string") continue
-    const [op, ...fields] = edit.trim().split(/\s+/)
-    if (!["chords", "key", "notes", "figure", "rhythm"].includes(op)) continue
-    const bad = op === "chords" || op === "key" ? fields.find((s) => !parseChord(s)) : undefined
-    const error = bad ? "Unrecognized chord · " + bad.slice(0, 20) : "Invalid musical sequence"
-    return error
-  }
+// before committing any change or starting playback. A part that could not be
+// read leaves the others in place, unless there is nothing else.
+export function scoreError({ problem, blocked, labels }: Changes): string | undefined {
+  if (blocked || !labels.length) return problem
 }
 
-function describePattern({ period, strokes }: PianoPattern) {
-  const bars = Array.from({ length: period / 4 }, () => [] as string[])
-  for (const stroke of strokes.slice(0, 20)) {
-    const bar = Math.floor(stroke.at / 4)
-    bars[bar].push(
-      Math.min(15, Math.round((stroke.at % 4) * 4)) +
-        ":" +
-        Math.max(1, Math.round(stroke.length * 4)) +
-        "@" +
-        Math.round(stroke.velocity * 127),
+// The part of a track in the words of the composer, ready to be written again.
+function describePart(song: Song, id: TrackId) {
+  const { notes, figure, pattern, variant, instrument } = song.tracks[id]
+  const bars = song.progression.length
+  if (id === "vocal") return ""
+  if (figure) return "figure " + id + " " + figure.match(/.{16}/g)!.join(" ")
+  if (pattern) return "rhythm " + id + " " + writePattern(pattern, bars)
+  if (!notes) {
+    // The lanes that stay when only some of them are rewritten.
+    const hits = new Set(isPercussion(id) ? arrangeTrack(song, id).map((n) => n.pitch) : [])
+    const lanes = [...lanesOf(instrument)].filter(([, hit]) => hits.has(hit)).map(([name]) => name)
+    return (
+      `automatic part, ${song.style} preset, variation ${variant}` +
+      (lanes.length ? ", lanes: " + lanes.join(" ") : "")
     )
   }
-  return (
-    "rhythm/" +
-    bars.length +
-    " bars " +
-    bars.map((b) => b.join(" ")).join(" | ") +
-    (strokes.length > 20 ? " …" : "")
-  )
+  const sounding = notes.filter((n) => n.at < loopBeats(song))
+  if (!sounding.length) return "clear " + id
+  if (!isPercussion(id)) return "notes " + id + " " + writeNotes(sounding, bars)
+  return [...lanesOf(instrument)]
+    .map(([name, hit]) => [name, writeLane(sounding, bars, hit)])
+    .filter(([, hits]) => hits)
+    .map(([name, hits]) => ["rhythm", id, name, hits].join(" "))
+    .join("\n")
 }
 
+// The state the model works on. If the whole score does not fit, the parts that
+// matter least are summed up first: silent tracks, then the added ones.
 export function describe(song: Song, last?: TrackId, hasVoice = false) {
-  const percent = (n: number) => Math.round(n * 100)
-  const parts = trackIds
-    .filter((id) => song.tracks[id].enabled)
+  const focus = last && Object.hasOwn(song.tracks, last) ? last : "harmony"
+  const bars = song.progression.length
+  const parts = trackIds(song)
+    .filter((id) => song.tracks[id].enabled || isWritten(song.tracks[id]) || isExtra(id))
     .map((id) => {
       const c = song.tracks[id]
-      const notes = c.notes
-        ?.slice(0, 20)
-        .map((n) => {
-          const note = [Math.round(n.at * 4), n.pitch, Math.max(1, Math.round(n.length * 4))].join(":")
-          return n.velocity === 0.84 ? note : note + "@" + Math.round(n.velocity * 127)
-        })
-        .join(" ")
-      const params = synthParams
+      const levels = synthParams
         .filter((key) => c[key] !== undefined)
         .map((key) => key + "=" + percent(c[key]!))
-      const bars = c.figure?.match(/.{16}/g)?.join(" ")
-      return [
+      const head = [
         id,
-        c.instrument,
+        c.instrument + (id === "vocal" ? "" : ` (${entry(c.instrument as SynthSound).family})`),
+        c.enabled ? "" : "OFF",
         c.solo ? "SOLO" : "",
         "volume=" + percent(c.volume),
         "tone=" + percent(c.tone),
         "reverb=" + percent(c.reverb),
         "delay=" + percent(c.delay),
         "pan=" + percent((c.pan + 1) / 2),
-        "octave=" + c.octave,
-        ...params,
-        c.pattern ? describePattern(c.pattern) : bars || notes || "",
+        c.octave ? "octave=" + c.octave : "",
+        ...levels,
+        c.notes?.some((n) => n.expression) ? "sung" : "",
       ]
-        .filter(Boolean)
-        .join(" ")
+      const weight = !c.enabled ? 0 : id === focus ? 3 : isExtra(id) ? 1 : 2
+      return { id, head: head.filter(Boolean).join(" "), part: describePart(song, id), weight }
     })
-  return [
-    song.style +
-      ", " +
-      song.bpm +
-      " BPM, swing " +
-      percent(song.swing) +
-      ", master " +
-      percent(song.volume) +
-      ".",
-    "Chords: " +
-      song.progression.join(" ") +
-      ". Leslie " +
-      (song.leslie ? "on" : "off") +
-      ", phaser " +
-      (song.phaser ? "on" : "off") +
-      ".",
-    "Active tracks: " + (parts.join("; ") || "none") + ".",
-    "Recorded vocal: " + (hasVoice ? "yes" : "no") + ". Last track: " + (last ?? "harmony") + ".",
-  ].join("\n")
+  const header = [
+    `${song.bpm} BPM, swing ${percent(song.swing)} on ${swingsOf(song)}ths, feel ${feelOf(song)}, duck ${percent(duckOf(song) / 1.2)}, master ${percent(song.volume)}.`,
+    song.style === "Free" ? "Style: Free, no preset." : "Style preset: " + song.style + ".",
+    `Chords, ${plural(bars, "bar")}: ${song.progression.join(" ")}.`,
+    `Leslie ${song.leslie ? "on" : "off"}, phaser ${song.phaser ? "on" : "off"}.`,
+    `Recorded vocal: ${hasVoice ? "yes" : "no"}. Last track: ${focus}.`,
+    parts.some(({ id }) => song.tracks[id].enabled) ? "Active tracks:" : "Active tracks: none.",
+  ]
+  const blocks = parts.map(({ head, part }) => head + (part && "\n" + part))
+  let size = [...header, ...blocks].join("\n").length
+  for (const [i, { id, head }] of [...parts.entries()].sort(
+    ([i, a], [j, b]) => a.weight - b.weight || j - i,
+  )) {
+    if (size <= limits.described) break
+    const { notes, pattern } = song.tracks[id]
+    if (!notes && !pattern) continue
+    const content = pattern ? plural(pattern.strokes.length, "attack") : plural(notes!.length, "note")
+    const short = `${head}\nwritten part of ${content}, left out here for lack of space: add and clear FIRST LAST keep the rest of it, notes and rhythm replace it`
+    if (short.length >= blocks[i].length) continue
+    size += short.length - blocks[i].length
+    blocks[i] = short
+  }
+  return [...header, ...blocks].join("\n")
 }

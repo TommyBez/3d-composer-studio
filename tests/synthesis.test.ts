@@ -2,47 +2,53 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { drySynth } from "../scripts/dry-synth.ts"
+import { entry, synthSounds, type SynthSound } from "../src/music/catalog.ts"
 import { auditionNotes, score } from "../src/music/score.ts"
-import { session, setTrack, synthParams, trackIds, tracks, type Instrument } from "../src/music/session.ts"
+import { session, setTrack, synthParams } from "../src/music/session.ts"
 
-test("tutti i 19 strumenti rispondono ai quattro parametri nel WASM distribuito", () => {
-  const seen = new Set<Instrument>()
-  for (const id of trackIds) {
-    if (id === "vocal") continue
-    for (const instrument of tracks[id].sounds) {
-      if (seen.has(instrument)) continue
-      seen.add(instrument)
-      const song = setTrack(session(), id, { instrument, enabled: true })
-      const pitch = id === "percussion" ? (instrument === "tamb" ? 54 : 70) : id === "bass" ? 38 : 64
-      const notes = [0, 0.65].map((at, i) => ({
-        at,
-        length: 0.31,
-        velocity: i ? 0.57 : 0.87,
-        pitch: id === "drums" ? (i ? 38 : 36) : pitch,
-      }))
-      for (const param of synthParams) {
-        const render = (v: number) => drySynth(setTrack(song, id, { [param]: v }), id, notes, 0.88)
-        const a = render(0),
-          b = render(1)
-        let power = 0,
-          delta = 0
-        for (let ear = 0; ear < 2; ear++)
-          for (let i = 0; i < a[ear].length; i++) {
-            const left = a[ear][i],
-              right = b[ear][i]
-            power += left * left + right * right
-            delta += (left - right) ** 2
-          }
-        // Reject silence, non-finite output and placeholder parameters
-        // whose residual is more than 35 dB below the combined signal.
-        assert.ok(
-          Number.isFinite(power) && power > 0.01 && delta / power > 10 ** -3.5,
-          instrument + " · " + param + " · " + 10 * Math.log10(delta / power) + " dB",
-        )
-      }
+// A track that can play the sound, and a few of its notes or hits.
+function player(instrument: SynthSound) {
+  const { family, range, hits } = entry(instrument)
+  const id = family === "Drum kits" ? "drums" : family === "Percussion" ? "percussion" : "lead"
+  const song = setTrack(session(), id, { instrument, enabled: true })
+  const middle = family === "Basses" ? 38 : 50
+  const low = range ? Math.max(range[0], Math.min(middle, range[1] - 12)) : 0
+  const pitch = (i: number) =>
+    id === "drums" ? [36, 38, 46, 42][i] : id === "percussion" ? hits![i % hits!.length] : low + i * 2
+  return { id, song, pitch } as const
+}
+
+test("tutti gli strumenti rispondono ai quattro parametri nel WASM distribuito", () => {
+  assert.equal(synthSounds.length, 142)
+  for (const instrument of synthSounds) {
+    const { id, song, pitch } = player(instrument)
+    const notes = [0, 0.65].map((at, i) => ({
+      at,
+      length: 0.31,
+      velocity: i ? 0.57 : 0.87,
+      pitch: pitch(i),
+    }))
+    for (const param of synthParams) {
+      const render = (v: number) => drySynth(setTrack(song, id, { [param]: v }), id, notes, 0.88)
+      const a = render(0),
+        b = render(1)
+      let power = 0,
+        delta = 0
+      for (let ear = 0; ear < 2; ear++)
+        for (let i = 0; i < a[ear].length; i++) {
+          const left = a[ear][i],
+            right = b[ear][i]
+          power += left * left + right * right
+          delta += (left - right) ** 2
+        }
+      // Reject silence, non-finite output and placeholder parameters
+      // whose residual is more than 35 dB below the combined signal.
+      assert.ok(
+        Number.isFinite(power) && power > 0.01 && delta / power > 10 ** -3.5,
+        instrument + " · " + param + " · " + 10 * Math.log10(delta / power) + " dB",
+      )
     }
   }
-  assert.equal(seen.size, 19)
 })
 
 test("gli eventi e i rilasci attraversano i confini dei blocchi senza cambiare la forma d’onda", () => {
@@ -75,31 +81,28 @@ const wasm = new WebAssembly.Module(file("instruments.wasm"))
 const same = (a: Float32Array, b: Float32Array) => Buffer.from(a.buffer).equals(Buffer.from(b.buffer))
 
 test("ogni strumento produce gli stessi campioni con blocchi di qualunque misura", () => {
-  for (const id of trackIds) {
-    if (id === "vocal") continue
-    for (const instrument of tracks[id].sounds) {
-      const song = setTrack(session(), id, { instrument, enabled: true })
-      const drums = id === "drums"
-      // Open hi-hats choked inside a chunk, repeated and connected notes, a gesture.
-      const notes = [0, 0.13, 0.31, 0.5].map((at, i) => ({
-        at,
-        length: i === 2 ? 0.19 : 0.4,
-        velocity: 0.8 - i * 0.1,
-        pitch: drums ? [46, 42, 46, 38][i] : id === "percussion" ? (instrument === "tamb" ? 54 : 70) : 50 + i,
-        ...(i === 1 && !drums
-          ? {
-              expression: [
-                [0, 90],
-                [40, 110],
-                [-30, 60],
-              ] as [number, number][],
-            }
-          : {}),
-      }))
-      const [odd, single, full] = [61, 1, 512].map((size) => drySynth(song, id, notes, 0.7, 48000, size))
-      for (let ear = 0; ear < 2; ear++)
-        assert.ok(same(odd[ear], full[ear]) && same(single[ear], full[ear]), id + " · " + instrument)
-    }
+  for (const instrument of synthSounds) {
+    const { id, song, pitch } = player(instrument)
+    const strokes = id !== "lead"
+    // Open hi-hats choked inside a chunk, repeated and connected notes, a gesture.
+    const notes = [0, 0.13, 0.31, 0.5].map((at, i) => ({
+      at,
+      length: i === 2 ? 0.19 : 0.4,
+      velocity: 0.8 - i * 0.1,
+      pitch: id === "drums" ? [46, 42, 46, 38][i] : pitch(i),
+      ...(i === 1 && !strokes
+        ? {
+            expression: [
+              [0, 90],
+              [40, 110],
+              [-30, 60],
+            ] as [number, number][],
+          }
+        : {}),
+    }))
+    const [odd, single, full] = [61, 1, 512].map((size) => drySynth(song, id, notes, 0.7, 48000, size))
+    for (let ear = 0; ear < 2; ear++)
+      assert.ok(same(odd[ear], full[ear]) && same(single[ear], full[ear]), id + " · " + instrument)
   }
 })
 

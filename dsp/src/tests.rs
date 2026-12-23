@@ -14,7 +14,8 @@ fn patches_have_attack_energy_and_reach_silence() {
     for rate in [44100., 48000.] {
         for (index, sound) in SOUNDS.iter().enumerate() {
             let pitches: &[u32] = match sound {
-                Sound::Acoustic | Sound::Machine => &[36, 37, 38, 41, 42, 46, 49],
+                s if s.is_kit() => &[36, 37, 38, 39, 41, 42, 44, 45, 46, 48, 49, 51, 53, 56],
+                s if s.within(Sound::Congas, Sound::Taiko) => hands::strokes(*s),
                 Sound::Tambourine => &[54],
                 Sound::Shaker => &[70],
                 Sound::Analog | Sound::Electric | Sound::Sub => &[28, 38, 53],
@@ -39,7 +40,11 @@ fn patches_have_attack_energy_and_reach_silence() {
                     let mut e = state.borrow_mut();
                     let mut energy = 0.;
                     let mut peak = 0.0_f32;
-                    for _ in 0..880 {
+                    // Cymbals and large drums ring for up to five seconds.
+                    for _ in 0..2000 {
+                        if e.voices.is_empty() {
+                            break;
+                        }
                         e.render(128);
                         for s in &e.output[..256] {
                             assert!(s.is_finite(), "{sound:?} {pitch}");

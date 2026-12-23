@@ -73,14 +73,14 @@ const natural: Record<string, number> = {
   si: 11,
 }
 function pitch(name: string) {
-  const match = /^(do|re|mi|fa|sol|la|si|[a-g])([#b]?)$/i.exec(name)
+  const match = /^(do|re|mi|fa(?!dd|ug)|sol|la|si|[a-g])([#b]?)$/i.exec(name)
   if (!match) return -1
   const accidental = match[2] === "#" ? 1 : match[2] ? -1 : 0
   return mod(natural[match[1].toLowerCase()] + accidental, 12)
 }
 
 export function parseChord(input: string): Chord | null {
-  const match = /^(do|re|mi|fa|sol|la|si|[a-g])([#b]?)([^/]*)(?:\/(.+))?$/i.exec(
+  const match = /^(do|re|mi|fa(?!dd|ug)|sol|la|si|[a-g])([#b]?)([^/]*)(?:\/(.+))?$/i.exec(
     input
       .trim()
       .replaceAll("♭", "b")

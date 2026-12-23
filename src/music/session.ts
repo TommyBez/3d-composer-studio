@@ -1,57 +1,65 @@
+import { entry, synthSounds, type SynthSound } from "./catalog.ts"
+import { styleInfo, type Feel, type Style } from "./styles.ts"
 import { clamp, keyName, mod, pitchNames, transposed } from "./theory.ts"
 
-export const trackIds = ["harmony", "bass", "piano", "arp", "percussion", "lead", "drums", "vocal"] as const
-export type TrackId = (typeof trackIds)[number]
-export const styles = ["Disco", "House", "Funk", "Lo-fi", "Techno", "Ambient"] as const
-export type Style = (typeof styles)[number]
+// What a track does in the arrangement. Each role has a first track, which is
+// always there, and as many others as needed: lead, lead2, lead3…
+export const roles = ["harmony", "bass", "piano", "arp", "percussion", "lead", "drums", "vocal"] as const
+export type Role = (typeof roles)[number]
+export type PlayedRole = Exclude<Role, "vocal">
+export type ExtraId = `${PlayedRole}${number}`
+export type TrackId = Role | ExtraId
+export const maxTracks = 32
 
-export const instruments = {
-  synth: "Poly synth",
-  organ: "Organ",
-  pad: "Pad",
-  strings: "Strings",
-  piano: "Grand piano",
-  house: "House piano",
-  rhodes: "Electric piano",
-  electric: "Electric bass",
-  sub: "Sub bass",
-  analog: "Synth bass",
-  pluck: "Pluck",
-  bell: "Crystal",
-  flute: "Flute",
-  saw: "Analog lead",
-  square: "Pulse",
-  tamb: "Tambourine",
-  shaker: "Shaker",
-  live: "Acoustic kit",
-  machine: "Drum machine",
+export const roleOf = (id: TrackId) => id.replace(/\d+$/, "") as Role
+const place = (id: TrackId) => Number(/\d+$/.exec(id)?.[0] ?? 1)
+export function isTrackId(id: string): id is TrackId {
+  const role = roleOf(id as TrackId)
+  return roles.includes(role) && (id === role || (role !== "vocal" && /^[a-z]+([2-9]|[1-9]\d)$/.test(id)))
+}
+export const isExtra = (id: TrackId): id is ExtraId => !roles.includes(id as Role)
+
+export { styles, styleGroups, styleInfo, feels, type Feel, type Style } from "./styles.ts"
+
+const voices = {
   original: "Original",
   natural: "Natural",
   bright: "High voice",
   deep: "Deep",
   choir: "Choir",
 }
-export type Instrument = keyof typeof instruments
-type Description = { name: string; color: string; sounds: Instrument[] }
+export type Instrument = SynthSound | keyof typeof voices
+export const instruments = {
+  ...Object.fromEntries(synthSounds.map((sound) => [sound, entry(sound).name])),
+  ...voices,
+} as Record<Instrument, string>
 
-export const tracks: Record<TrackId, Description> = {
+// The sounds that suit a role come first, but any pitched instrument can take
+// any pitched part.
+type Description = { name: string; color: string; sounds: Instrument[] }
+const pitched = synthSounds.filter((sound) => entry(sound).range)
+const kits = synthSounds.filter((sound) => entry(sound).family === "Drum kits")
+const hands = synthSounds.filter((sound) => entry(sound).hits)
+const first = (...best: SynthSound[]): Instrument[] => [...new Set([...best, ...pitched])]
+export const tracks: Record<Role, Description> = {
   harmony: {
     name: "Chords",
     color: "#ff976f",
-    sounds: ["synth", "organ", "pad", "strings", "rhodes", "piano"],
+    sounds: first("synth", "organ", "pad", "strings", "rhodes", "piano"),
   },
-  bass: { name: "Bass", color: "#31e4ff", sounds: ["analog", "electric", "sub"] },
-  piano: { name: "Piano", color: "#ffe2bb", sounds: ["house", "piano", "rhodes", "organ", "synth"] },
-  arp: { name: "Arpeggio", color: "#f7f78b", sounds: ["bell", "pluck", "square", "piano", "synth"] },
-  percussion: { name: "Percussion", color: "#ffcb81", sounds: ["tamb", "shaker"] },
+  bass: { name: "Bass", color: "#31e4ff", sounds: first("analog", "electric", "sub") },
+  piano: { name: "Piano", color: "#ffe2bb", sounds: first("house", "piano", "rhodes", "organ", "synth") },
+  arp: { name: "Arpeggio", color: "#f7f78b", sounds: first("bell", "pluck", "square", "piano", "synth") },
+  percussion: { name: "Percussion", color: "#ffcb81", sounds: hands },
   lead: {
     name: "Melody",
     color: "#b69aff",
-    sounds: ["saw", "flute", "pluck", "square", "synth", "piano", "rhodes", "bell"],
+    sounds: first("saw", "flute", "pluck", "square", "synth", "piano", "rhodes", "bell"),
   },
-  drums: { name: "Drums", color: "#ffb052", sounds: ["live", "machine"] },
+  drums: { name: "Drums", color: "#ffb052", sounds: kits },
   vocal: { name: "Voice", color: "#ffacdf", sounds: ["natural", "choir", "bright", "deep", "original"] },
 }
+export const trackName = (id: TrackId) => tracks[roleOf(id)].name + (isExtra(id) ? " " + place(id) : "")
 
 // All positions and lengths in a score are measured in quarter notes.
 // Uniform points along the sung note, in cents and percent of the sustained level.
@@ -74,7 +82,7 @@ export interface LivePart {
 export const synthesis = { attack: "Attack", release: "Release", touch: "Touch", motion: "Motion" }
 export const synthParams = Object.keys(synthesis) as (keyof typeof synthesis)[]
 export function validFigure(grid: string) {
-  return grid.length <= 128 && /^(?:[1-8x.\-]{16}){1,8}$/.test(grid) && /[1-8x]/.test(grid)
+  return grid.length <= 16 * maxBars && /^(?:[1-8x.\-]{16})+$/.test(grid) && /[1-8x]/.test(grid)
 }
 export interface Channel {
   enabled: boolean
@@ -100,6 +108,11 @@ export interface Song {
   progression: string[]
   style: Style
   swing: number
+  // What the swing bends, the touch of the players and the room made for the
+  // kick. Left out, they are those of the style.
+  swings?: 8 | 16
+  feel?: Feel
+  duck?: number
   volume: number
   leslie: boolean
   phaser: boolean
@@ -108,12 +121,31 @@ export interface Song {
 export type Take = { samples: Float32Array; sampleRate: number; bpm: number; beats: number }
 export type Project = { song: Song; take?: Take }
 
+export const maxBars = 32
+export const swingsOf = (s: Song) => s.swings ?? styleInfo[s.style].swings
+export const feelOf = (s: Song) => s.feel ?? styleInfo[s.style].feel
+export const duckOf = (s: Song) => s.duck ?? styleInfo[s.style].duck
 export const loopBeats = (s: Song) => s.progression.length * 4
 export const secondsPerBeat = (s: Song) => 60 / s.bpm
-export const anySolo = (s: Song) => trackIds.some((id) => s.tracks[id].solo && s.tracks[id].enabled)
+// Every track of the song, each role followed by its extras. Songs are edited
+// by copy, so the list is kept for as long as the tracks are the same.
+const lists = new WeakMap<Song["tracks"], TrackId[]>()
+export function trackIds({ tracks }: Song) {
+  let list = lists.get(tracks)
+  if (!list) {
+    const order = (id: TrackId) => roles.indexOf(roleOf(id)) * 100 + place(id)
+    list = (Object.keys(tracks) as TrackId[]).sort((a, b) => order(a) - order(b))
+    lists.set(tracks, list)
+  }
+  return list
+}
+export const anySolo = (s: Song) => trackIds(s).some((id) => s.tracks[id].solo && s.tracks[id].enabled)
 export const audible = (s: Song, id: TrackId) =>
   s.tracks[id].enabled && s.tracks[id].volume > 0 && (!anySolo(s) || s.tracks[id].solo)
-export const isPitched = (id: TrackId) => id !== "vocal" && id !== "percussion" && id !== "drums"
+export function isPitched(id: TrackId) {
+  const role = roleOf(id)
+  return role !== "vocal" && role !== "percussion" && role !== "drums"
+}
 export const defaultChords = ["Dm7", "Dm7", "Fmaj7", "G"]
 
 function channel(instrument: Instrument, volume: number, pan = 0, reverb = 0.16, delay = 0): Channel {
@@ -143,7 +175,7 @@ export function session(demo = false): Song {
     vocal: channel("natural", 0.84, 0, 0.18, 0.1),
   }
   if (demo) {
-    for (const id of trackIds) channels[id].enabled = id !== "vocal"
+    for (const id of roles) channels[id].enabled = id !== "vocal"
     // Transcribed example clip, exclusively for the explicitly opened demo.
     channels.harmony = { ...channels.harmony, motion: 0.61, volume: 0.62 }
     channels.bass = { ...channels.bass, motion: 0.69, touch: 0.6 }
@@ -179,8 +211,8 @@ export function session(demo = false): Song {
   return {
     bpm: demo ? 122 : 120,
     progression: demo ? [...defaultChords] : ["C", "C", "C", "C"],
-    style: "Disco",
-    swing: 0.08,
+    style: demo ? "Disco" : "Free",
+    swing: demo ? 0.08 : 0,
     volume: 0.8,
     tracks: channels,
     leslie: demo,
@@ -189,19 +221,24 @@ export function session(demo = false): Song {
 }
 
 const initial = session()
+// An empty session used to start as a disco, and may have been saved as such.
+const starts = [initial, { style: "Disco", swing: 0.08 }]
 export function isNewProject(project: Project) {
   const { song, take } = project
   if (take || song.progression.join() !== initial.progression.join()) return false
   if (
     song.bpm !== initial.bpm ||
-    song.style !== initial.style ||
+    !starts.some(({ style, swing }) => song.style === style && song.swing === swing) ||
     song.leslie ||
     song.phaser ||
-    song.swing !== initial.swing ||
-    song.volume !== initial.volume
+    song.volume !== initial.volume ||
+    song.swings !== undefined ||
+    song.feel !== undefined ||
+    song.duck !== undefined
   )
     return false
-  return trackIds.every((id) => {
+  if (trackIds(song).length > roles.length) return false
+  return roles.every((id) => {
     const channel = song.tracks[id]
     return (
       !channel.notes &&
@@ -230,15 +267,39 @@ export function setTrack(song: Song, id: TrackId, patch: Partial<Channel>): Song
     edited.notes = undefined
   }
   if (!edited.enabled) edited.solo = false
-  if (!tracks[id].sounds.includes(edited.instrument)) throw new Error("Incompatible instrument")
+  if (!tracks[roleOf(id)].sounds.includes(edited.instrument)) throw new Error("Incompatible instrument")
   return { ...song, tracks: { ...song.tracks, [id]: edited } }
+}
+
+// Another player for a role. It starts from the settings of the first one, on
+// another variation and another side of the stage, so that it can be told apart.
+export function addTrack(song: Song, role: PlayedRole, patch: Partial<Channel> = {}, as?: ExtraId) {
+  if (trackIds(song).length >= maxTracks) throw new Error(`A song can have up to ${maxTracks} tracks.`)
+  let id = as
+  for (let n = 2; !id; n++) if (!song.tracks[`${role}${n}`]) id = `${role}${n}`
+  if (song.tracks[id] || !isTrackId(id) || roleOf(id) !== role) throw new Error("Invalid track.")
+  const count = trackIds(song).filter((other) => roleOf(other) === role).length
+  const channel: Channel = {
+    ...initial.tracks[role],
+    enabled: true,
+    variant: count % 12,
+    pan: count % 2 ? -0.32 * (initial.tracks[role].pan < 0 ? -1 : 1) : 0.32,
+  }
+  const next = { ...song, tracks: { ...song.tracks, [id]: channel } }
+  return { song: setTrack(next, id, patch), id }
+}
+
+export function removeTrack(song: Song, id: TrackId): Song {
+  if (!isExtra(id)) throw new Error("This track cannot be removed.")
+  const { [id]: _, ...rest } = song.tracks
+  return { ...song, tracks: rest as Song["tracks"] }
 }
 
 export function changeKey(song: Song, target: string): Song {
   const pc = (name: string) => pitchNames.indexOf(keyName(name).replace("m", ""))
   const step = mod(pc(target) - pc(song.progression[0]) + 6, 12) - 6
   let next = { ...song, progression: song.progression.map((chord) => transposed(chord, step)) }
-  for (const id of trackIds) {
+  for (const id of trackIds(song)) {
     const channel = next.tracks[id]
     if (channel.notes && isPitched(id))
       next = setTrack(next, id, {

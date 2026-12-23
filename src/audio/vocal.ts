@@ -25,7 +25,9 @@ export function prepareVocal(take: Take, song: Song) {
   const previous = voices.get(key)
   if (previous) return previous
   const voice = renderTake(take, song)
-  if (voices.size >= 4) voices.delete(voices.keys().next().value!)
+  // A take of thirty-two bars weighs fifty megabytes in each version.
+  const kept = take.beats > 32 ? 2 : 4
+  if (voices.size >= kept) voices.delete(voices.keys().next().value!)
   voices.set(key, voice)
   voice.catch(() => voices.delete(key))
   return voice

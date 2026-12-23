@@ -34,7 +34,8 @@ body,
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
   min-width: 0;
@@ -74,6 +75,7 @@ fieldset:disabled {
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 .menu-item:focus-within,
 .tile:focus-within {
   outline: 2px solid #fff;
@@ -83,7 +85,8 @@ svg {
   display: block;
   flex-shrink: 0;
 }
-input {
+input,
+textarea {
   user-select: auto;
   -webkit-user-select: auto;
 }
@@ -335,7 +338,10 @@ input {
   align-items: center;
   gap: 8px;
   width: min(580px, calc(100% - 340px));
-  height: 70px;
+  /* A long request grows upwards from the place of a short one. */
+  bottom: -1px;
+  min-height: 70px;
+  border-radius: 35px;
   background: linear-gradient(140deg, rgba(26, 13, 51, 0.83), rgba(22, 16, 50, 0.78));
   box-shadow:
     inset 0 1px 0 #ffffff1a,
@@ -349,6 +355,9 @@ input {
   box-shadow:
     0 0 0 3px #ffffff12,
     0 8px 33px #18072845;
+}
+.command:has(.prompt.long) {
+  align-items: flex-end;
 }
 .voice-button {
   border-radius: 100%;
@@ -376,23 +385,54 @@ input {
   gap: 2px;
   padding: 0 4px;
 }
-.prompt input {
+.grow {
+  display: grid;
+  max-height: min(196px, 34vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff30 transparent;
+  font-size: 15px;
+  font-weight: 520;
+  line-height: 24px;
+  letter-spacing: -0.014em;
+}
+.grow::after {
+  content: attr(data-text) " ";
+  visibility: hidden;
+}
+.grow::after,
+.prompt textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prompt textarea {
+  display: block;
   border: none;
   outline: none;
-  height: 24px;
+  resize: none;
+  overflow: hidden;
   padding: 0;
   background: transparent;
-  font-size: 15px;
-  letter-spacing: -0.014em;
+  letter-spacing: inherit;
   width: 100%;
-  font-weight: 520;
 }
-.prompt input::placeholder {
+.prompt textarea::placeholder {
   color: #f5f0ffce;
   opacity: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.prompt input:focus-visible {
+.prompt textarea:focus-visible {
   outline: none;
+}
+.count {
+  font: 11px var(--mono);
+  color: var(--muted);
+  text-align: right;
 }
 .rec-light {
   width: 6px;
@@ -427,7 +467,7 @@ input {
   font-size: 14px;
   pointer-events: none;
 }
-.hearing:has(+ input:focus) {
+.hearing:has(+ .grow textarea:focus) {
   display: none;
 }
 .activity {
@@ -443,6 +483,9 @@ input {
   gap: 12px;
   transition: bottom 0.3s ease;
   z-index: 2;
+}
+.studio:has(.prompt.long) .activity {
+  bottom: calc(var(--bottom) + min(196px, 34vh) + 44px);
 }
 .clean .activity,
 .armed .activity {
@@ -653,13 +696,19 @@ input {
   }
   .command {
     width: 100%;
-    height: 61px;
+    bottom: -2px;
+    min-height: 61px;
+    border-radius: 31px;
   }
   .undo,
   .utility {
     position: absolute;
     bottom: 73px;
     padding: 3px;
+  }
+  .command:has(.prompt.long) ~ .utility,
+  .undo:has(~ .command .prompt.long) {
+    display: none;
   }
   .undo {
     left: 0;
@@ -671,10 +720,10 @@ input {
     width: 41px;
     height: 41px;
   }
-  .prompt input {
+  .grow {
     font-size: 16px;
   }
-  .prompt input::placeholder {
+  .prompt textarea::placeholder {
     font-size: 13px;
   }
   .icon.send {
@@ -734,7 +783,7 @@ input {
     height: 52px;
   }
   .bottom .command {
-    height: 55px;
+    min-height: 55px;
   }
   .voice-button {
     width: 36px;

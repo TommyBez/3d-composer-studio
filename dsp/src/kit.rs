@@ -149,17 +149,33 @@ impl Kit {
                     }
                     (0.00032, 0.17, 0.29, 0.65, 0.012, 0.83, 0.0035, 1120., 2450.)
                 }
-                41 => {
+                41 | 45 | 48 => {
+                    // Smaller toms are higher, shorter and further left.
+                    let (size, ring, place) = match n.midi {
+                        45 => (1.27 + 0.018 * variation, 0.86, 0.04),
+                        48 => (1.61 + 0.022 * variation, 0.73, -0.2),
+                        _ => (1., 1., 0.29),
+                    };
                     pressure = 1.0;
-                    delta = 104.;
-                    sweep = 51.;
+                    delta = 104. * size;
+                    sweep = 51. * size;
                     glide = 0.043;
-                    head = 0.117;
+                    head = 0.117 * ring;
                     for (hz, amp) in [(154., 0.34), (201., 0.32), (316., 0.25), (410., 0.13)] {
-                        shell.add(hz, amp, 0.106, -0.07, 0.03);
+                        shell.add(hz * size, amp, 0.106 * ring, -0.07, 0.03);
                     }
-                    pan = 0.29;
-                    (0.001, 0.46, 0.464, 0.49, 0.027, 0.56, 0.008, 1750., 3140.)
+                    pan = place;
+                    (
+                        0.001,
+                        0.46 * ring,
+                        0.464,
+                        0.49,
+                        0.027,
+                        0.56,
+                        0.008,
+                        1750.,
+                        3140.,
+                    )
                 }
                 54 | 70 => {
                     let tamb = n.midi == 54;
@@ -186,6 +202,8 @@ impl Kit {
                 }
                 _ => {
                     let open = n.midi == 46;
+                    // The foot closes the plates without the snap of a stick.
+                    let foot = n.midi == 44;
                     let crash = n.midi == 49;
                     metallic = true;
                     width = if crash { 0.83 } else { 0.39 };
@@ -194,6 +212,8 @@ impl Kit {
                         0.54
                     } else if open {
                         0.128
+                    } else if foot {
+                        0.046
                     } else {
                         0.032 + 0.009 * v
                     };
@@ -231,19 +251,20 @@ impl Kit {
                         volume,
                         0.488,
                         sustain * 0.86,
-                        0.353,
+                        if foot { 0.12 } else { 0.353 },
                         0.014,
-                        13270.,
-                        9770.,
+                        if foot { 6900. } else { 13270. },
+                        if foot { 5100. } else { 9770. },
                     )
                 }
             };
         shell.arrange();
         let model = Self {
             shell,
-            jingles: if !electronic && matches!(n.midi, 38 | 42 | 46 | 49 | 54 | 70) {
+            jingles: if !electronic && matches!(n.midi, 38 | 42 | 44 | 46 | 49 | 54 | 70) {
+                let plates = if n.midi == 44 { 42 } else { n.midi };
                 Some(crate::jingles::Jingles::new(
-                    n.midi, n.rate, n.seed, n.touch, v,
+                    plates, n.rate, n.seed, n.touch, v,
                 ))
             } else {
                 None
