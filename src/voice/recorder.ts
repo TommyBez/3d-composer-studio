@@ -111,6 +111,7 @@ export class Recorder {
       this.gate = new SpeechGate(ctx.sampleRate)
       const release = await connectMic(
         ctx,
+        this.engine.output,
         (chunk) => this.input(chunk),
         () => {
           this.cancel()
@@ -146,7 +147,8 @@ export class Recorder {
   // that confirms its end. Nothing is done with them until then, and if the
   // voice resumes the whole phrase is sent again.
   private follow(gate: SpeechGate, chunk: Chunk, rate: number) {
-    if (this.live?.words && !gate.pausing) this.forget()
+    // What seemed a voice may also turn out to be the music.
+    if (!gate.voiced || (this.live?.words && !gate.pausing)) this.forget()
     if (!gate.voiced || this.live?.words) return
     if (this.live) this.live.listener.push(chunk.samples)
     else if (this.callbacks.listen) {
@@ -225,7 +227,7 @@ export class Recorder {
       const gate = this.gate
       this.recent.push(chunk)
       while (this.recent.length > 1 && chunk.at - this.recent[0].at > 16) this.recent.shift()
-      const samples = gate.push(chunk, rms)
+      const samples = gate.push(chunk)
       if (samples) this.commit(gate, samples, rate, chunk.at + chunk.samples.length / rate, chunk)
       else this.follow(gate, chunk, rate)
     }
@@ -239,11 +241,13 @@ export class Recorder {
     pending.push(chunk)
     if (pending.length < 6) return
     const window = pending.slice(-6)
-    if (window.some((c) => intensity(c.samples) < 0.006)) return
-    const a = window.at(-2)!,
-      b = window.at(-1)!
-    this.window.set(a.samples)
-    this.window.set(b.samples, a.samples.length)
+    // Music not yet removed from the microphone is no one singing.
+    if (window.some((c) => (c.level ?? intensity(c.samples)) < Math.max(0.006, c.masking ?? 0))) return
+    for (const { samples } of window.slice(-2)) {
+      const latest = samples.subarray(-this.window.length)
+      this.window.copyWithin(0, latest.length)
+      this.window.set(latest, this.window.length - latest.length)
+    }
     const [pitch, clarity] = this.detector.findPitch(this.window, rate)
     if (clarity < 0.77 || pitch < 72 || pitch > 950) return
     for (const click of rec.clicks) click.stop()

@@ -51,8 +51,10 @@ export class TakeMonitor {
       return
     }
     if (target !== "lead" && target !== "piano" && target !== "bass") return
-    this.signal.copyWithin(0, samples.length)
-    this.signal.set(samples, this.signal.length - samples.length)
+    // At the highest sample rates a chunk is longer than the window.
+    const latest = samples.subarray(-this.signal.length)
+    this.signal.copyWithin(0, latest.length)
+    this.signal.set(latest, this.signal.length - latest.length)
     if (at - this.last < 0.036) return
     this.last = at
     const level = intensity(samples)
