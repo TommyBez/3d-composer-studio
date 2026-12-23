@@ -4,11 +4,12 @@
 // open. Here the exact signal sent to the speakers is known, so only its path
 // through the room has to be learnt. Nothing touches what is being heard.
 //
-// Two filters learn it. `trial` always follows what it hears, so it is never
-// stuck, but it may be wrong. `used` makes the sound and begins with removing
-// nothing: it copies `trial` only when that has left less sound for a moment,
-// and is emptied when it adds some. So on headphones, where there is
-// nothing to remove, a voice comes out exactly as it went in.
+// Two filters learn it. `used` is careful: it follows only what the speakers
+// explain. `trial` is eager, so it is never stuck but may be wrong, and takes
+// the place of `used` when it has left less sound for long enough. What they
+// find is only applied once it is proven, and no longer when it adds sound. So
+// on headphones, where there is nothing to remove, a voice comes out exactly as
+// it went in.
 
 const bands = 32
 // Seconds of the path from the speakers to the microphone that are removed,
@@ -17,16 +18,47 @@ const bands = 32
 // may be missing or wrong. So it is always measured.
 const pathLength = 0.25
 const longestLatency = 2.5
-// Seconds of sound corrected when the path is found.
-const corrected = 1.5
+// Seconds of sound corrected when the path is found, and samples around the end
+// of a block where a step in it is smoothed.
+const corrected = 3
+const seam = 32
 // The least part of its error that `trial` corrects at every block.
 const eagerness = 0.3
 // How much a block of an unknown path may amount to.
 const unknown = 0.005
+// Bits by which one explanation of the sound must beat another, added up over
+// all bands for some seconds. Little is enough when the sound also resembles
+// the music on most frequencies, as an echo does. A voice in unison with the
+// melody only does on those of a few notes, and never gathers the other amount.
+const enough = 8
+const enoughAlone = 60
+// Seconds over which two explanations are compared at each moment.
+const moment = 0.1
+// Sound under this level is no voice, whatever the music. The gate agrees.
+const hush = 0.005
+// A note never heard before is only learnt while it sounds. So what seemed a
+// voice is judged again after this many seconds, before the phrase can end.
+const hindsight = 0.5
+// The most that can count in favour of the path being applied: a long success
+// must not delay the moment it is found wrong.
+const most = 10
+// Bits lost for each second in which the path being applied adds sound.
+const harm = 20
+const alikeness = 0.2
+// What a path may leave of the music, as a part of it, before the sound tells:
+// when it is first applied, when it takes the place of another, and at least.
+// Less at first, not to hide what was being said when the music began.
+const leftAtFirst = 0.2
+const leftByNew = 0.3
+const leftAlways = 0.05
 
 type Spectrum = { re: Float64Array; im: Float64Array }
 const total = (x: Float64Array) => x.reduce((a, b) => a + b, 0)
-const spectrum = (bins: number): Spectrum => ({ re: new Float64Array(bins), im: new Float64Array(bins) })
+const rms = (x: Float32Array) => Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / x.length)
+const spectrum = (bins: number): Spectrum => ({
+  re: new Float64Array(bins),
+  im: new Float64Array(bins),
+})
 
 // Transforms of real signals of `size` samples, two at a time: they share the
 // work as the real and the imaginary part of `re` and `im`.
@@ -118,10 +150,9 @@ class Fourier {
 // taken on it.
 export const blockSize = (rate: number) => 1024 * 2 ** Math.max(0, Math.round(Math.log2(rate / 48000)))
 
-// What was played in one block, with the power of both channels together
-// averaged as slowly as the arrival below, and for how many blocks something
-// had been playing.
-type Played = { ears: Spectrum[]; power: Float64Array; age: number }
+// What was played in one block, and for how many blocks something had been
+// playing.
+type Played = { ears: Spectrum[]; age: number }
 // What is known of one block of the path, and how uncertain it still is.
 type Partition = { path: Spectrum; doubt: Float64Array }
 
@@ -131,7 +162,6 @@ type Partition = { path: Spectrum; doubt: Float64Array }
 class Path {
   // Blocks between the sound played and the first partition.
   delay = 0
-  known = false
   partitions: Partition[][]
   readonly echo: Spectrum
   readonly error: Spectrum
@@ -140,12 +170,16 @@ class Path {
   private noise: Float64Array
   // How loud a partition usually is, where it is known.
   private typical: Float64Array
-  // The loudest each frequency has been while learning.
+  // The loudest each frequency has been while learning, and lately.
   private loudest: Float64Array
+  private peak: Float64Array
 
   constructor(bins: number, length: number) {
     this.partitions = Array.from({ length }, () =>
-      [0, 1].map(() => ({ path: spectrum(bins), doubt: new Float64Array(bins) })),
+      [0, 1].map(() => ({
+        path: spectrum(bins),
+        doubt: new Float64Array(bins),
+      })),
     )
     this.echo = spectrum(bins)
     this.error = spectrum(bins)
@@ -153,14 +187,15 @@ class Path {
     this.noise = new Float64Array(bins)
     this.typical = new Float64Array(length)
     this.loudest = new Float64Array(bins)
+    this.peak = new Float64Array(bins)
     this.clear()
   }
 
   clear(delay = 0) {
     this.delay = delay
-    this.known = false
     this.typical.fill(unknown)
     this.loudest.fill(0)
+    this.peak.fill(0)
     for (const { path, doubt } of this.partitions.flat()) {
       path.re.fill(0)
       path.im.fill(0)
@@ -168,13 +203,48 @@ class Path {
     }
   }
 
+  // Follow a sound that arrives at another moment, and keep what is known of
+  // the part of its path that stays in reach.
+  move(delay: number) {
+    const from = this.partitions.map((ears, p) => ({
+      ears,
+      typical: this.typical[p],
+    }))
+    const { length } = from
+    for (let p = 0; p < length; p++) {
+      const old = p + delay - this.delay
+      const { ears, typical } = from[((old % length) + length) % length]
+      this.partitions[p] = ears
+      const kept = old >= 0 && old < length
+      this.typical[p] = kept ? typical : unknown
+      if (kept) continue
+      for (const { path, doubt } of ears) {
+        path.re.fill(0)
+        path.im.fill(0)
+        doubt.fill(unknown)
+      }
+    }
+    this.delay = delay
+  }
+
+  // The same path, louder or softer.
+  scale(gain: number) {
+    this.typical.forEach((_, p) => (this.typical[p] *= gain ** 2))
+    for (const { path, doubt } of this.partitions.flat())
+      for (let k = 0; k < doubt.length; k++) {
+        path.re[k] *= gain
+        path.im[k] *= gain
+        doubt[k] *= gain ** 2
+      }
+  }
+
   copy(from: Path) {
     this.delay = from.delay
-    this.known = from.known
     this.unsure.set(from.unsure)
     this.noise.set(from.noise)
     this.typical.set(from.typical)
     this.loudest.set(from.loudest)
+    this.peak.set(from.peak)
     this.error.re.set(from.error.re)
     this.error.im.set(from.error.im)
     this.partitions.forEach((ears, p) =>
@@ -205,9 +275,10 @@ class Path {
     )
   }
 
-  // Correct at least the part `least` of the error, however sure the filter is.
-  learn(played: Played[], fourier: Fourier, turn: number, least: number, ago: number) {
-    const { partitions, error, noise, typical, loudest } = this
+  // Learn from the error on what was played `ago` blocks ago. Correct at least
+  // the part `least` of it, however sure the filter is.
+  learn(played: Played[], fourier: Fourier, turn: number, least = 0, ago = 0) {
+    const { partitions, error, noise, typical, loudest, peak } = this
     const delay = this.delay + ago
     const bins = noise.length
     // What is known of a frequency that was never this loud leaked from the
@@ -237,7 +308,9 @@ class Path {
       scale = new Float64Array(bins)
     for (let k = 0; k < bins; k++) {
       noise[k] += 0.2 * (error.re[k] ** 2 + error.im[k] ** 2 - noise[k])
-      if (least) more[k] = Math.min(1, Math.max(0, (2 * least * noise[k] - unsure[k]) / (heard[k] + 1e-9)))
+      // The error left while a note fades is hardly about that note.
+      peak[k] = Math.max(heard[k], peak[k] * 0.98)
+      if (least) more[k] = Math.min(1, Math.max(0, (2 * least * noise[k] - unsure[k]) / (peak[k] + 1e-9)))
       // Half of a block is padding, so half of its power is explained.
       scale[k] = 1 / ((unsure[k] + more[k] * heard[k]) / 2 + noise[k] + 1e-9)
     }
@@ -264,7 +337,7 @@ class Path {
           level += weight * (path.re[k] ** 2 + path.im[k] ** 2)
           sure += weight
         }
-      if (this.known && sure > 20) typical[p] += 0.1 * (level / sure + 1e-6 - typical[p])
+      if (sure > 20) typical[p] += 0.1 * (level / sure + 1e-6 - typical[p])
       this.shorten(ears, fourier)
     })
   }
@@ -281,9 +354,73 @@ class Path {
   }
 }
 
+// How much a sound resembles what was played, for each delay between the two,
+// from 0 to 1: how steady the relation between them has been over some seconds.
+class Likeness {
+  private cross: Spectrum[]
+  private power: Float64Array[]
+  private own: Float64Array
+  private from: number
+  private keep: number
+  private age = 0
+
+  constructor(delays: number, [from, to]: [number, number], keep: number) {
+    this.cross = Array.from({ length: delays }, () => spectrum(to - from))
+    this.power = this.cross.map(() => new Float64Array(to - from))
+    this.own = new Float64Array(to - from)
+    this.from = from
+    this.keep = keep
+  }
+
+  forget() {
+    this.age = 0
+    this.own.fill(0)
+    for (const { re, im } of this.cross) {
+      re.fill(0)
+      im.fill(0)
+    }
+    for (const power of this.power) power.fill(0)
+  }
+
+  measure(sound: Spectrum, played: Played[], first = 0) {
+    const { cross, power, own, from, keep } = this
+    const bins = own.length
+    this.age++
+    for (let k = 0; k < bins; k++)
+      own[k] = keep * own[k] + sound.re[from + k] ** 2 + sound.im[from + k] ** 2 + 1e-12
+    return cross.map(({ re, im }, delay) => {
+      const {
+        ears: [l, r],
+        age,
+      } = played[first + delay]
+      const music = power[delay]
+      let shared = 0
+      for (let k = 0; k < bins; k++) {
+        const a = l.re[from + k] + r.re[from + k],
+          b = l.im[from + k] + r.im[from + k],
+          x = sound.re[from + k],
+          y = sound.im[from + k]
+        re[k] = keep * re[k] + x * a + y * b
+        im[k] = keep * im[k] + y * a - x * b
+        music[k] = keep * music[k] + a * a + b * b
+        shared += (re[k] ** 2 + im[k] ** 2) / own[k] / (music[k] + 1e-12)
+      }
+      // Any two sounds resemble each other in their very first moments.
+      return Math.min(age, this.age) < 5 ? 0 : shared / bins
+    })
+  }
+}
+
 // The microphone without the music. `level` is how loud a voice may be in it
 // and `masking` how loud it must be not to be mistaken for what is left.
-export type Heard = { samples: Float32Array; level: number; masking: number }
+// `corrected` tells that the sound of this block and of some before it, already
+// returned, has just changed.
+export type Heard = {
+  samples: Float32Array
+  level: number
+  masking: number
+  corrected?: boolean
+}
 
 export class EchoCanceller {
   private rate: number
@@ -297,28 +434,45 @@ export class EchoCanceller {
   // Blocks for which something played may still be coming back.
   private ringing = 0
   private turn = 0
+  // Whether nothing has arrived yet, and the blocks still to come that hold the
+  // echo of music played before the microphone was open. Nobody knows it, so it
+  // would pass for a voice.
+  private opening = true
+  private unknowable = 0
 
   private used: Path
   private trial: Path
+  // Whether `used` is applied.
+  private audible = false
   // Average power in each band of the microphone, and of what each path leaves.
   private before = new Float64Array(bands)
   private after = new Float64Array(bands)
   private tried = new Float64Array(bands)
-  private better = 0
-  private worse = 0
-  private lost = 0
+  // How much better than nothing each path is, and `trial` than `used`.
+  private proof = 0
+  private trialProof = 0
+  private advantage = 0
+  // The same advantage, only while no voice is heard. A path that takes a voice
+  // away gains nothing then, so little of it is enough. And for how many seconds
+  // no voice has been heard.
+  private quiet = 0
+  private calm = 0
   private recent: { mic: Float32Array; heard: Heard }[] = []
 
-  private cross: Spectrum[]
-  private own: Float64Array
-  private slow: number
-  private range: [number, number]
+  // How the microphone resembles the music at every delay, and what is heard
+  // does around the path in use.
+  private arriving: Likeness
+  private leaking: Likeness
+  private resembles = false
   private nearest = 0
   private misplaced = 0
 
+  // The microphone against the echo expected in it.
+  private volume = { mic: 0, echo: 0, both: 0, blocks: 0 }
   private masking = 0
-  // Falls from one after the path in use has been replaced.
-  private news = 0
+  // Power left and removed lately, and the least part ever left by this path.
+  private lately = { left: 0, removed: 0 }
+  private leaves = leftAtFirst
 
   constructor(rate: number, room?: EchoCanceller) {
     const block = blockSize(rate)
@@ -339,17 +493,17 @@ export class EchoCanceller {
     if (room) {
       this.used.copy(room.used)
       this.trial.copy(room.used)
+      this.audible = room.audible
     }
-    this.played = Array.from({ length: blocks(longestLatency) + length + blocks(corrected) + 1 }, () => ({
+    const latest = blocks(longestLatency)
+    this.played = Array.from({ length: latest + length + blocks(corrected) + 1 }, () => ({
       ears: [spectrum(bins), spectrum(bins)],
-      power: new Float64Array(bins),
       age: 0,
     }))
     this.last = [new Float64Array(block), new Float64Array(block)]
-    this.cross = Array.from({ length: blocks(longestLatency) + 1 }, () => spectrum(bins))
-    this.own = new Float64Array(bins)
-    this.slow = this.keep(0.7)
-    this.range = [bin(375), bin(4700)]
+    const range: [number, number] = [bin(375), bin(4700)]
+    this.arriving = new Likeness(latest + 1, range, this.keep(2))
+    this.leaking = new Likeness(4, range, this.keep(0.7))
   }
 
   // What an average over some seconds keeps of its past at each block.
@@ -359,24 +513,21 @@ export class EchoCanceller {
 
   process(mic: Float32Array, left?: Float32Array, right = left): Heard {
     const playing = !!left?.some(Boolean) || !!right?.some(Boolean)
+    if (this.opening && playing && this.audible)
+      this.unknowable = this.used.delay + this.used.partitions.length
+    this.opening = false
     if (playing) this.ringing = this.played.length + 1
     if (!this.ringing) {
       this.recent = []
-      return { samples: mic, level: this.loudness(mic), masking: 0 }
+      return { samples: mic, level: rms(mic), masking: 0 }
     }
     this.ringing--
     this.listen(playing, left, right)
     return this.cancel(mic)
   }
 
-  private loudness(samples: Float32Array) {
-    let sum = 0
-    for (const x of samples) sum += x * x
-    return Math.sqrt(sum / samples.length)
-  }
-
   private listen(playing: boolean, left?: Float32Array, right?: Float32Array) {
-    const { block, fourier, slow } = this
+    const { block, fourier } = this
     const { re, im } = fourier
     const [a, b] = this.last
     re.set(a)
@@ -386,13 +537,8 @@ export class EchoCanceller {
       b[i] = im[i + block] = right?.[i] ?? 0
     }
     const next = this.played.pop()!
-    const [l, r] = next.ears
-    fourier.forward(l, r)
-    const past = this.played[0]
-    const [from, to] = this.range
-    for (let k = from; k < to; k++)
-      next.power[k] = slow * past.power[k] + (l.re[k] + r.re[k]) ** 2 + (l.im[k] + r.im[k]) ** 2
-    next.age = playing ? past.age + 1 : 0
+    fourier.forward(next.ears[0], next.ears[1])
+    next.age = playing ? this.played[0].age + 1 : 0
     this.played.unshift(next)
   }
 
@@ -404,14 +550,12 @@ export class EchoCanceller {
     this.turn++
     used.predict(played)
     const past = { re: used.echo.re.slice(), im: used.echo.im.slice() }
-    if (used.known) {
-      used.learn(played, fourier, this.turn, 0, 1)
-      used.predict(played)
-    }
+    used.learn(played, fourier, this.turn, 0, 1)
+    used.predict(played)
+    trial.predict(played)
     fourier.inverse(past, used.echo)
     const first = re.slice(block),
       echo = im.slice(block)
-    trial.predict(played)
     fourier.inverse(trial.echo, spectrum(bins))
     const other = re.slice(block)
     re.fill(0)
@@ -426,21 +570,59 @@ export class EchoCanceller {
     im.fill(0)
     re.set(mic, block)
     fourier.forward(sound)
-    const samples = mic.map((x, i) => x - first[i] - ((echo[i] - first[i]) * (i + 1)) / block)
+
+    const samples = this.audible
+      ? mic.map((x, i) => x - first[i] - ((echo[i] - first[i]) * (i + 1)) / block)
+      : mic.slice()
     const heard: Heard = { samples, level: 0, masking: 0 }
     this.recent.push({ mic, heard })
     if (this.recent.length > (corrected * this.rate) / block) this.recent.shift()
-    if (this.compare(sound)) this.revise()
-    else this.measure(heard, sound, used.error, used.unsure)
-    trial.learn(played, fourier, this.turn, eagerness, 0)
+    if (this.turned(mic, echo) || this.compare(sound)) {
+      heard.corrected = true
+      this.leaking.forget()
+      this.revise()
+    } else this.measure(heard, sound, used.error, used.unsure)
+    this.reconsider(heard, sound)
+    trial.learn(played, fourier, this.turn, eagerness)
     this.follow(sound)
     return heard
   }
 
-  // Whether the path in use has been replaced.
+  // Someone turned the volume: the microphone hears what was expected, only
+  // louder or softer. Notes not played since would be wrong for a long time.
+  private turned(mic: Float32Array, echo: Float64Array) {
+    if (!this.audible) return false
+    const { volume, used, trial } = this
+    const keep = this.keep(0.1)
+    let a = 0,
+      b = 0,
+      ab = 0
+    for (let i = 0; i < mic.length; i++) {
+      a += mic[i] ** 2
+      b += echo[i] ** 2
+      ab += mic[i] * echo[i]
+    }
+    volume.mic = keep * volume.mic + a
+    volume.echo = keep * volume.echo + b
+    volume.both = keep * volume.both + ab
+    const gain = volume.both / (volume.echo + 1e-9)
+    const same = gain > 0 && volume.both ** 2 > 0.8 * volume.mic * volume.echo
+    volume.blocks = same && Math.abs(Math.log2(gain)) > 0.4 ? volume.blocks + 1 : 0
+    if ((volume.blocks * this.block) / this.rate < 0.1) return false
+    this.volume = { mic: 0, echo: 0, both: 0, blocks: 0 }
+    used.scale(gain)
+    trial.copy(used)
+    for (const average of [this.before, this.after, this.tried]) average.fill(0)
+    this.proof = most
+    this.advantage = this.quiet = 0
+    return true
+  }
+
+  // Decide which path to use, and whether to apply it. Tells whether the sound
+  // of the last moments has to be corrected.
   private compare(sound: Spectrum) {
     const { used, trial, before, after, tried } = this
-    const keep = this.keep(0.25)
+    const keep = this.keep(moment)
     const pairs = [
       [before, sound],
       [after, used.error],
@@ -450,153 +632,227 @@ export class EchoCanceller {
       for (let b = 0; b < bands; b++) average[b] *= keep
       for (let k = 0; k < re.length; k++) average[this.bandOf[k]] += (1 - keep) * (re[k] ** 2 + im[k] ** 2)
     }
-    // How much less sound there is, as an average of all bands. The loudest
-    // alone say little: a filter always finds some of the music in a held note,
-    // even in that of a voice.
-    const gain = (x: Float64Array, y: Float64Array) =>
-      x.reduce((all, power, b) => all + Math.log2((power + 1e-3) / (y[b] + 1e-3)), 0) / bands
+    // No band says much alone, however large the difference.
     const seconds = this.block / this.rate
-    const won = gain(after, tried)
-    this.news *= this.keep(2)
+    const bits = (x: Float64Array, y: Float64Array) =>
+      seconds *
+      x.reduce(
+        (sum, power, b) => sum + Math.max(-2, Math.min(2, Math.log2((power + 1e-3) / (y[b] + 1e-3)))),
+        0,
+      )
+    const leak = this.keep(3)
+    this.proof = leak * this.proof + bits(before, after)
+    this.trialProof = leak * this.trialProof + bits(before, tried)
+    const gain = bits(after, tried)
+    this.advantage = leak * this.advantage + gain
+    this.quiet = leak * this.quiet + (this.calm > moment ? gain : 0)
+    if (this.audible) this.proof = Math.min(most, this.proof)
+
     const [mic, left, other] = [before, after, tried].map(total)
-    // The first time a voice on headphones must not pass for an echo. A solo
-    // fills few bands, but there it takes away most of the sound.
-    const [bandwise, overall] = used.known ? [0.5, 2] : [1, 4]
-    const wins = (won > bandwise && other < left) || (won > 0 && left > overall * other)
-    this.better = wins ? this.better + 1 : 0
-    this.worse = used.known && gain(before, after) < -0.5 && left > mic ? this.worse + 1 : 0
-    this.lost = won < -0.5 && other > left ? this.lost + 1 : 0
-    if (this.better * seconds > 0.1) {
+    // It clearly adds sound, and not because the volume was just turned down.
+    const { volume } = this
+    const alike = volume.both ** 2 > 0.5 * volume.mic * volume.echo
+    if (this.audible && left > 1.12 * mic && !alike) this.proof -= harm * seconds
+    const needed = this.resembles ? enough : enoughAlone
+    if ((this.advantage > needed || this.quiet > enough) && other < left) {
       used.copy(trial)
-      used.known = true
-      this.news = 1
       used.settle(this.fourier)
       after.set(tried)
-      this.better = this.worse = 0
-      return true
-    }
-    if (this.worse * seconds > 0.1) {
-      used.clear(used.delay)
-      used.error.re.set(sound.re)
-      used.error.im.set(sound.im)
+      this.proof = this.trialProof
+      this.advantage = this.quiet = 0
+      if (this.audible) {
+        this.expect(leftByNew)
+        return true
+      }
+    } else if (this.advantage < -6 && left < other) {
+      // It still looks where the music arrives, or it would never get there.
+      const { delay } = trial
       trial.copy(used)
-      after.set(before)
-      tried.set(before)
-      this.worse = 0
-      return true
-    }
-    if (this.lost * seconds > 0.5) {
-      trial.copy(used)
+      if (delay !== used.delay) trial.move(delay)
       tried.set(after)
-      this.lost = 0
+      this.trialProof = this.proof
+      this.advantage = this.quiet = 0
     }
-    return false
+    if (!this.audible && this.proof > needed && total(after) < mic) {
+      return (this.audible = true)
+    }
+    if (this.proof > -4 || left < mic) return false
+    // It is wrong everywhere, also where nothing has been played since.
+    const { audible } = this
+    this.audible = false
+    this.expect(leftAtFirst)
+    used.clear(used.delay)
+    used.error.re.set(sound.re)
+    used.error.im.set(sound.im)
+    trial.copy(used)
+    after.set(before)
+    tried.set(before)
+    this.proof = this.trialProof = this.advantage = this.quiet = 0
+    if (audible) this.arriving.forget()
+    return audible
   }
 
   // What was played is still at hand, so the sound of the last moments can be
   // corrected as if the path had been known. It goes back to where the new
-  // path begins to be the better one.
+  // path begins to be the better one, and always covers the last block, whose
+  // end is where the next one begins.
   private revise() {
     const { block, bins, fourier, used, recent, played } = this
     const { re, im } = fourier
     const errors: { clean: Float64Array; unsure: Float64Array }[] = []
-    let from = recent.length,
+    let from = recent.length - 1,
       gained = 0,
-      most = 0
+      best = 0
     for (let i = recent.length - 1; i >= 0; i--) {
       const { mic, heard } = recent[i]
-      used.predict(played, recent.length - 1 - i)
-      fourier.inverse(used.echo, spectrum(bins))
-      const clean = Float64Array.from(mic, (x, j) => x - re[j + block])
+      if (this.audible) {
+        used.predict(played, recent.length - 1 - i)
+        fourier.inverse(used.echo, spectrum(bins))
+      }
+      const clean = Float64Array.from(mic, (x, j) => (this.audible ? x - re[j + block] : x))
       errors[i] = { clean, unsure: used.unsure.slice() }
       for (let j = 0; j < block; j++) gained += heard.samples[j] ** 2 - clean[j] ** 2
-      if (gained < most) continue
-      most = gained
+      if (gained < best) continue
+      best = gained
       from = i
     }
+    if (this.audible)
+      for (let i = from + 1; i < recent.length; i++) this.join(errors[i - 1].clean, errors[i].clean)
     const error = spectrum(bins),
       sound = spectrum(bins)
     for (let i = from; i < recent.length; i++) {
       const { mic, heard } = recent[i]
       const { samples } = heard
       const { clean, unsure } = errors[i]
+      for (let j = 0; j < block; j++) {
+        const part = i === from ? (j + 1) / block : 1
+        samples[j] += (clean[j] - samples[j]) * part
+      }
       re.fill(0)
       im.fill(0)
       re.set(clean, block)
       im.set(mic, block)
       fourier.forward(error, sound)
       this.measure(heard, sound, error, unsure)
-      for (let j = 0; j < block; j++) {
-        const x = clean[j]
-        samples[j] = i === from ? samples[j] + ((x - samples[j]) * (j + 1)) / block : x
-      }
     }
+    // The next block learns from the error of the last.
+    used.error.re.set(error.re)
+    used.error.im.set(error.im)
+  }
+
+  // The path has learnt from one block at a time, so its very first moments may
+  // hold a step between two of them, heard as a click. It is one when the sound
+  // bends there more than anywhere around.
+  private join(a: Float64Array, b: Float64Array) {
+    const x = [...a.subarray(-seam), ...b.subarray(0, seam)]
+    const bends = x.slice(2).map((v, i) => x[i] - 2 * x[i + 1] + v)
+    const [rise, fall] = bends.splice(seam - 2, 2)
+    const step = (rise - fall) / 2
+    if (Math.abs(step) < Math.max(...bends.map(Math.abs))) return
+    for (let i = 0; i < seam; i++) {
+      const part = (step / 2) * (1 - (i + 0.5) / seam)
+      a[a.length - 1 - i] += part
+      b[i] -= part
+    }
+  }
+
+  private expect(leaves: number) {
+    this.leaves = leaves
+    this.lately = { left: 0, removed: 0 }
+  }
+
+  // The powers left and removed by a path, and what in the former may be a
+  // voice when `doubt` is the power that it could not have removed.
+  private weigh(sound: Spectrum, error: Spectrum, doubt?: Float64Array) {
+    const left = new Float64Array(bands),
+      removed = new Float64Array(bands),
+      unsure = new Float64Array(bands)
+    for (let k = 0; k < this.bins; k++) {
+      const b = this.bandOf[k]
+      left[b] += error.re[k] ** 2 + error.im[k] ** 2
+      removed[b] += (sound.re[k] - error.re[k]) ** 2 + (sound.im[k] - error.im[k]) ** 2
+      if (doubt) unsure[b] += doubt[k]
+    }
+    // Speakers distort and rooms are longer than the filter, so some of the
+    // music always remains, in the bands where it was and for a moment after.
+    // More of it does where the path is not yet known.
+    const voice = left.reduce((sum, x, b) => sum + Math.max(0, x - 0.25 * removed[b] - 2 * unsure[b]), 0)
+    return { left: total(left), removed: total(removed), level: this.level(voice) }
+  }
+
+  // From the power of a transform to the level of its samples.
+  private level(power: number) {
+    return Math.sqrt(power) / this.block
   }
 
   // Tell a voice from what is left of the music.
   private measure(heard: Heard, sound: Spectrum, error: Spectrum, doubt: Float64Array) {
-    const { bins, bandOf, used } = this
-    if (!used.known) {
-      heard.level = this.loudness(heard.samples)
+    if (!this.audible) {
+      heard.level = rms(heard.samples)
       heard.masking = 0
+      this.calm = 0
       return
     }
-    const left = new Float64Array(bands),
-      removed = new Float64Array(bands),
-      unsure = new Float64Array(bands)
-    for (let k = 0; k < bins; k++) {
-      const b = bandOf[k]
-      left[b] += error.re[k] ** 2 + error.im[k] ** 2
-      removed[b] += (sound.re[k] - error.re[k]) ** 2 + (sound.im[k] - error.im[k]) ** 2
-      unsure[b] += doubt[k] / 2
-    }
-    let voice = 0,
-      music = 0
-    for (let b = 0; b < bands; b++) {
-      voice += Math.max(0, left[b] - 4 * unsure[b])
-      music += removed[b]
-    }
-    // From the power of a transform to that of its samples.
-    const rms = (power: number) => Math.sqrt(power) / this.block
-    // Speakers distort and rooms are longer than the filter, so some of the
-    // music always remains, for a moment after it too. More of it does while
-    // the path is still being learnt.
-    this.masking = Math.max((0.2 + 0.5 * this.news) * rms(music), this.masking * this.keep(0.2))
-    heard.level = rms(voice)
+    const { left, removed, level } = this.weigh(sound, error, doubt)
+    this.masking = Math.max(this.leaves * this.level(removed), this.masking * this.keep(0.2))
+    // A voice can only make it look like more than it is, so it never grows.
+    const { lately } = this
+    const keep = this.keep(0.3)
+    lately.left = keep * lately.left + left
+    lately.removed = keep * lately.removed + removed
+    this.leaves = Math.max(
+      leftAlways,
+      Math.min(this.leaves, Math.sqrt(lately.left / (lately.removed + 1e-9))),
+    )
+    heard.level = this.unknowable-- > 0 ? 0 : level
     heard.masking = this.masking
+    this.calm = level > Math.max(hush, this.masking) ? 0 : this.calm + this.block / this.rate
   }
 
-  // Try the path where the sound of the speakers arrives, whatever the latency.
+  // Two more chances to recognise the notes that `used` did not know yet: from
+  // `trial`, which learns them sooner, and from `used` itself some time later.
+  // The voice is the same for all of them, so the lowest level is the best.
+  private reconsider(heard: Heard, sound: Spectrum) {
+    if (!this.audible) return
+    const { block, bins, fourier, used, trial, recent, played } = this
+    const { re, im } = fourier
+    heard.level = Math.min(heard.level, this.weigh(sound, trial.error).level)
+    const ago = Math.round((hindsight * this.rate) / block)
+    const past = recent[recent.length - 1 - ago]
+    if (!past || past.heard.level < Math.max(hush, past.heard.masking) / 2) return
+    used.predict(played, ago)
+    fourier.inverse(used.echo, spectrum(bins))
+    const clean = past.mic.map((x, i) => x - re[i + block])
+    const before = spectrum(bins),
+      error = spectrum(bins)
+    re.fill(0)
+    im.fill(0)
+    re.set(clean, block)
+    im.set(past.mic, block)
+    fourier.forward(error, before)
+    const { level } = this.weigh(before, error, used.unsure)
+    // A path that has just learnt may explain a little of anything.
+    if (level < past.heard.level / 2) past.heard.level = level
+  }
+
+  // Keep the trial where the sound of the speakers arrives, whatever the latency.
   private follow(sound: Spectrum) {
-    const { own, slow, trial, used, before, after } = this
-    const [from, to] = this.range
+    const { trial, used, played } = this
     const seconds = this.block / this.rate
-    for (let k = from; k < to; k++) own[k] = slow * own[k] + sound.re[k] ** 2 + sound.im[k] ** 2 + 1e-12
-    const likeness = this.cross.map((cross, delay) => {
-      const { ears, power, age } = this.played[delay]
-      const [l, r] = ears
-      let shared = 0
-      for (let k = from; k < to; k++) {
-        const a = l.re[k] + r.re[k],
-          b = l.im[k] + r.im[k]
-        cross.re[k] = slow * cross.re[k] + sound.re[k] * a + sound.im[k] * b
-        cross.im[k] = slow * cross.im[k] + sound.im[k] * a - sound.re[k] * b
-        shared += (cross.re[k] ** 2 + cross.im[k] ** 2) / own[k] / (power[k] + 1e-12)
-      }
-      // Any sound resembles the very first moments of a song.
-      return age < 5 ? 0 : shared / (to - from)
-    })
-    const best = Math.max(...likeness)
+    const arriving = this.arriving.measure(sound, played)
+    const leaking = this.leaking.measure(this.audible ? used.error : sound, played, used.delay)
+    const best = Math.max(...arriving)
+    this.resembles = Math.max(...leaking) > alikeness
     // A loop resembles itself after every bar.
-    const nearest = likeness.findIndex((x) => x > 0.8 * best)
+    const nearest = arriving.findIndex((x) => x > 0.8 * best)
     const steady = Math.abs(nearest - this.nearest) <= 1
     this.nearest = nearest
     const outside = nearest < trial.delay || (nearest - trial.delay) * seconds > 0.08
-    const works = used.known && 10 * total(after) < total(before)
-    this.misplaced = outside && steady && !works && best > 0.12 ? this.misplaced + 1 : 0
-    if (this.misplaced * seconds < 0.25) return
-    trial.clear(Math.max(0, nearest - 1))
-    this.lost = 0
+    // The clearer it is, the sooner it is believed.
+    this.misplaced = outside && steady ? this.misplaced + Math.min(best, 0.12) * seconds : 0
+    if (this.misplaced < 0.03) return
     this.misplaced = 0
+    trial.move(Math.max(0, nearest - 2))
+    if (!this.audible) used.move(trial.delay)
   }
 }

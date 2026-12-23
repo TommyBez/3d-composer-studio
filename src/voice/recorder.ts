@@ -147,8 +147,9 @@ export class Recorder {
   // that confirms its end. Nothing is done with them until then, and if the
   // voice resumes the whole phrase is sent again.
   private follow(gate: SpeechGate, chunk: Chunk, rate: number) {
-    // What seemed a voice may also turn out to be the music.
-    if (!gate.voiced || (this.live?.words && !gate.pausing)) this.forget()
+    // What seemed a voice may also turn out to be the music, or part of what was
+    // sent may have been corrected since.
+    if (!gate.voiced || chunk.corrected || (this.live?.words && !gate.pausing)) this.forget()
     if (!gate.voiced || this.live?.words) return
     if (this.live) this.live.listener.push(chunk.samples)
     else if (this.callbacks.listen) {
@@ -169,7 +170,8 @@ export class Recorder {
   }
   private commit(gate: SpeechGate, samples: Float32Array, rate: number, endAt: number, last?: Chunk) {
     // The longest phrases may be cut on the very chunk where the voice resumes.
-    if (this.live?.words && this.live.lastSound !== gate.lastSound) this.forget()
+    // Their last sound may also turn out to be music: the words are still right.
+    if (last?.corrected || (this.live?.words && this.live.lastSound < gate.lastSound)) this.forget()
     const live = this.live
     this.live = undefined
     if (live && !live.words && last) live.listener.push(last.samples)

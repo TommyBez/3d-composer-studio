@@ -2,9 +2,12 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { connectMic, intensity, musicalInput, SpeechGate, type Chunk } from "../src/voice/input.ts"
 import { blockSize, EchoCanceller } from "../src/voice/echo.ts"
+import { Recorder } from "../src/voice/recorder.ts"
+import type { Engine } from "../src/audio/engine.ts"
 import { drySynth } from "../scripts/dry-synth.ts"
 import { session, type PlayedRole } from "../src/music/session.ts"
 import { score } from "../src/music/score.ts"
+import { applyEdits, playBand } from "../src/music/edits.ts"
 import { frequency } from "../src/music/theory.ts"
 import { singer } from "./sung-input.ts"
 
@@ -12,8 +15,7 @@ const rate = 48000
 
 const band: PlayedRole[] = ["drums", "bass", "piano", "harmony"]
 // A loop as it leaves the studio, at the level of a normal mix.
-function music(seconds: number, rate = 48000, layers = band) {
-  const song = session(true)
+function music(seconds: number, rate = 48000, layers = band, song = session(true)) {
   const part = score(song)
   const played = [new Float32Array(seconds * rate), new Float32Array(seconds * rate)]
   for (const id of layers) {
@@ -85,18 +87,23 @@ function speech(duration: number, level: number) {
   return pcm.map((x) => x * scale)
 }
 
-// Someone humming exactly the notes that are playing.
-function humming(seconds: number, id: PlayedRole, level: number) {
+// Someone humming exactly the notes that are playing, an octave below, or in
+// the same octave with a voice that is almost a pure tone.
+function humming(seconds: number, id: PlayedRole, level: number, pure = false) {
   const song = session(true)
   const pcm = new Float32Array(seconds * rate)
+  let phase = 0
   for (const { at, length, pitch } of score(song)[id]) {
     const from = Math.round(((at * 60) / song.bpm) * rate)
     const count = ((length * 60) / song.bpm) * rate
-    for (let i = 0; i < count && from + i < pcm.length; i++)
+    if (!pure) phase = 0
+    for (let i = 0; i < count && from + i < pcm.length; i++) {
+      const vibrato = pure ? 0.2 * Math.sin((2 * Math.PI * 5 * i) / rate) : 0
       for (let h = 1; h < 6; h++)
         pcm[from + i] +=
-          ((level * Math.min(1, i / 1500, (count - i) / 1500)) / h) *
-          Math.sin((2 * Math.PI * h * frequency(pitch - 12) * i) / rate)
+          ((level * Math.min(1, i / 1500, (count - i) / 1500)) / h ** (pure ? 3 : 1)) * Math.sin(h * phase)
+      phase += (2 * Math.PI * frequency(pitch - (pure ? 0 : 12) + vibrato)) / rate
+    }
   }
   return pcm
 }
@@ -108,6 +115,7 @@ function listen(
   voice = new Float32Array(echo.length),
   rate = 48000,
   canceller = new EchoCanceller(rate),
+  input = (_chunk: Chunk) => {},
 ) {
   const size = blockSize(rate)
   const random = noise(11)
@@ -120,6 +128,7 @@ function listen(
     const [l, r] = played.map((side) => side.subarray(k, k + size))
     const chunk = Object.assign(canceller.process(mic, l, r), { at: k / rate })
     heard.push(chunk.samples)
+    input(chunk)
     const phrase = gate.push(chunk)
     const to = (k + size) / rate
     if (phrase) phrases.push({ from: to - phrase.length / rate, to })
@@ -159,10 +168,10 @@ for (const [device, latency, rate] of [
     const { phrases, removed, error } = listen(played, echo, voiceAt(11, 7, 2, 1, rate), rate)
     assert.ok(removed(6, 7) < -8, `${removed(6, 7)}`)
     assert.ok(error(7, 9) < -8, `${error(7, 9)}`)
-    // At most a moment of music may pass before it is recognised.
+    // At most one short piece of music may pass before it is recognised.
     const last = phrases.pop()!
     assert.ok(last.from > 6.5 && last.to < 10)
-    assert.ok(phrases.every(({ from, to }) => to < 4 && to - from < 1.6))
+    assert.ok(phrases.length < 2 && phrases.every(({ from, to }) => to < 4.5 && to - from < 2.7))
   })
 
 for (const change of ["alzare il volume", "spostare il computer"])
@@ -220,6 +229,166 @@ test("sugli altoparlanti i comandi arrivano interi, anche detti mentre la musica
   }
 })
 
+test("una sola parola detta piano sulle prime note arriva come comando", () => {
+  const played = music(4)
+  for (const side of played) {
+    side.copyWithin(rate, 0)
+    side.fill(0, 0, rate)
+  }
+  const sound = speakers(played, 0.06)
+  const scale = 0.03 / intensity(sound.subarray(rate))
+  const echo = sound.map((x) => x * scale)
+  for (const at of [1.1, 2]) {
+    const voice = new Float32Array(4 * rate)
+    voice.set(speech(0.45, 0.03), at * rate)
+    const { phrases } = listen(played, echo, voice)
+    assert.equal(phrases.length, 1)
+    assert.ok(phrases[0].from < at && phrases[0].to > at + 0.45, `${at}`)
+  }
+})
+
+for (const [name, level, later] of [
+  ["a basso volume", 0.012, 1],
+  ["dopo un calo di 12 dB", 0.08, 0.25],
+] as const)
+  test(`poche note di un Rhodes da solo ${name} vengono tolte e non diventano comandi`, () => {
+    const played = music(12, rate, ["piano"], playBand(applyEdits(session(), ["style Soul"]).song))
+    const echo = speakers(played, 0.06)
+    const scale = level / intensity(echo)
+    for (let i = 0; i < echo.length; i++) echo[i] *= scale * (i < 6 * rate ? 1 : later)
+    const { phrases, removed } = listen(played, echo)
+    assert.ok(removed(1, 5) < -6, `${removed(1, 5)}`)
+    assert.ok(removed(7, 12) < -10, `${removed(7, 12)}`)
+    assert.ok(phrases.length < 2, `${phrases.length}`)
+  })
+
+for (const [name, style, id, latency] of [
+  ["la melodia Soul", "Soul", "lead", 0.04],
+  ["il piano R&B", "R&B", "piano", 0.13],
+] as const)
+  test(`${name} senza altri strumenti non diventa mai un comando`, () => {
+    const played = music(10, rate, [id], playBand(applyEdits(session(), [`style ${style}`]).song))
+    const echo = speakers(played, latency)
+    const scale = 0.03 / intensity(echo)
+    const { phrases } = listen(
+      played,
+      echo.map((x) => x * scale),
+    )
+    assert.deepEqual(phrases, [])
+  })
+
+test("un assolo si impara di nuovo quando il computer si sposta, senza mai aggiungere altra musica", () => {
+  const played = music(9, rate, ["lead"], playBand(applyEdits(session(), ["style Soul"]).song))
+  const echo = speakers(played, 0.05, rate, 21)
+  const scale = 0.03 / intensity(echo)
+  echo.set(speakers(played, 0.09, rate, 26).subarray(5 * rate), 5 * rate)
+  const { removed } = listen(
+    played,
+    echo.map((x) => x * scale),
+  )
+  assert.ok(removed(6, 7) < -4, `${removed(6, 7)}`)
+  assert.ok(removed(8, 9) < -8, `${removed(8, 9)}`)
+})
+
+test("un comando finisce in tempo anche se microfono e altoparlanti non hanno lo stesso orologio", () => {
+  const played = music(12, rate, band, playBand(applyEdits(session(), ["style Epic"]).song))
+  const sound = speakers(played, 0.05)
+  const scale = 0.03 / intensity(sound)
+  // Fifty parts in a million: they part by a sample about every half a second.
+  const echo = sound.map((_, i) => {
+    const at = i * (1 - 5e-5)
+    const n = Math.floor(at)
+    return scale * (sound[n] + (at - n) * ((sound[n + 1] ?? 0) - sound[n]))
+  })
+  const voice = new Float32Array(12 * rate)
+  voice.set(speech(1.2, 0.03), 8 * rate)
+  const { phrases } = listen(played, echo, voice)
+  assert.equal(phrases.length, 1)
+  assert.ok(phrases[0].from < 8 && phrases[0].to > 9.2 && phrases[0].to < 11, `${phrases[0].to}`)
+})
+
+test("i primi istanti di musica corretti nella ripresa non hanno scatti tra un blocco e l’altro", () => {
+  const played = music(4, rate, band, playBand(applyEdits(session(), ["style Soul"]).song))
+  const echo = speakers(played, 0.05, rate, 21)
+  const scale = 0.03 / intensity(echo)
+  const { left } = listen(
+    played,
+    echo.map((x) => x * scale),
+  )
+  const bend = (i: number) => Math.abs(left[i - 1] - 2 * left[i] + left[i + 1])
+  for (let end = 1024; end < 3 * rate; end += 1024) {
+    let around = 0.004
+    for (let i = end - 200; i < end + 200; i++)
+      if (i < end - 2 || i > end + 1) around = Math.max(around, bend(i))
+    assert.ok(Math.max(bend(end - 1), bend(end)) < 1.5 * around, `${end / rate}`)
+  }
+})
+
+test("chi canticchia note quasi pure all’unisono in cuffia si sente per intero", () => {
+  const played = music(9, rate, ["lead"])
+  const voice = humming(9, "lead", 0.05, true)
+  const { left } = listen(played, new Float32Array(9 * rate), voice)
+  let kept = 0,
+    sung = 0
+  for (let k = 0; k + 1024 <= voice.length; k += 1024) {
+    const level = intensity(voice.subarray(k, k + 1024))
+    if (level < 0.01) continue
+    sung++
+    const heard = voice.slice(k, k + 1024).map((x, i) => x + left[k + i])
+    if (intensity(heard) > level * 0.5) kept++
+  }
+  assert.ok(kept > 0.95 * sung, `${kept} ${sung}`)
+})
+
+test("la trascrizione riceve gli stessi campioni della frase finale, anche se la musica comincia nel mezzo", async () => {
+  const played = music(8)
+  for (const side of played) side.fill(0, 0, 2 * rate)
+  const echo = speakers(played, 0.06)
+  const scale = 0.04 / intensity(echo.subarray(2 * rate))
+  const voice = new Float32Array(8 * rate)
+  for (const at of [1.2, 5]) voice.set(speech(1.8, 0.05), at * rate)
+  const phrases: { data: Float32Array; heard?: Promise<unknown> }[] = []
+  let corrected = 0
+  const recorder = new Recorder({ context: { sampleRate: rate, currentTime: 0 } } as unknown as Engine, {
+    changed() {},
+    error: assert.fail,
+    cancelSpeech() {},
+    take() {},
+    piano() {},
+    melody() {},
+    phrase: (data, _rate, _endAt, heard) => phrases.push({ data, heard }),
+    listen: () => {
+      const sent: Float32Array[] = []
+      return {
+        push: (samples) => sent.push(samples.slice()),
+        finish: async () => sent.flatMap((samples) => [...samples]) as never,
+      }
+    },
+  })
+  // What the microphone would call, without opening one.
+  const inside = recorder as unknown as { gate: SpeechGate; input: (chunk: Chunk) => void }
+  recorder.listening = true
+  inside.gate = new SpeechGate(rate)
+  listen(
+    played,
+    echo.map((x) => x * scale),
+    voice,
+    rate,
+    new EchoCanceller(rate),
+    (chunk) => {
+      if (chunk.corrected) corrected++
+      inside.input(chunk)
+    },
+  )
+  assert.ok(corrected > 0)
+  assert.equal(phrases.length, 2)
+  for (const { data, heard } of phrases) {
+    const sent = (await heard) as number[]
+    assert.ok(sent.length > 0 && sent.length <= data.length)
+    assert.ok(sent.every((x, i) => x === data[i]))
+  }
+})
+
 for (const [name, alone] of [
   ["una sola melodia", "lead"],
   ["il solo basso", "bass"],
@@ -256,6 +425,28 @@ test("la stanza imparata vale ancora quando il microfono si riapre", () => {
   const { canceller } = listen(played, echo)
   const again = listen(played, echo, undefined, rate, new EchoCanceller(rate, canceller))
   assert.ok(again.removed(0.4, 1.4) < -14, `${again.removed(0.4, 1.4)}`)
+})
+
+test("riaprire il microfono sulla musica non crea una frase e non perde un comando detto subito", () => {
+  const played = music(10)
+  const echo = speakers(played, 0.12)
+  const { canceller } = listen(played, echo)
+  // The echo of what was played before is still arriving, but only the past
+  // filter ever knew what it was.
+  const from = 6 * rate
+  const reopen = (voice?: Float32Array<ArrayBuffer>, silent = 0) => {
+    const now = played.map((side) => side.slice(from).fill(0, 0, silent * rate))
+    const room = echo.slice(from).fill(0, 0, silent * rate)
+    return listen(now, room, voice, rate, new EchoCanceller(rate, canceller)).phrases
+  }
+  assert.deepEqual(reopen(), [])
+  const voice = new Float32Array(echo.length - from)
+  voice.set(speech(1.5, 0.05), 0.4 * rate)
+  for (const silent of [0, 0.4]) {
+    const phrases = reopen(voice, silent)
+    assert.equal(phrases.length, 1)
+    assert.ok(phrases[0].from < 0.45, `${phrases[0].from}`)
+  }
 })
 
 test("la musica che resta non apre e non tiene aperta una frase, una voce più forte sì", () => {

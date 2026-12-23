@@ -39,7 +39,7 @@ Voice commands and written requests use cloud models chosen by the server. Set `
 
 While the microphone listens for commands, each phrase it picks up is sent as audio while you speak, to be transcribed, and its language is detected automatically. The composer then receives the text and a description of the score, including any indication of detected singing. Recorded takes, imported files and video stay on the machine.
 
-The microphone is opened without the browser's call processing, which can make the music sound muffled while it is on. The studio removes its own playback from the microphone signal instead. If a Bluetooth headset is connected, the studio prefers a built-in microphone, because using the headset's microphone lowers the quality of what you hear in it.
+The microphone is opened without the browser's call processing, which can make the music sound muffled while it is on. The studio removes its own playback from the microphone signal instead. If a Bluetooth headset is connected, the studio prefers a built-in microphone, because using the headset's microphone lowers the quality of what you hear in it. Over speakers this works best when they and the microphone belong to the same device. With separate devices, commands may be understood a few seconds late, and a low bass playing alone may be mistaken for humming. Headphones avoid both.
 
 With a composer ready, try these requests one at a time in an empty song.
 

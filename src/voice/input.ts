@@ -4,7 +4,15 @@ import { blockSize, EchoCanceller } from "./echo.ts"
 // `level` is how loud a voice may be in it, and `masking` the level under which
 // the speakers may explain the sound. All but the time may be corrected for a
 // moment, when the music in the last chunks is recognised.
-export type Chunk = { at: number; samples: Float32Array; level?: number; masking?: number }
+// `corrected` marks the chunk that arrived when the samples were. The level
+// alone may also drop without notice, so it is read again at every chunk.
+export type Chunk = {
+  at: number
+  samples: Float32Array
+  level?: number
+  masking?: number
+  corrected?: boolean
+}
 const captureReady = new WeakMap<AudioContext, Promise<void>>()
 // The room learnt with one microphone still holds when it is opened again.
 const rooms = new WeakMap<AudioContext, { device: string; echo: EchoCanceller }>()
