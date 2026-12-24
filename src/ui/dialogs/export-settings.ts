@@ -15,6 +15,7 @@ import { projectText } from "../../music/project.ts"
 import { audible, loopBeats, secondsPerBeat, trackIds, trackName } from "../../music/session.ts"
 import type { Project, Song } from "../../music/session.ts"
 import { clamp } from "../../music/theory.ts"
+import { fileTitle } from "../../music/title.ts"
 import { pictures, type Picture } from "../../scene/picture.ts"
 import type { Download } from "../../studio.ts"
 
@@ -98,10 +99,7 @@ export function stems({ song }: Project) {
 // The same name the studio gives to the file. A video is an MP4 or a WebM,
 // whichever this browser can write.
 const endings = { wav: ".wav", stems: " - stems.zip", video: "", midi: ".mid", project: ".composer" }
-export function fileName({ name, song }: Project, kind: Download) {
-  const title = name?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim()
-  return (title || "3d-composer-" + song.style + "-" + song.bpm) + endings[kind]
-}
+export const fileName = (title: string, kind: Download) => fileTitle(title) + endings[kind]
 
 // Bytes, as far as they can be known before writing them.
 export function fileSize(project: Project, settings: Settings, seconds: number) {

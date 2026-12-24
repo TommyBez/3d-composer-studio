@@ -33,6 +33,9 @@ test("un progetto lasciato sulla finestra si apre, e la scheda prende il suo nom
   await expect(page.getByText("Project opened")).toBeVisible()
   await expect(page.getByRole("textbox", { name: "Song name" })).toHaveValue("Notte")
   await expect(page).toHaveTitle("Notte · 3D Composer Studio")
+  // Senza un nome suo prende quello del file.
+  await drop(page, "sera.composer", "", projectText({ song: exampleSong("Vespers") }))
+  await expect(page).toHaveTitle("sera · 3D Composer Studio")
 })
 
 test("un file MIDI diventa un brano con le sue tracce e il suo nome", async ({ page }) => {

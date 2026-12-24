@@ -133,8 +133,9 @@ const saving = {
 }
 function ProjectName() {
   const { studio: s } = useApp()
-  const { name, saved, isNew, locked } = useStore(s, (s) => ({
+  const { name, title, saved, isNew, locked } = useStore(s, (s) => ({
     name: s.project.name ?? "",
+    title: s.title,
     saved: s.saved,
     isNew: s.isNew,
     locked: s.locked,
@@ -144,14 +145,15 @@ function ProjectName() {
   const [text, setText] = useState<string>()
   const typing = useRef({ from: "", key: "" })
   const store = (text: string) => s.rename(text, typing.current.key)
+  const empty = isNew && !name
   useEffect(() => {
-    document.title = name ? name + " · 3D Composer Studio" : "3D Composer Studio"
-  }, [name])
+    document.title = empty ? "3D Composer Studio" : title + " · 3D Composer Studio"
+  }, [empty, title])
   return (
     <div className="project-name">
       <input
         aria-label="Song name"
-        placeholder="Untitled song"
+        placeholder={title}
         spellCheck="false"
         autoComplete="off"
         maxLength={maxName}

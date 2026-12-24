@@ -5,7 +5,7 @@ import { loopDelivery, type Delivery, type Depth } from "./audio/delivery.ts"
 import { encodeMidi } from "./audio/midi.ts"
 import { kindOf } from "./files.ts"
 import { maxFile, named, parseProject, projectText, validateSong } from "./music/project.ts"
-import { deleteSong, Held, loadProject, saveProject, watchSongs } from "./music/library.ts"
+import { deleteSong, Held, loadProject, newId, saveProject, songTitles, watchSongs } from "./music/library.ts"
 import { exampleSong, type ExampleName } from "./music/examples.ts"
 import { removeBar, repeatBar, restBars, takeAfter } from "./music/bars.ts"
 import { barsOf, sectionAt, songOf, written, type Section } from "./music/section.ts"
@@ -62,7 +62,7 @@ import { pianoPattern } from "./voice/rhythm.ts"
 import { quantize, type MelodyTrack } from "./voice/melody.ts"
 import { analysePhrase, evidence, type Articulation } from "./voice/analysis.ts"
 import { noteName, plural } from "./music/theory.ts"
-import { titleOf } from "./music/title.ts"
+import { fileTitle, tellApart, titleOf, type Titled } from "./music/title.ts"
 import type { Picture } from "./scene/picture.ts"
 
 export type LogEntry = {
@@ -114,8 +114,10 @@ function tracksOnPage(project: Project, before: TrackId[] = []) {
   return ids.join() === before.join() ? before : ids
 }
 
-const identified = (project: Project): Project =>
-  project.id ? project : { ...project, id: crypto.randomUUID() }
+const identified = (project: Project): Project => (project.id ? project : { ...project, id: newId() })
+
+// A song that brings no name is called like its file.
+const nameOf = ({ name }: File) => named(name.replace(/\.\w+$/, ""))
 
 function unsaved(error: unknown) {
   if (error instanceof Held) return error.message
@@ -154,6 +156,8 @@ export class Studio {
   history: LogEntry[] = []
   previous: Project[] = []
   future: Project[] = []
+  // What the songs of this browser are called.
+  private titles: Titled[] = []
   // The steps of the other songs that have been open in this page.
   private steps = new Map<string, Pick<Studio, "previous" | "future">>()
   projection = false
@@ -203,6 +207,7 @@ export class Studio {
       this.changed()
     })
     this.unwatch = watchSongs(this.follow)
+    void this.readTitles()
     window.addEventListener("pagehide", this.pageHidden)
     window.addEventListener("beforeunload", this.leaving)
     window.addEventListener("pointerdown", this.press, true)
@@ -216,6 +221,18 @@ export class Studio {
 
   get song() {
     return this.project.song
+  }
+  // The one name that the song has here, in the lists and in its files.
+  get title() {
+    const { id, name } = this.project
+    if (name) return name
+    const title = titleOf(this.project)
+    const alike = this.titles.filter((other) => other.id !== id && other.title.startsWith(title))
+    return tellApart([...alike, { id: id!, title }]).get(id!)!
+  }
+  private readTitles = async () => {
+    this.titles = await songTitles().catch(() => [])
+    this.changed()
   }
   get locked() {
     return !!this.recorder.recording
@@ -293,6 +310,7 @@ export class Studio {
   // The same song may be open in another tab. What is written there is seen
   // here too, or the next edit would cancel it.
   private follow = async () => {
+    void this.readTitles()
     const busy = () => !!this.toSave || this.locked
     const { project } = this
     if (busy()) return
@@ -484,7 +502,7 @@ export class Studio {
   // its steps, which wait for it to come back. Returns the way back to a song
   // that is kept among the others.
   private replaceProject(project: Project): Action | undefined {
-    const { project: left, isNew, previous, future } = this
+    const { project: left, title, isNew, previous, future } = this
     this.abortCommands()
     this.recorder.reset()
     this.history = []
@@ -497,8 +515,9 @@ export class Studio {
     Object.assign(this, this.steps.get(next.id!) ?? { previous: [], future: [] })
     onPage.set(next, tracksOnPage(next))
     this.update(next)
+    void this.readTitles()
     if (isNew || left === this.untouched) return
-    return { label: "Back to " + titleOf(left), run: () => void this.open(left.id!) }
+    return { label: "Back to " + title, run: () => void this.open(left.id!) }
   }
   // Another song takes the place of the open one, which stays among the others.
   newSession = () => {
@@ -860,7 +879,8 @@ export class Studio {
       else if (kind === "midi") await this.openMidi(file)
       else {
         if (file.size > maxFile) throw new Error()
-        this.replaceProject(parseProject(await file.text()))
+        const project = parseProject(await file.text())
+        this.replaceProject({ ...nameOf(file), ...project })
         this.notify("Project opened", file.name)
       }
     } catch {
@@ -891,8 +911,7 @@ export class Studio {
     const { readMidi } = await import("./audio/midi-reader.ts")
     const data = new Uint8Array(await file.arrayBuffer())
     const { song, bars, parts, left, meter } = readMidi(data)
-    const name = file.name.replace(/\.midi?$/i, "")
-    this.replaceProject({ song: validateSong(song), ...named(name) })
+    this.replaceProject({ song: validateSong(song), ...nameOf(file) })
     const kept = song.progression.length
     const about = [
       plural(parts - left, "track"),
@@ -907,9 +926,7 @@ export class Studio {
   async export(kind: Download, settings: ExportSettings = {}) {
     const { delivery = loopDelivery, depth = 24, picture } = settings
     const current = this.project
-    // Characters that a file system may refuse.
-    const title = current.name?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim()
-    const name = title || "3d-composer-" + this.song.style + "-" + this.song.bpm
+    const name = fileTitle(this.title)
     // Ready at once, whatever else is being made.
     if (kind === "midi" || kind === "project") {
       const [content, type, extension] =

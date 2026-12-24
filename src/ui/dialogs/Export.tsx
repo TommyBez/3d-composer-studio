@@ -233,8 +233,9 @@ function Footer({
   known: boolean
 }) {
   const { studio: s } = useApp()
-  const { project, exporting, progress } = useStore(s, (s) => ({
+  const { project, title, exporting, progress } = useStore(s, (s) => ({
     project: s.project,
+    title: s.title,
     exporting: s.exporting,
     progress: s.progress,
   }))
@@ -250,7 +251,7 @@ function Footer({
     () => (refused ? 0 : fileSize(project, settings, seconds)),
     [project, settings, seconds, refused],
   )
-  const name = fileName(project, kind)
+  const name = fileName(title, kind)
   function write() {
     const { notice } = s
     const own: Job = {

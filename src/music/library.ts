@@ -3,6 +3,7 @@
 // written only when the store does not hold it yet.
 import { named, validateSong, validateTake } from "./project.ts"
 import type { Project, Song, Take } from "./session.ts"
+import { tellApart, titleOf, type Titled } from "./title.ts"
 
 type Row = {
   song: Song
@@ -13,7 +14,10 @@ type Row = {
   // the page is opened again, and is not worth a place among the songs.
   draft?: boolean
 }
-export type Saved = { id: string; name?: string; song: Song; changed: number; voice: boolean }
+export type Saved = Titled & { song: Song; changed: number; voice: boolean }
+
+// It starts with the time: songs are sorted by when they were begun.
+export const newId = () => Date.now().toString(36) + "-" + crypto.randomUUID()
 
 // An earlier version, open in another tab, keeps the songs to itself.
 export class Held extends Error {
@@ -108,7 +112,9 @@ let last = ""
 
 let channel: BroadcastChannel | undefined
 const tabs = () => (channel ??= new BroadcastChannel("helium-3d-composer"))
-// Another tab has written a song, or this one is looked at again.
+const watchers = new Set<() => void>()
+// Another tab has written a song, or this one is looked at again. A song that is
+// not the open one may also have changed here.
 export function watchSongs(changed: () => void) {
   const channel = tabs()
   const shown = () => {
@@ -116,9 +122,11 @@ export function watchSongs(changed: () => void) {
   }
   channel.addEventListener("message", changed)
   document.addEventListener("visibilitychange", shown)
+  watchers.add(changed)
   return () => {
     channel.removeEventListener("message", changed)
     document.removeEventListener("visibilitychange", shown)
+    watchers.delete(changed)
   }
 }
 
@@ -131,7 +139,7 @@ type Saving = {
   stored?: boolean
 }
 export async function saveProject(
-  { id = crypto.randomUUID(), song, take, name }: Project,
+  { id = newId(), song, take, name }: Project,
   { draft = false, current = true, stored = false }: Saving = {},
 ) {
   // It may be the last save of a page that is closing: everything is queued
@@ -224,25 +232,36 @@ function readable(take: Take) {
   }
 }
 
-// The latest first. What cannot be read stays in the store, for the version
-// that wrote it.
-export async function savedSongs(): Promise<Saved[]> {
+// What cannot be read stays in the store, for the version that wrote it.
+async function songs<T>(read: (row: Row, id: string) => T): Promise<T[]> {
   const songs = (await begin("songs", "readonly")).objectStore("songs")
   const [ids, rows] = await Promise.all([
     answer(songs.getAllKeys()),
     answer(songs.getAll() as IDBRequest<Row[]>),
   ])
-  return rows
-    .flatMap((row, i): Saved[] => {
-      if (row.draft) return []
-      try {
-        const song = validateSong(row.song)
-        return [{ id: String(ids[i]), song, changed: row.changed, voice: !!row.takeId, ...named(row.name) }]
-      } catch {
-        return []
-      }
-    })
-    .sort((a, b) => b.changed - a.changed)
+  return rows.flatMap((row, i): T[] => {
+    if (row.draft) return []
+    try {
+      return [read(row, String(ids[i]))]
+    } catch {
+      return []
+    }
+  })
+}
+const titled = (id: string, { name, song }: Row): Titled => {
+  const known = named(name)
+  return { id, ...known, title: titleOf({ ...known, song }) }
+}
+// Only what the songs are called: it is asked while somebody works on one.
+export const songTitles = () => songs((row, id) => titled(id, row))
+// The latest first.
+export async function savedSongs(): Promise<Saved[]> {
+  const saved = await songs((row, id) => {
+    const song = validateSong(row.song)
+    return { ...titled(id, { ...row, song }), song, changed: row.changed, voice: !!row.takeId }
+  })
+  const titles = tellApart(saved)
+  return saved.map((song) => ({ ...song, title: titles.get(song.id)! })).sort((a, b) => b.changed - a.changed)
 }
 
 export async function deleteSong(id: string) {
@@ -250,5 +269,6 @@ export async function deleteSong(id: string) {
   const done = settled(tx)
   tx.objectStore("songs").delete(id)
   await done
+  watchers.forEach((changed) => changed())
   await tidy()
 }

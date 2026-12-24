@@ -12,7 +12,7 @@ import { Download, FilePlus2, FolderOpen, Trash2 } from "lucide-react"
 import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
 import { audible, instruments, trackIds } from "../../music/session.ts"
-import { kindOf, titleOf } from "../../music/title.ts"
+import { kindOf } from "../../music/title.ts"
 import { useKeys } from "../browser/keys.ts"
 import { plain } from "../browser/plain.ts"
 import { SearchField } from "../browser/SearchField.tsx"
@@ -40,7 +40,7 @@ function words(saved: Saved) {
     const { song } = saved
     const played = trackIds(song).filter((id) => audible(song, id))
     const sounds = played.map((id) => instruments[song.tracks[id].instrument])
-    text = " " + plain([titleOf(saved), kindOf(song), song.bpm, ...sounds].join(" "))
+    text = " " + plain([saved.title, kindOf(song), song.bpm, ...sounds].join(" "))
     known.set(saved, text)
   }
   return text
@@ -125,7 +125,7 @@ export default function Library() {
   )
   const remove = useCallback(
     (saved: Saved) => {
-      const { id } = saved
+      const { id, title } = saved
       const open = id === s.project.id
       const all = buttons()
       const at = all.findIndex((row) => row.dataset.id === id)
@@ -135,7 +135,7 @@ export default function Library() {
         ui.set({ begun: false })
       }
       putAside(id)
-      fill([...bin.current, { id, title: titleOf(saved), open }])
+      fill([...bin.current, { id, title, open }])
     },
     [s, ui, fill],
   )
@@ -249,7 +249,7 @@ export default function Library() {
               </p>
             )}
             {failed && !isNew && (
-              <Button icon={Download} onClick={() => void saveCopy(s, open!)}>
+              <Button icon={Download} onClick={() => void s.export("project")}>
                 Save a copy
               </Button>
             )}
@@ -303,7 +303,7 @@ const Row = memo(function Row({
   remove: (saved: Saved) => void
 }) {
   const { studio: s } = useApp()
-  const title = titleOf(saved)
+  const { title } = saved
   return (
     <li>
       <button
@@ -326,11 +326,7 @@ const Row = memo(function Row({
           {current ? "Open now" : ago(saved.changed)}
         </time>
       </button>
-      <IconButton
-        icon={Download}
-        label={"Save a copy of " + title}
-        onClick={() => void saveCopy(s, saved.id)}
-      />
+      <IconButton icon={Download} label={"Save a copy of " + title} onClick={() => void saveCopy(s, saved)} />
       <IconButton icon={Trash2} label={"Delete " + title} keys="Del" onClick={() => remove(saved)} />
     </li>
   )

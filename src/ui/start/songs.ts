@@ -3,7 +3,7 @@ import { deleteSong, loadProject, savedSongs, type Saved } from "../../music/lib
 import { projectText } from "../../music/project.ts"
 import { loopBeats, type Song } from "../../music/session.ts"
 import { plural } from "../../music/theory.ts"
-import { kindOf, titleOf } from "../../music/title.ts"
+import { fileTitle, kindOf } from "../../music/title.ts"
 import type { Studio } from "../../studio.ts"
 import { useApp, useStore, type Workspace } from "../workspace.ts"
 
@@ -58,7 +58,8 @@ async function read() {
   try {
     const songs = await savedSongs()
     // What has not changed stays the same object, and is not drawn again.
-    all = songs.map((song) => all?.find((b) => b.id === song.id && b.changed === song.changed) ?? song)
+    const same = (a: Saved, b: Saved) => a.id === b.id && a.changed === b.changed && a.title === b.title
+    all = songs.map((song) => all?.find((known) => same(known, song)) ?? song)
     show(false)
   } catch {
     all = []
@@ -120,16 +121,13 @@ export async function openSong(s: Studio, ui: Workspace, id: string) {
   if (s.project.id === id) ui.set({ begun: true })
 }
 
-// A song as a file, without opening it. File systems refuse some characters.
-export async function saveCopy(s: Studio, id: string) {
+// A song as a file, without opening it.
+export async function saveCopy(s: Studio, { id, title }: Saved) {
   const project = id === s.project.id ? s.project : await loadProject(id).catch(() => undefined)
   if (!project) return s.error("This song could not be read.")
   const link = document.createElement("a")
   link.href = URL.createObjectURL(new Blob([projectText(project)], { type: "application/json" }))
-  link.download =
-    titleOf(project)
-      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
-      .trim() + ".composer"
+  link.download = fileTitle(title) + ".composer"
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 4000)
 }

@@ -339,6 +339,28 @@ test("annullare non esce dal brano, che ritrova i suoi passi quando si torna", a
   expect(errors).toEqual([])
 })
 
+test("un brano senza nome si chiama allo stesso modo ovunque, e due uguali hanno un numero", async ({
+  page,
+}) => {
+  await openStudio(page)
+  const name = page.getByLabel("Song name")
+  const styles = page.getByRole("region", { name: "Start with a style" })
+  await styles.getByRole("button", { name: /^House/ }).click()
+  await expect(name).toHaveAttribute("placeholder", "House in A minor")
+  await button(page, "Project menu").click()
+  await page.getByRole("menuitem", { name: "New song" }).click()
+  await styles.getByRole("button", { name: /^House/ }).click()
+  await expect(name).toHaveAttribute("placeholder", "House in A minor 2")
+  await expect(page).toHaveTitle("House in A minor 2 · 3D Composer Studio")
+  await openLibrary(page)
+  await expect(songs(page).locator("b")).toHaveText(["House in A minor 2", "House in A minor"])
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    button(page, "Save a copy of House in A minor 2").click(),
+  ])
+  expect(file.suggestedFilename()).toBe("House in A minor 2.composer")
+})
+
 test("la pagina iniziale riapre i brani più recenti, un file e lo studio vuoto", async ({ page }) => {
   const { errors, saved } = await openStudio(page)
   await keep(page, [
@@ -453,5 +475,5 @@ test("la copia di un brano chiuso è il file che lo riapre", async ({ page }) =>
   expect(file.suggestedFilename()).toBe("Notte   2.composer")
   expect(parseProject(await readFile(await file.path(), "utf8"))).toEqual({ song, name: "Notte / 2" })
   // The open song has not moved.
-  await expect(page.locator("[aria-current=true]")).toContainText("Disco in D minor")
+  await expect(page.locator("[aria-current=true]")).toContainText("Test")
 })

@@ -2,7 +2,6 @@ import { memo, useRef, type CSSProperties, type ReactNode } from "react"
 import { ArrowRight, AudioLines, FolderOpen } from "lucide-react"
 import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
-import { titleOf } from "../../music/title.ts"
 import { Button } from "../controls.tsx"
 import { bandNames } from "../instruments.ts"
 import { CommandBar } from "../shell/CommandBar.tsx"
@@ -116,9 +115,9 @@ function Songs({ latest }: { latest: Saved[] }) {
             <Tile
               key={saved.id}
               song={saved.song}
-              title={titleOf(saved)}
+              title={saved.title}
               detail={ago(saved.changed)}
-              tip={titleOf(saved) + " · " + describe(saved)}
+              tip={saved.title + " · " + describe(saved)}
               play={() => void openSong(s, ui, saved.id)}
             />
           ))}
