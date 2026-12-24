@@ -14,7 +14,7 @@ import type { CaptureTarget } from "../../music/edits.ts"
 import { instruments, loopBeats, secondsPerBeat, trackName, type Song } from "../../music/session.ts"
 import { plural } from "../../music/theory.ts"
 import type { Studio } from "../../studio.ts"
-import { Dialog, Keys, Toggle } from "../controls.tsx"
+import { beginsHere, Dialog, Keys, Toggle } from "../controls.tsx"
 import { trackColor } from "../instruments.ts"
 import { useApp, useStore, type Workspace } from "../workspace.ts"
 import "./record.css"
@@ -37,7 +37,7 @@ export default function Record() {
   useLetters()
   return (
     <Dialog title="Record" close={ui.close} className="record-dialog">
-      <div className="record-page" tabIndex={-1} ref={(element) => element?.setAttribute("autofocus", "")}>
+      <div className="record-page" tabIndex={-1} ref={beginsHere}>
         <Plan />
         {access !== "ask" && access !== "ready" && (
           <p className="no-microphone">

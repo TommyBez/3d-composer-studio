@@ -1,3 +1,4 @@
+import { laidOut } from "../../music/bars.ts"
 import { maxNotes } from "../../music/notation.ts"
 import {
   instruments,
@@ -8,8 +9,10 @@ import {
   trackIds,
   trackName,
   type Channel,
+  type Project,
   type Song,
   type Style,
+  type Take,
   type TrackId,
 } from "../../music/session.ts"
 import { parseChord, plural } from "../../music/theory.ts"
@@ -112,22 +115,43 @@ export function writeChords(progression: string[], at: number, words: string[]) 
   return { progression: next, drafts, left: words.length - fitting.length }
 }
 
-// The whole song once more, with everything that is written in it.
-export function playTwice(song: Song): Song {
-  const bars = song.progression.length
-  if (bars * 2 > maxBars) throw new Error(`A song can have up to ${maxBars} bars.`)
-  let next: Song = { ...song, progression: [...song.progression, ...song.progression] }
+// What comes back every `period` beats, written out from the beginning to `end`.
+function laps<T extends { at: number }>(all: T[], period: number, end: number) {
+  const starts = Array.from({ length: Math.ceil(end / period) }, (_, lap) => lap * period)
+  return starts.flatMap((from) => all.map((n) => ({ ...n, at: n.at + from }))).filter((n) => n.at < end)
+}
+
+// The whole song once more, as it is heard now. A rhythm or a voice of another
+// length first becomes as long as the song: the second time begins like the first.
+export function playTwice({ take, ...project }: Project): Project {
+  const { song } = project
+  const { progression } = song
+  if (progression.length * 2 > maxBars) throw new Error(`A song can have up to ${maxBars} bars.`)
+  const end = progression.length * 4
+  let next: Song = { ...song, progression: [...progression, ...progression] }
   for (const id of trackIds(song)) {
-    const { notes, rests } = song.tracks[id] as Resting
-    const inside = notes?.filter((n) => n.at < bars * 4)
-    if (inside && inside.length * 2 > maxNotes)
-      throw new Error(`${trackName(id)} would have more than ${plural(maxNotes, "note")}.`)
-    const patch: Partial<Resting> = {}
-    if (inside) patch.notes = [...inside, ...inside.map((n) => ({ ...n, at: n.at + bars * 4 }))]
-    if (rests) patch.rests = rests.flatMap((bar) => (bar < bars ? [bar, bar + bars] : []))
+    const { notes, figure, pattern, rests } = song.tracks[id]
+    let patch: Partial<Channel> = {}
+    if (notes) {
+      const inside = notes.filter((n) => n.at < end)
+      if (inside.length * 2 > maxNotes)
+        throw new Error(`${trackName(id)} would have more than ${plural(maxNotes, "note")}.`)
+      patch = { notes: laps(inside, end, end * 2) }
+    } else if (figure && (end * 4) % figure.length) {
+      const steps = figure.repeat(Math.ceil((end * 4) / figure.length)).slice(0, end * 4)
+      // Without attacks it would be no figure at all, and the style would play.
+      patch = /[1-8x]/.test(steps) ? { figure: steps } : { notes: [] }
+    } else if (pattern && end % pattern.period) {
+      const strokes = laps(pattern.strokes, pattern.period, end)
+      patch = strokes.length ? { pattern: { period: end, strokes } } : { notes: [] }
+    }
+    if (rests) patch.rests = rests.flatMap((bar) => (bar < end / 4 ? [bar, bar + end / 4] : []))
     next = setTrack(next, id, patch)
   }
-  return next
+  return { ...project, song: next, ...(take && { take: end % take.beats ? sungFor(take, end) : take }) }
 }
-// The bars in which a track is silent, in the songs that know them.
-type Resting = Channel & { rests?: number[] }
+function sungFor(take: Take, beats: number): Take {
+  const { samples, sampleRate, bpm } = take
+  const length = Math.round((beats * 60 * sampleRate) / bpm)
+  return { ...take, beats, samples: laidOut(samples, length, Math.round(sampleRate / 250)) }
+}

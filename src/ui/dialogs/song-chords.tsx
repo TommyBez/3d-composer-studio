@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
 } from "react"
 import { CopyPlus, Repeat2, Trash2 } from "lucide-react"
-import { chordIdeas, lengthOf } from "../../music/bars.ts"
+import { changeChords, chordIdeas, lengthOf, repeatBar } from "../../music/bars.ts"
 import { changeKey, loopBeats, maxBars } from "../../music/session.ts"
 import {
   chordAt,
@@ -45,7 +45,9 @@ export const Harmony = memo(function Harmony() {
   const last = Math.min(count, maxBars - 1)
   const [typed, setTyped] = useState<Typed>({ on: progression, drafts: {} })
   const drafts = typed.on === progression ? typed.drafts : {}
-  const [note, setNote] = useState("")
+  // What could not be done. It is over when the bars are others.
+  const [note, setNote] = useState<{ on: string[]; text: string }>()
+  const say = (text: string) => setNote({ on: s.song.progression, text })
   const [chosen, setChosen] = useState(() => Math.floor(mod(s.engine.position, loopBeats(s.song)) / 4))
   const at = Math.min(chosen, count - 1)
   const latest = useRef(typed)
@@ -57,7 +59,7 @@ export const Harmony = memo(function Harmony() {
   // Writing on a bar leaves alone what is typed on the others.
   function keep(patch: Record<number, Draft | undefined>, written?: string[], mergeKey?: string) {
     const all = Object.entries({ ...current(), ...patch }).filter(([, draft]) => draft)
-    if (written) s.edit({ progression: written }, mergeKey)
+    if (written) s.edit(changeChords(s.song, written), mergeKey)
     latest.current = { on: s.song.progression, drafts: Object.fromEntries(all) as Typed["drafts"] }
     setTyped(latest.current)
   }
@@ -89,7 +91,7 @@ export const Harmony = memo(function Harmony() {
     const { progression, drafts, left } = writeChords(s.song.progression, i, words)
     const wrong = Object.entries(drafts).map(([bar, text]) => [bar, { text, wrong: true }])
     keep({ [i]: undefined, ...Object.fromEntries(wrong) }, progression)
-    setNote(left ? `A song can have up to ${maxBars} bars: ${plural(left, "chord")} left out.` : "")
+    if (left) say(`A song can have up to ${maxBars} bars: ${plural(left, "chord")} left out.`)
     go(Math.min(i + words.length - left, maxBars - 1))
   }
   function type(i: number, text: string) {
@@ -157,11 +159,12 @@ export const Harmony = memo(function Harmony() {
     else write(at, chord)
     hear(chord)
   }
-  function repeatAll() {
+  // Where there is no room it is said here: a notice would be behind the window.
+  function lengthen(change: () => void) {
     try {
-      s.edit(playTwice(s.song))
+      change()
     } catch (e) {
-      setNote((e as Error).message)
+      say((e as Error).message)
     }
   }
 
@@ -258,9 +261,9 @@ export const Harmony = memo(function Harmony() {
           )
         })}
       </div>
-      {note && (
+      {note?.on === progression && (
         <p className="song-problem" role="status">
-          {note}
+          {note.text}
         </p>
       )}
       <div className="song-bar-tools">
@@ -271,7 +274,13 @@ export const Harmony = memo(function Harmony() {
           tip={
             count >= maxBars ? `A song can have up to ${maxBars} bars` : "The same bar again, right after it"
           }
-          onClick={() => s.repeatBar(at)}
+          onClick={() =>
+            lengthen(() => {
+              // Fails here if it does. The studio takes the recorded voice along.
+              repeatBar(s.song, at)
+              s.repeatBar(at)
+            })
+          }
         >
           Repeat
         </Button>
@@ -292,7 +301,7 @@ export const Harmony = memo(function Harmony() {
               : `The whole song twice: ${count * 2} bars to vary`
           }
           className="all"
-          onClick={repeatAll}
+          onClick={() => lengthen(() => s.commit(playTwice(s.project)))}
         >
           Repeat all<span> {count} bars</span>
         </Button>

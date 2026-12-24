@@ -10,7 +10,7 @@ import {
 } from "lucide-react"
 import { plural } from "../../music/theory.ts"
 import type { LogEntry } from "../../studio.ts"
-import { Button, Dialog } from "../controls.tsx"
+import { beginsHere, Button, Dialog } from "../controls.tsx"
 import { useApp, useStore } from "../workspace.ts"
 import "./activity.css"
 
@@ -44,7 +44,7 @@ export default function Activity() {
         )
       }
     >
-      <div className="activity-page" tabIndex={-1} ref={(element) => element?.setAttribute("autofocus", "")}>
+      <div className="activity-page" tabIndex={-1} ref={beginsHere}>
         <Working />
         {history.length ? (
           <ol>
@@ -63,16 +63,15 @@ export default function Activity() {
 // The notice at the bottom of the studio is behind this window.
 function Working() {
   const { studio: s } = useApp()
-  const { working, analysing } = useStore(s, (s) => ({
-    working: s.working,
-    analysing: s.recorder.analysing,
+  const { working } = useStore(s, (s) => ({
+    working: s.working || (s.recorder.analysing && "Finding the notes…"),
   }))
-  if (!working && !analysing) return null
+  if (!working) return null
   return (
     <div className="activity-now" role="status">
       <LoaderCircle size={16} className="spin" />
-      <span>{working || "Finding the notes…"}</span>
-      {working && <Button onClick={() => s.abortCommands()}>Cancel</Button>}
+      <span>{working}</span>
+      <Button onClick={() => s.abortCommands()}>Cancel</Button>
     </div>
   )
 }
@@ -102,8 +101,6 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-d
 const isNote = (text: string) => /^[A-G][#b♯♭]?-?\d$/.test(text)
 // What a request asked of the studio is noted with the name of the command.
 const commands: Record<string, string> = {
-  undo: "Last change undone",
-  redo: "Last change brought back",
   play: "Playing",
   pause: "Paused",
   rewind: "Back to the start",

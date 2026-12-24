@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   AudioLines,
   Check,
@@ -14,7 +14,7 @@ import { trackIds, trackName, type TrackId } from "../../music/session.ts"
 import { plural } from "../../music/theory.ts"
 import { pictures, type Picture } from "../../scene/picture.ts"
 import type { Download } from "../../studio.ts"
-import { Button, Dialog, Segmented } from "../controls.tsx"
+import { beginsHere, Button, Dialog, Segmented } from "../controls.tsx"
 import { trackColor } from "../instruments.ts"
 import { useApp, useStore } from "../workspace.ts"
 import { AnalysisView, useAnalysis } from "./export-analysis.tsx"
@@ -81,8 +81,10 @@ const shapes = (Object.keys(pictures) as Picture[]).map((value) => {
   }
 })
 
-// What the studio is writing, for a window that is closed and opened again.
-let writing: Download | undefined
+type Outcome = { done?: string; problem?: string }
+// The export under way. It goes on without the window, which finds it again.
+type Job = { since: number; cancelled: boolean; outcome: Promise<Outcome | undefined> }
+let job: Job | undefined
 
 export default function Export() {
   const { studio: s, ui } = useApp()
@@ -116,12 +118,7 @@ export default function Export() {
       className="export-dialog"
       footer={<Footer settings={settings} refused={refused} seconds={seconds} known={known} />}
     >
-      <div
-        className="export-page"
-        tabIndex={-1}
-        ref={(e) => e?.setAttribute("autofocus", "")}
-        onKeyDownCapture={leaveField}
-      >
+      <div className="export-page" tabIndex={-1} ref={beginsHere} onKeyDownCapture={leaveField}>
         <Choices
           label="What to export"
           className="export-kinds"
@@ -242,43 +239,47 @@ function Footer({
     progress: s.progress,
   }))
   const { kind, picture } = settings
-  const [outcome, setOutcome] = useState<{ done?: string; problem?: string }>()
-  const cancelled = useRef(false)
-  const started = useRef(0)
+  // Notes and projects are ready at once, whatever else is being written.
+  const atOnce = kind === "midi" || kind === "project"
+  const [outcome, setOutcome] = useState<Outcome>()
   useEffect(() => setOutcome(undefined), [settings, project])
+  useEffect(() => {
+    if (s.exporting) void job?.outcome.then(setOutcome)
+  }, [])
   const size = useMemo(
     () => (refused ? 0 : fileSize(project, settings, seconds)),
     [project, settings, seconds, refused],
   )
   const name = fileName(project, kind)
-  async function write() {
-    const before = s.notice
-    writing = kind
-    cancelled.current = false
-    started.current = performance.now()
-    setOutcome(undefined)
-    await s.export(kind, {
-      delivery: deliveryOf(settings, project.song),
-      depth: settings.depth,
-      picture,
-    })
-    writing = undefined
-    if (cancelled.current) return
+  function write() {
     const { notice } = s
-    setOutcome(notice?.error && notice !== before ? { problem: notice.message } : { done: name })
+    const own: Job = {
+      since: performance.now(),
+      cancelled: false,
+      outcome: s
+        .export(kind, { delivery: deliveryOf(settings, project.song), depth: settings.depth, picture })
+        .then(() => {
+          if (own.cancelled) return
+          return s.notice?.error && s.notice !== notice ? { problem: s.notice.message } : { done: name }
+        }),
+    }
+    if (!atOnce) job = own
+    setOutcome(undefined)
+    void own.outcome.then(setOutcome)
   }
 
-  if (exporting) {
-    const what = "Writing the " + (writing ? words[writing] : "file")
+  const line = exporting && (
+    <i className="export-line" style={{ scale: (progress ?? 0) / 100 + " 1" }} aria-hidden="true" />
+  )
+  if (exporting && !atOnce) {
+    const what = "Writing the " + words[exporting]
     return (
       <div className="export-footer">
-        <i className="export-line" style={{ scale: (progress ?? 0) / 100 + " 1" }} aria-hidden="true" />
+        {line}
         <div role="progressbar" aria-label={what} aria-valuenow={progress}>
           <b>
             <span>
-              {what}
-              {progress !== undefined && " · "}
-              {progress !== undefined && <span className="digits">{progress}%</span>}
+              {what} · <span className="digits">{progress}%</span>
             </span>
           </b>
           <small>You can close this window: it goes on by itself.</small>
@@ -286,8 +287,8 @@ function Footer({
         <Button
           onClick={() => {
             // This button takes the place of the other: not for a double click.
-            if (performance.now() - started.current < 400) return
-            cancelled.current = true
+            if (!job || performance.now() - job.since < 400) return
+            job.cancelled = true
             s.cancelExport()
           }}
         >
@@ -298,11 +299,16 @@ function Footer({
   }
   const facts = [
     kind === "video" && pictures[picture].size.join(" × "),
-    kind !== "midi" && kind !== "project" && showTime(seconds) + (known ? "" : " and the last notes"),
+    !atOnce && showTime(seconds) + (known ? "" : " and the last notes"),
     (kind === "video" || !known ? "about " : "") + showSize(size),
   ]
+  const details = [
+    ...(outcome?.done ? ["Saved in your downloads"] : refused ? [] : facts),
+    exporting && "Still writing the " + words[exporting],
+  ].filter(Boolean)
   return (
     <div className="export-footer">
+      {line}
       <div role="status">
         {outcome?.problem ? (
           <b className="problem">
@@ -317,13 +323,9 @@ function Footer({
         ) : (
           <b className="cut">{refused ? "Nothing to export yet" : name}</b>
         )}
-        {(outcome?.done || !refused) && (
-          <small className="cut">
-            {outcome?.done ? "Saved in your downloads" : facts.filter(Boolean).join(" · ")}
-          </small>
-        )}
+        {!!details.length && <small className="cut">{details.join(" · ")}</small>}
       </div>
-      <Button kind="primary" icon={Save} disabled={!!refused} tip={refused} onClick={() => void write()}>
+      <Button kind="primary" icon={Save} disabled={!!refused} tip={refused} onClick={write}>
         Export {words[kind]}
       </Button>
     </div>

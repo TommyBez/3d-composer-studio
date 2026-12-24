@@ -345,8 +345,16 @@ test("un video esce intero, con la forma e la durata annunciate e il suono a 48 
   await panel.getByRole("radio", { name: /^Video/ }).click()
   await panel.getByRole("radio", { name: /^Square/ }).click()
   await expect(panel.getByText(/^1080 × 1080 · 0:01\.5 · about/)).toBeVisible()
-  const { name, data } = await exported(page, "Export video")
-  expect(name).toMatch(/^Night two\.(mp4|webm)$/)
+  // Closed and opened again, the window still knows what is being written.
+  const saving = page.waitForEvent("download")
+  await panel.getByRole("button", { name: "Export video" }).click()
+  await page.keyboard.press("Escape")
+  await expect(panel).toHaveCount(0)
+  await show(page)
+  await expect(panel.getByRole("progressbar", { name: "Writing the video" })).toBeVisible()
+  const download = await saving
+  const data = await readFile(await download.path())
+  expect(download.suggestedFilename()).toMatch(/^Night two\.(mp4|webm)$/)
   const file = new Input({ formats: ALL_FORMATS, source: new BufferSource(data) })
   const [picture, sound] = [await file.getPrimaryVideoTrack(), await file.getPrimaryAudioTrack()]
   expect([picture?.displayWidth, picture?.displayHeight]).toEqual([1080, 1080])
@@ -356,11 +364,13 @@ test("un video esce intero, con la forma e la durata annunciate e il suono a 48 
   expect(errors).toEqual([])
 })
 
-test("il video continua a finestra chiusa e annullato non lascia file né errori", async ({ page }) => {
+test("il video continua a finestra chiusa, non ferma il MIDI e annullato non lascia file né errori", async ({
+  page,
+}) => {
   await renderer(page)
   const { errors } = await openExport(page)
-  let files = 0
-  page.on("download", () => files++)
+  const files: string[] = []
+  page.on("download", (file) => files.push(file.suggestedFilename()))
   const panel = window(page)
   await panel.getByRole("radio", { name: /^Video/ }).click()
   await panel.getByRole("radio", { name: /^Vertical/ }).click()
@@ -373,14 +383,21 @@ test("il video continua a finestra chiusa e annullato non lascia file né errori
   const progress = panel.getByRole("progressbar", { name: "Writing the video" })
   await expect(progress).toHaveAttribute("aria-valuenow", "5")
   await page.keyboard.press("Escape")
-  await expect(page.getByText("Exporting video · 5%")).toBeVisible()
+  await expect(page.getByText("Exporting the video")).toContainText("5%")
   await show(page)
   await expect(progress).toContainText("You can close this window")
+  // Notes are ready at once, whatever else is being written.
+  await panel.getByRole("radio", { name: /^MIDI/ }).click()
+  await expect(panel.getByText(/KB|B · Still writing the video$/)).toBeVisible()
+  expect((await exported(page, "Export MIDI")).name).toBe("Night two.mid")
+  await expect(panel.getByText("Saved in your downloads · Still writing the video")).toBeVisible()
+  await panel.getByRole("radio", { name: /^Video/ }).click()
+  await expect(progress).toBeVisible()
   await panel.getByRole("button", { name: "Cancel" }).click()
   await expect(panel.getByRole("button", { name: "Export video" })).toBeEnabled()
   expect((await renders(page))[before].aborted).toBe(true)
   await expect(page.getByRole("alert")).toHaveCount(0)
-  expect(files).toBe(0)
+  expect(files).toEqual(["Night two.mid"])
   expect(errors).toEqual([])
 })
 

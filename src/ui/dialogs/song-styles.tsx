@@ -4,7 +4,7 @@ import { applyStyle } from "../../music/edits.ts"
 import { styleInfo, type Style } from "../../music/session.ts"
 import { clamp } from "../../music/theory.ts"
 import type { Studio } from "../../studio.ts"
-import { IconButton } from "../controls.tsx"
+import { beginsHere, IconButton } from "../controls.tsx"
 import { useApp, useStore } from "../workspace.ts"
 import { findStyles, type FoundGroup } from "./song-sheet.ts"
 
@@ -73,7 +73,7 @@ export const StyleList = memo(function StyleList() {
       <div
         ref={(element) => {
           list.current = element
-          element?.setAttribute("autofocus", "")
+          beginsHere(element)
         }}
         id={id}
         className="song-list"

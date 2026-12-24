@@ -1,9 +1,10 @@
-import { memo, useEffect, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { Pause, Play, Plus, Redo2, Undo2, Users } from "lucide-react"
 import { playBand } from "../../music/edits.ts"
 import {
   feelOf,
   instruments,
+  maxTracks,
   roleOf,
   styleGroups,
   styleInfo,
@@ -69,13 +70,15 @@ const ChosenStyle = memo(function ChosenStyle() {
     plays: heard.some((id) => roleOf(id) === role && song.tracks[id].instrument === sound),
   }))
   const complete = players.every(({ plays }) => plays)
-  function addBand() {
+  // Only in a song that is almost full there may be no room for it.
+  const refused = useMemo(() => {
+    if (complete || trackIds(song).length + band.length <= maxTracks) return
     try {
-      s.edit(playBand(s.song))
+      playBand(song)
     } catch (e) {
-      s.error((e as Error).message)
+      return (e as Error).message
     }
-  }
+  }, [song, band, complete])
   return (
     <section className="song-part song-style" aria-labelledby="style">
       <header>
@@ -102,13 +105,16 @@ const ChosenStyle = memo(function ChosenStyle() {
         </ul>
         <Button
           icon={Users}
-          disabled={complete}
-          tip={complete ? "All its players are in the song" : "Joins the song. What you wrote stays"}
-          onClick={addBand}
+          disabled={complete || !!refused}
+          tip={
+            complete ? "All its players are in the song" : (refused ?? "Joins the song. What you wrote stays")
+          }
+          onClick={() => s.edit(playBand(s.song))}
         >
           {complete ? "The band plays" : "Add the band"}
         </Button>
       </div>
+      {refused && <p className="form-hint">No room for this band. {refused}</p>}
     </section>
   )
 })
@@ -245,8 +251,14 @@ function Footer() {
       >
         {playing ? "Pause" : "Play"}
       </Button>
-      <IconButton icon={Undo2} label="Undo" keys="⌘Z" disabled={!undo} onClick={() => s.undo()} />
-      <IconButton icon={Redo2} label="Redo" keys="⇧⌘Z" disabled={!redo} onClick={() => s.undo(true)} />
+      <IconButton icon={Undo2} label="Undo" keys="Mod+Z" disabled={!undo} onClick={() => s.undo()} />
+      <IconButton
+        icon={Redo2}
+        label="Redo"
+        keys="Shift+Mod+Z"
+        disabled={!redo}
+        onClick={() => s.undo(true)}
+      />
       <small className="form-hint">Every change is heard at once.</small>
       <Button kind="primary" onClick={ui.close}>
         Done

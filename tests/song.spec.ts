@@ -2,8 +2,20 @@ import { readFile } from "node:fs/promises"
 import { expect, test, type Page } from "@playwright/test"
 import { encodeWav } from "../src/audio/encoding.ts"
 import { exampleSong } from "../src/music/examples.ts"
-import { parseProject } from "../src/music/project.ts"
-import { roleOf, session, styleInfo, trackIds, type Song } from "../src/music/session.ts"
+import { parseProject, validateSong, validateTake } from "../src/music/project.ts"
+import { barOf, wholePart } from "../src/music/score.ts"
+import {
+  addTrack,
+  roleOf,
+  session,
+  setTrack,
+  styleInfo,
+  trackIds,
+  type Song,
+  type Take,
+  type TrackId,
+} from "../src/music/session.ts"
+import { playTwice } from "../src/ui/dialogs/song-sheet.ts"
 import { openStudio } from "./page.ts"
 import { melody, pitches } from "./sung-input.ts"
 
@@ -216,6 +228,7 @@ test("gli accordi si scrivono uno per battuta e un errore si spiega sul posto", 
   expect(long).toHaveLength(32)
   await panel.getByRole("button", { name: "Undo" }).click()
   await expect.poll(() => sheet(page)).toBe("Am7 D7 G6 G6 F#m7b5 B7")
+  await expect(panel.getByText("chords left out")).toHaveCount(0)
   for (let i = 0; i < 20 && (await sheet(page)) !== start; i++)
     await panel.getByRole("button", { name: "Undo" }).click()
   expect(await sheet(page)).toBe(start)
@@ -255,6 +268,51 @@ test("le idee della tonalità, le battute ripetute e tolte, e un'altra tonalità
   expect(errors).toEqual([])
 })
 
+test("la canzone ripetuta per intero suona due volte uguale, anche con ritmi e voci di un'altra lunghezza", () => {
+  const strikes = (song: Song, id: TrackId) =>
+    song.progression.map((_, bar) =>
+      wholePart(song, id)
+        .filter((n) => barOf(n.at) === bar)
+        .map((n) => [Math.round((n.at - bar * 4) * 100) / 100, n.pitch].join(":"))
+        .join(" "),
+    )
+  let song: Song = { ...session(), progression: ["Am", "Am", "Am"] }
+  const strokes = [0, 5, 6, 10, 15].map((at) => ({ at, length: 0.5, velocity: 0.8 }))
+  const notes = [1, 6, 11].map((at) => ({ at, length: 0.5, pitch: 57 + at, velocity: 0.8 }))
+  // Two bars of figure and four of piano under three chords.
+  song = setTrack(song, "bass", {
+    enabled: true,
+    figure: "1...5...1...5..." + "1.1.1.1.3.3.5.5.",
+    rests: [1],
+  })
+  song = setTrack(song, "piano", { enabled: true, pattern: { period: 16, strokes } })
+  song = setTrack(song, "lead", { enabled: true, notes: [...notes, { ...notes[0], at: 13 }] })
+  const sung = (bars: number): Take => ({
+    samples: Float32Array.from({ length: bars * 16000 }, (_, i) => (Math.floor(i / 16000) + 1) / 10),
+    sampleRate: 8000,
+    bpm: 120,
+    beats: bars * 4,
+  })
+  const levels = (take?: Take) =>
+    Array.from({ length: take!.beats / 4 }, (_, bar) => Math.round(take!.samples[(bar + 0.5) * 16000] * 10))
+  const twice = playTwice({ song, take: sung(2), name: "Night" })
+  validateSong(twice.song)
+  expect(twice.name).toBe("Night")
+  expect(twice.song.progression).toHaveLength(6)
+  for (const id of ["bass", "piano", "lead"] as const) {
+    const once = strikes(song, id)
+    expect(new Set(once).size, id).toBeGreaterThan(1)
+    expect(strikes(twice.song, id), id).toEqual([...once, ...once])
+  }
+  expect(twice.song.tracks.bass.rests).toEqual([1, 4])
+  // A voice as long as the song goes round by itself, another one is cut or repeated to it.
+  expect(levels(validateTake(twice.take!))).toEqual([1, 2, 1])
+  expect(levels(validateTake(playTwice({ song, take: sung(4) }).take!))).toEqual([1, 2, 3])
+  const own = sung(3)
+  expect(playTwice({ song, take: own }).take).toBe(own)
+  expect(() => playTwice({ song: { ...song, progression: Array(17).fill("C") } })).toThrow("up to 32 bars")
+})
+
 test("la finestra segue la canzone che cambia, come se si aprisse in quel momento", async ({ page }) => {
   const { errors } = await openSong(page, exampleSong("Vespers"))
   const panel = dialog(page)
@@ -288,8 +346,16 @@ test("la finestra segue la canzone che cambia, come se si aprisse in quel moment
   expect(errors).toEqual([])
 })
 
-test("la finestra resta nello schermo con trentadue accordi lunghi", async ({ page }) => {
-  await openSong(page, { ...session(true), progression: Array(32).fill("Dbmaj7") })
+test("con trentadue accordi e trentadue tracce la finestra resta nello schermo e dice che cosa non ci sta", async ({
+  page,
+}) => {
+  let song: Song = { ...session(true), progression: Array(32).fill("Dbmaj7") }
+  while (trackIds(song).length < 32) ({ song } = addTrack(song, "harmony"))
+  await openSong(page, song)
+  await expect(dialog(page).getByRole("button", { name: "Add the band" })).toBeDisabled()
+  await expect(
+    dialog(page).getByText("No room for this band. A song can have up to 32 tracks."),
+  ).toBeVisible()
   for (const [width, height] of [
     [1280, 720],
     [852, 393],
@@ -321,6 +387,11 @@ const sung = () => ({
   buffer: Buffer.from(encodeWav([melody(48000)], 48000)),
 })
 const record = (page: Page) => page.getByRole("dialog", { name: "Record", exact: true })
+const activity = (page: Page) => page.getByRole("dialog", { name: "Activity", exact: true })
+const menu = async (page: Page, item: RegExp) => {
+  await page.getByRole("button", { name: "Project menu" }).click()
+  await page.getByRole("menuitem", { name: item }).click()
+}
 const openRecord = async (page: Page) => {
   await page.getByRole("button", { name: "Record", exact: true }).click()
   await expect(record(page)).toBeVisible()
@@ -356,6 +427,10 @@ test("un file cantato diventa note o voce, e la finestra dice prima che cosa sos
   await expect(panel.getByRole("button", { name: "Record Voice" })).toHaveAccessibleDescription(
     /Replaces the voice recorded before/,
   )
+  await page.keyboard.press("Escape")
+  await menu(page, /^Activity/)
+  const entry = activity(page).locator("ol > li").filter({ hasText: "Singing · Melody" })
+  await expect(entry.getByRole("list", { name: "Notes" }).getByRole("listitem")).toHaveCount(12)
   expect(errors).toEqual([])
 })
 
@@ -435,68 +510,73 @@ async function answers(page: Page, answer: (prompt: string) => Answer) {
   })
   return prompts
 }
-const menu = async (page: Page, item: RegExp) => {
-  await page.getByRole("button", { name: "Project menu" }).click()
-  await page.getByRole("menuitem", { name: item }).click()
+const ask = async (page: Page, text: string) => {
+  await page.getByLabel("Music request").fill(text)
+  await page.keyboard.press("Enter")
 }
 
-test("l'attività racconta richieste, errori, comandi e registrazioni, dalla più recente", async ({
-  page,
-}) => {
-  let down = true
-  const prompts = await answers(page, (prompt) => {
+test("l'attività racconta richieste, comandi ed errori, dalla più recente", async ({ page }) => {
+  await answers(page, (prompt) => {
     if (prompt === "Undo that") return ["undo"]
-    if (prompt === "Wait") return "wait"
-    if (prompt === "Darker") return down ? "fail" : ["tone harmony 20"]
+    if (prompt === "Darker") return "fail"
     return ["bpm 132", "volume drums 80", "warm everything up"]
   })
   const song = session(true)
   const { errors, saved } = await openStudio(page, { project: { song } })
-  const panel = page.getByRole("dialog", { name: "Activity", exact: true })
+  await ask(page, "Faster")
+  await expect(page.getByText("132 BPM · Volume · Drums 80%")).toBeVisible()
+  await ask(page, "Undo that")
+  await expect.poll(async () => (await saved()).song.bpm).toBe(song.bpm)
+  await ask(page, "Darker")
+  await expect(page.getByRole("alert")).toContainText("did not answer")
+
+  await menu(page, /^Activity/)
+  const panel = activity(page)
+  const entries = panel.locator("ol > li")
+  await expect(entries).toHaveCount(3)
+  await expect(entries.nth(0)).toContainText("The model did not answer in time.")
+  await expect(entries.nth(1)).toContainText("Change undone")
+  await expect(entries.nth(2).getByRole("list", { name: "What changed" })).toHaveText(
+    "132 BPMVolume · Drums 80%",
+  )
+  await expect(entries.nth(2)).toContainText("1 instruction could not be followed.")
+  await expect(panel.getByText("test/model").last()).toBeHidden()
+  await entries.nth(2).getByText("Details of the model").click()
+  await expect(entries.nth(2).getByText("6,120 and 214 tokens")).toBeVisible()
+  await expect(entries.nth(2).locator("figure").filter({ hasText: "Not followed" })).toContainText(
+    "warm everything up",
+  )
+  expect(errors).toEqual([])
+})
+
+test("dall'attività si scrive una richiesta, si riprova, si ferma quella in corso e si svuota l'elenco", async ({
+  page,
+}) => {
+  let down = true
+  const prompts = await answers(page, (prompt) => {
+    if (prompt === "Wait") return "wait"
+    return down ? "fail" : ["tone harmony 20"]
+  })
+  const { errors } = await openStudio(page, { project: { song: session(true) } })
+  const panel = activity(page)
   const entries = panel.locator("ol > li")
   await menu(page, /^Activity/)
   await panel.getByRole("button", { name: "Write a request" }).click()
   await expect(page.getByLabel("Music request")).toBeFocused()
-  const ask = async (text: string) => {
-    await page.getByLabel("Music request").fill(text)
-    await page.keyboard.press("Enter")
-  }
-  await ask("Faster")
-  await expect(page.getByText("132 BPM · Volume · Drums 80%")).toBeVisible()
-  await ask("Undo that")
-  await expect.poll(async () => (await saved()).song.bpm).toBe(song.bpm)
-  await ask("Darker")
+  await ask(page, "Darker")
   await expect(page.getByRole("alert")).toContainText("did not answer")
-  await openRecord(page)
-  await record(page).getByLabel("Import Melody").setInputFiles(sung())
-
   await menu(page, /^Activity/)
-  await expect(entries).toHaveCount(4, { timeout: 15000 })
-  await expect(entries.nth(0)).toContainText("Singing · Melody")
-  await expect(entries.nth(0).getByRole("list", { name: "Notes" }).getByRole("listitem")).toHaveCount(12)
-  await expect(entries.nth(1)).toContainText("The model did not answer in time.")
-  await expect(entries.nth(2)).toContainText("Last change undone")
-  await expect(entries.nth(3).getByRole("list", { name: "What changed" })).toHaveText(
-    "132 BPMVolume · Drums 80%",
-  )
-  await expect(entries.nth(3)).toContainText("1 instruction could not be followed.")
-  await expect(panel.getByText("test/model").last()).toBeHidden()
-  await entries.nth(3).getByText("Details of the model").click()
-  await expect(entries.nth(3).getByText("6,120 and 214 tokens")).toBeVisible()
-  await expect(entries.nth(3).locator("figure").filter({ hasText: "Not followed" })).toContainText(
-    "warm everything up",
-  )
-
+  await expect(entries).toHaveCount(1)
   down = false
   await panel.getByRole("button", { name: "Try again" }).click()
-  await expect(entries).toHaveCount(5)
+  await expect(entries).toHaveCount(2)
   await expect(entries.first()).toContainText("Filter · Chords 20%")
-  expect(prompts.filter((prompt) => prompt === "Darker")).toHaveLength(2)
+  expect(prompts).toEqual(["Darker", "Darker"])
 
   await panel.getByRole("button", { name: "Clear activity" }).click()
   await expect(panel.getByText("Here you will find what you asked")).toBeVisible()
   await page.keyboard.press("Escape")
-  await ask("Wait")
+  await ask(page, "Wait")
   await menu(page, /^Activity/)
   await expect(panel.getByRole("status")).toContainText("Composing…")
   await panel.getByRole("button", { name: "Cancel" }).click()
@@ -518,6 +598,7 @@ test("l'aiuto manda una richiesta da provare, salva una copia e lascia suonare l
   const file = page.waitForEvent("download")
   await panel.getByRole("button", { name: "Save a copy to disk" }).click()
   expect(parseProject(await readFile(await (await file).path(), "utf8")).song).toEqual((await saved()).song)
+  await expect(panel.getByRole("status")).toHaveText("Saved in your downloads")
   await panel.getByRole("button", { name: /^Dark and sparse/ }).click()
   await expect(panel).toBeHidden()
   await expect(page.getByText("84 BPM", { exact: true })).toBeVisible()

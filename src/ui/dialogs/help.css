@@ -33,6 +33,16 @@
   text-wrap: pretty;
 }
 
+.help-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.help-copy small {
+  color: var(--text-3);
+}
+
 .help-steps {
   display: flex;
   flex-direction: column;

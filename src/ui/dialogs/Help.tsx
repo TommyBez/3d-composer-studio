@@ -1,5 +1,6 @@
+import { useState } from "react"
 import { ArrowUp, FileDown } from "lucide-react"
-import { Button, Dialog } from "../controls.tsx"
+import { beginsHere, Button, Dialog } from "../controls.tsx"
 import { useApp } from "../workspace.ts"
 import { caps, noteKeys, spoken, studioKeys, type Shortcuts } from "./help-keys.ts"
 import "./help.css"
@@ -19,9 +20,10 @@ const requests = [
 
 export default function Help() {
   const { studio: s, ui } = useApp()
+  const [saved, setSaved] = useState(false)
   return (
     <Dialog title="Help" close={ui.close} className="help-dialog">
-      <div className="help-page" tabIndex={-1} ref={(element) => element?.setAttribute("autofocus", "")}>
+      <div className="help-page" tabIndex={-1} ref={beginsHere}>
         <div className="help-words">
           <section>
             <h3>How to begin</h3>
@@ -56,9 +58,12 @@ export default function Help() {
               In this browser, saved as you work. For another computer, or to be safe, keep a copy as a file.
               Drop it on the page to open it again. A MIDI file works too.
             </p>
-            <Button icon={FileDown} onClick={() => void s.export("project")}>
-              Save a copy to disk
-            </Button>
+            <div className="help-copy">
+              <Button icon={FileDown} onClick={() => void s.export("project").then(() => setSaved(true))}>
+                Save a copy to disk
+              </Button>
+              <small role="status">{saved && "Saved in your downloads"}</small>
+            </div>
           </section>
         </div>
         <Column groups={studioKeys} />
