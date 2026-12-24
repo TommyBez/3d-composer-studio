@@ -4,7 +4,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const bpm = (page: Page) => page.getByRole("spinbutton", { name: "BPM" })
 const nothingToUndo = (page: Page) => expect(button(page, "Undo")).toHaveAttribute("aria-disabled", "true")
 async function openActivity(page: Page) {
-  await page.locator(".notice").click()
+  await button(page, "Details").click()
   const activity = page.getByRole("dialog", { name: "Activity" })
   await expect(activity).toBeVisible()
   return activity
@@ -58,11 +58,11 @@ test("una sequenza non valida non avvia mai un altro giro o una melodia automati
   const input = page.getByLabel("Music request")
   await input.fill("Un notturno sul piano")
   await input.press("Enter")
-  await expect(page.getByText("Song unchanged · See activity")).toBeVisible()
+  await expect(page.getByText("Song unchanged")).toBeVisible()
   await expect(button(page, "Pause")).toHaveCount(0)
   await input.fill("Accendi il piano e alzalo")
   await input.press("Enter")
-  await expect(page.getByText("One change rejected · See activity")).toBeVisible()
+  await expect(page.getByText("One change rejected")).toBeVisible()
   await expect(bpm(page)).toHaveValue("94")
   const activity = await openActivity(page)
   await expect(activity).toContainText("Unrecognized chord · NonValido")

@@ -1,7 +1,7 @@
 import { memo, useRef } from "react"
 import { CircleAlert, CircleStop, LoaderCircle, Mic, X } from "lucide-react"
 import { trackName, type TrackId } from "../../music/session.ts"
-import type { Download } from "../../studio.ts"
+import type { Download, Notice } from "../../studio.ts"
 import { trackColor } from "../instruments.ts"
 import { Button, IconButton } from "../controls.tsx"
 import { useFrames, write } from "../frames.ts"
@@ -14,8 +14,10 @@ const exported: Partial<Record<Download, string>> = {
   video: "the video",
 }
 
-// What is happening, or has just happened, over everything else. The command bar
-// tells what needs no answer, where there is one with room for it.
+// What asks for nothing is told by the command bar, where there is room for it.
+export const passes = ({ error, action }: Notice) => !error && !action
+
+// What is happening, or has just happened, over everything else.
 export const Notices = memo(function Notices({ floating }: { floating: boolean }) {
   const { studio: s, ui } = useApp()
   const { notice, working, exporting, progress, target, projection, listening } = useStore(s, (s) => ({
@@ -28,6 +30,7 @@ export const Notices = memo(function Notices({ floating }: { floating: boolean }
     listening: s.recorder.listening,
   }))
   const { dialog } = useStore(ui, ({ dialog }) => ({ dialog }))
+  const shown = !target && notice && (notice.error || (!projection && (floating || !passes(notice))))
   return (
     <div className="notices" aria-live="polite">
       {target && <Recording target={target} />}
@@ -50,39 +53,29 @@ export const Notices = memo(function Notices({ floating }: { floating: boolean }
           <MicLevel count={8} />
         </button>
       )}
-      {!target && notice?.action && (
-        <div className="notice">
-          <span role="status">
+      {shown && (
+        <div className={"notice" + (notice.error ? " problem" : "") + (passes(notice) ? " passing" : "")}>
+          {notice.error && <CircleAlert size={16} />}
+          <span role={notice.error ? "alert" : "status"}>
             {notice.message}
             {notice.detail && <small>{notice.detail}</small>}
           </span>
-          <Button onClick={notice.action.run}>
-            <span className="cut">{notice.action.label}</span>
-          </Button>
-        </div>
-      )}
-      {!target && notice?.error && (
-        <button
-          className="notice problem"
-          aria-label={notice.message + ". Open activity"}
-          onClick={() => {
-            if (s.projection) s.toggleProjection()
-            ui.open("activity")
-          }}
-        >
-          <CircleAlert size={16} />
-          <span role="alert">
-            {notice.message}
-            {notice.detail && <small>{notice.detail}</small>}
-          </span>
-        </button>
-      )}
-      {!target && notice && !notice.error && !notice.action && floating && !projection && (
-        <div className="notice passing">
-          <span role="status">
-            {notice.message}
-            {notice.detail && <small>{notice.detail}</small>}
-          </span>
+          {notice.action && (
+            <Button
+              onClick={() => {
+                const { action } = notice
+                s.dismiss()
+                if (action !== "details") return action?.run()
+                if (projection) s.toggleProjection()
+                ui.open("activity")
+              }}
+            >
+              <span className="cut">{notice.action === "details" ? "Details" : notice.action.label}</span>
+            </Button>
+          )}
+          {!passes(notice) && (
+            <IconButton icon={X} size={14} className="small" label="Dismiss" onClick={s.dismiss} />
+          )}
         </div>
       )}
     </div>

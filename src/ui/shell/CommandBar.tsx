@@ -5,6 +5,7 @@ import { noticeTime } from "../../studio.ts"
 import { IconButton, Keys, shortcut } from "../controls.tsx"
 import { useApp, useLayout, useStore } from "../workspace.ts"
 import { MicLevel } from "./MicLevel.tsx"
+import { passes } from "./Notices.tsx"
 
 // Where one asks for music, speaking, playing or typing, from anywhere in the
 // studio.
@@ -125,7 +126,7 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
 const Happened = memo(function Happened() {
   const { studio } = useApp()
   const { notice } = useStore(studio, ({ notice }) => ({
-    notice: notice?.error || notice?.action ? undefined : notice,
+    notice: notice && passes(notice) ? notice : undefined,
   }))
   const line = useRef<HTMLParagraphElement>(null)
   useLayoutEffect(() => {

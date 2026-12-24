@@ -80,9 +80,10 @@ export type LogEntry = {
   error?: string
   audioSeconds?: number
 }
-type Action = { label: string; run: () => void }
-type Notice = { message: string; error?: boolean; detail?: string; action?: Action }
-// How long one stays, in milliseconds.
+// What a notice leads to: "details" are what Activity has to say about it.
+type Action = "details" | { label: string; run: () => void }
+export type Notice = { message: string; error?: boolean; detail?: string; action?: Action }
+// How long one that asks for nothing stays, in milliseconds.
 export const noticeTime = 2900
 export type Download = "wav" | "stems" | "video" | "midi" | "project"
 export type ExportSettings = { name?: string; delivery?: Delivery; depth?: Depth; picture?: Picture }
@@ -269,13 +270,12 @@ export class Studio {
   notify = (message: string, detail?: string, error = false, action?: Action) => {
     clearTimeout(this.hide)
     this.notice = { message, detail, error, action }
-    this.hide = window.setTimeout(
-      () => {
-        this.notice = undefined
-        this.changed()
-      },
-      action ? 8000 : error ? 5800 : noticeTime,
-    )
+    this.hide = window.setTimeout(this.dismiss, action ? 8000 : error ? 5800 : noticeTime)
+    this.changed()
+  }
+  dismiss = () => {
+    clearTimeout(this.hide)
+    this.notice = undefined
     this.changed()
   }
   error = (message: string) => this.notify(message, undefined, true)
@@ -741,8 +741,9 @@ export class Studio {
     try {
       inference = await generate(text, state, signal)
     } catch (e) {
-      if (!signal.aborted) this.log({ ...trace, changes: [], error: message(e) })
-      throw e
+      if (signal.aborted) return
+      this.log({ ...trace, changes: [], error: message(e) })
+      return this.notify(message(e), undefined, true, "details")
     }
     // Somebody may have begun to record while the music was being written.
     if (this.locked) this.busy("Waiting for the recording…")
@@ -761,7 +762,7 @@ export class Studio {
     const error = scoreError(result)
     if (error) {
       this.log({ ...entry, changes: [], error })
-      this.notify(error, "Song unchanged · See activity", true)
+      this.notify(error, "Song unchanged", true, "details")
       return
     }
     let { song, last } = result
@@ -798,10 +799,9 @@ export class Studio {
       const count = result.rejected.length
       const detail = count
         ? (count === 1 ? "One change rejected" : count + " changes rejected") +
-          " · " +
-          (result.problem ?? "See activity")
+          (result.problem ? " · " + result.problem : "")
         : undefined
-      this.notify(labels.slice(0, 4).join(" · "), detail)
+      this.notify(labels.slice(0, 4).join(" · "), detail, false, "details")
     }
     if (capture) {
       void this.recorder.begin(capture, phrase?.endAt)
@@ -821,6 +821,8 @@ export class Studio {
           result.rejected.length
             ? "The response contains invalid instructions."
             : "Try naming an instrument or describing a rhythm.",
+          false,
+          "details",
         )
       return
     }
@@ -877,7 +879,8 @@ export class Studio {
     const name = trackName(target, this.song)
     const labels = notes.map((n) => noteName(n.pitch))
     this.log({ text: "Singing · " + name, changes: labels, source: "record" })
-    this.notify(name + " · " + plural(notes.length, "note"), labels.slice(0, 12).join("  "))
+    const count = plural(notes.length, "note")
+    this.notify(name + " · " + count, labels.slice(0, 12).join("  "), false, "details")
     if (!this.playing) void this.play()
   }
   private insertTake = async (sung: Take, section?: Section) => {

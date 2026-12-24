@@ -63,7 +63,12 @@ test("un file sbagliato si rifiuta con una ragione, e il testo trascinato non câ
   await drop(page, "foto.mid", "audio/midi", "RIFF")
   await expect(page.getByText("This MIDI file has no music that can be read.")).toBeVisible()
   await drop(page, "foto.png", "image/png", "PNG")
-  await expect(page.getByText("Choose a .composer project or a MIDI file.")).toBeVisible()
+  const refused = page.getByText("Choose a .composer project or a MIDI file.")
+  await expect(refused).toBeVisible()
+  // Activity has nothing to add: one can only send it away.
+  await expect(page.getByRole("button", { name: "Details" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Dismiss" }).click()
+  await expect(refused).toBeHidden()
   const text = await page.evaluateHandle(() => {
     const data = new DataTransfer()
     data.setData("text/plain", "Am F C G")
