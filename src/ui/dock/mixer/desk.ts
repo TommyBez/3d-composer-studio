@@ -7,11 +7,6 @@ import { useApp, useStore } from "../../workspace.ts"
 // The colour of a track that cannot be heard.
 export const asleep = "#5d5c68"
 
-// Rewriting the same text would lay the page out again on every frame.
-export function write(element: HTMLElement | null, text: string) {
-  if (element && element.textContent !== text) element.textContent = text
-}
-
 // The native inputs under knobs and faders keep every key for themselves, but
 // a hand on a fader still wants to play, pause and take back.
 export const deskKeys = (s: Studio) => (e: KeyboardEvent) => {

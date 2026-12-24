@@ -222,14 +222,14 @@
   -webkit-user-select: none;
 }
 /* The travel of the cap: its middle goes from one end to the other. */
-.rail,
+.fader .rail,
 .scale,
-.groove {
+.strip-groove {
   position: relative;
   margin: calc(var(--cap) / 2) 0;
   min-height: 0;
 }
-.rail::before {
+.fader .rail::before {
   position: absolute;
   top: calc(var(--cap) / -2 + 2px);
   bottom: calc(var(--cap) / -2 + 2px);
@@ -241,7 +241,7 @@
   content: "";
   translate: -50% 0;
 }
-.cap {
+.fader .cap {
   position: absolute;
   right: 1px;
   bottom: calc(var(--at) * 100% - var(--cap) / 2);
@@ -251,7 +251,7 @@
   background: var(--text);
   transition: background var(--quick);
 }
-.cap::before {
+.fader .cap::before {
   position: absolute;
   top: calc(50% - 1px);
   right: 4px;
@@ -283,7 +283,7 @@
   line-height: 10px;
 }
 /* The marks are on the rail, where the cap meets them. */
-.rail u {
+.fader .rail u {
   position: absolute;
   bottom: calc(var(--at) * 100%);
   left: 50%;
@@ -293,13 +293,13 @@
   translate: -50% 0;
 }
 /* What a meter moves in. */
-.groove {
+.strip-groove {
   width: 10px;
   height: calc(100% - var(--cap));
   margin-left: 3px;
   background: linear-gradient(to right, var(--control) 5px, transparent 5px 7px, var(--control) 7px);
 }
-.groove.stereo {
+.strip-groove.stereo {
   width: 17px;
   background: linear-gradient(
     to right,

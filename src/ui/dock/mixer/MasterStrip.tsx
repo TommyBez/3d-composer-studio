@@ -1,11 +1,10 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ChevronRight } from "lucide-react"
 import { session } from "../../../music/session.ts"
-import { useFrames } from "../../frames.ts"
+import { useFrames, write } from "../../frames.ts"
 import { showDb, toDb } from "../../levels.ts"
 import { useApp, useLayout, useStore } from "../../workspace.ts"
 import { Awaken } from "./Awaken.tsx"
-import { write } from "./desk.ts"
 import { Fader } from "./Fader.tsx"
 import { MeterBank, meterWidth } from "./MeterBank.tsx"
 
@@ -107,7 +106,7 @@ const StereoMeter = memo(function StereoMeter({ playing }: { playing: boolean })
     [meters],
   )
   return (
-    <i ref={groove} className="groove stereo">
+    <i ref={groove} className="strip-groove stereo">
       <MeterBank channels={channels} bars={2} width={meterWidth(2)} height={height} active={playing} />
     </i>
   )

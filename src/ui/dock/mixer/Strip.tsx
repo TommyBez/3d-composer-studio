@@ -14,10 +14,10 @@ import {
 import { TrackMenu } from "../../arranger/TrackRow.tsx"
 import { Knob, Lamp } from "../../controls.tsx"
 import { trackColor } from "../../instruments.ts"
-import { useFrames } from "../../frames.ts"
+import { useFrames, write } from "../../frames.ts"
 import { showDb, showPan, toDb } from "../../levels.ts"
 import { shownTrack, useApp, useStore } from "../../workspace.ts"
-import { asleep, write } from "./desk.ts"
+import { asleep } from "./desk.ts"
 import { Fader } from "./Fader.tsx"
 import { ToneCurve } from "./ToneCurve.tsx"
 
@@ -201,7 +201,7 @@ const Level = memo(function Level({ id, heard }: { id: TrackId; heard: boolean }
         disabled={locked}
         change={(volume) => s.track(id, { volume }, "volume-" + id)}
       />
-      <i className="groove" />
+      <i className="strip-groove" />
       <footer>
         <span className="digits" aria-hidden="true">
           {showDb(toDb(volume))}

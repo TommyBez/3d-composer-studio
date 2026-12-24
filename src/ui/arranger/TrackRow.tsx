@@ -3,7 +3,7 @@ import { Copy, Dices, Ellipsis, KeyboardMusic, Replace, Trash2 } from "lucide-re
 import { restSpans } from "../../music/bars.ts"
 import { arrangeTrack } from "../../music/score.ts"
 import { audible, instruments, trackName, type TrackId } from "../../music/session.ts"
-import { IconButton, Lamp, LevelMeter, Menu, MenuItem, Popover, Slider } from "../controls.tsx"
+import { IconButton, Lamp, Menu, MenuItem, Popover, Slider } from "../controls.tsx"
 import { trackColor } from "../instruments.ts"
 import { faderGain, faderPosition, showDb, toDb } from "../levels.ts"
 import { shownTrack, useApp, useLayout, useStore } from "../workspace.ts"
@@ -43,14 +43,12 @@ export const TrackRow = memo(function TrackRow({ id, ...span }: RowProps) {
 const TrackHead = memo(function TrackHead({ id }: { id: TrackId }) {
   const { studio: s } = useApp()
   const layout = useLayout()
-  const { channel, playing, locked, selected } = useStore(s, (s) => ({
+  const { channel, locked, selected } = useStore(s, (s) => ({
     channel: s.song.tracks[id],
-    playing: s.playing,
     locked: s.locked,
     selected: shownTrack(s.song, s.selected) === id,
   }))
   const name = trackName(id)
-  const { meters } = s.engine
   return (
     <div className="track-head">
       <button className="track-name" aria-label={name} aria-pressed={selected} onClick={() => s.select(id)}>
@@ -87,7 +85,6 @@ const TrackHead = memo(function TrackHead({ id }: { id: TrackId }) {
           change={(position) => s.track(id, { volume: faderGain(position) }, "volume-" + id)}
         />
       )}
-      <LevelMeter read={() => meters.tracks.get(id)?.peak ?? -Infinity} active={playing} />
     </div>
   )
 })

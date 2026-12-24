@@ -433,48 +433,9 @@ optgroup {
   outline: none;
 }
 
-/* A level: `--level` and `--peak` go from 0 to 1. */
-.level {
-  --level: 0;
-  --peak: 0;
-  position: relative;
+.level-bars {
   display: block;
-  width: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--control);
-}
-.level::before,
-.level::after {
-  position: absolute;
-  inset: 0;
-  content: "";
-}
-.level::before {
-  background: linear-gradient(to top, var(--accent) 80%, var(--warm) 88% 97%, var(--hot) 99%);
-  clip-path: inset(calc(100% - var(--level) * 100%) 0 0);
-}
-.level::after {
-  height: 1.5px;
-  bottom: calc(var(--peak) * 100% - 1.5px);
-  top: auto;
-  background: var(--text);
-  opacity: calc(var(--peak) * 20);
-}
-.level.flat {
-  width: auto;
-  height: 4px;
-}
-.level.flat::before {
-  background: linear-gradient(to right, var(--accent) 80%, var(--warm) 88% 97%, var(--hot) 99%);
-  clip-path: inset(0 calc(100% - var(--level) * 100%) 0 0);
-}
-.level.flat::after {
-  width: 1.5px;
-  height: auto;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--peak) * 100% - 1.5px);
+  will-change: transform;
 }
 
 /* Layers */
@@ -704,7 +665,6 @@ optgroup {
     outline-offset: -1px;
   }
   .knob,
-  .level,
   .slider {
     forced-color-adjust: none;
   }

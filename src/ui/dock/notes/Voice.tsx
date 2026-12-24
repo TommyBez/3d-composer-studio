@@ -4,7 +4,7 @@ import { audible, type Take } from "../../../music/session.ts"
 import { mod, plural } from "../../../music/theory.ts"
 import { surface } from "../../arranger/clip.ts"
 import { Button } from "../../controls.tsx"
-import { useFrames } from "../../frames.ts"
+import { Runner, useFrames } from "../../frames.ts"
 import { trackColor } from "../../instruments.ts"
 import { useApp, useStore } from "../../workspace.ts"
 import { DockTools } from "../DockTools.tsx"
@@ -144,15 +144,18 @@ export const Voice = memo(function Voice() {
 
 function VoiceHead({ width, beats }: { width: number; beats: number }) {
   const { studio: s } = useApp()
-  const { at, playing } = useStore(s, (s) => ({
+  const { at, playing, bpm } = useStore(s, (s) => ({
     at: s.playing ? 0 : s.engine.position,
     playing: s.playing,
+    bpm: s.song.bpm,
   }))
   const head = useRef<HTMLDivElement>(null)
+  const runner = useRef<Runner>(undefined)
   useFrames(() => {
+    if (!head.current) return
+    runner.current ??= new Runner(head.current)
     const beat = mod(playing ? s.engine.audiblePosition : at, beats)
-    const transform = `translateX(${((beat / beats) * width).toFixed(1)}px)`
-    if (head.current && head.current.style.transform !== transform) head.current.style.transform = transform
+    runner.current.move(beat, { beats, bpm, from: 0, to: width }, playing)
   }, playing)
   return (
     <div className="notes-heads" aria-hidden="true">

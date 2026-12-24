@@ -1,6 +1,7 @@
 import { memo, useRef } from "react"
 import { surface } from "../../arranger/clip.ts"
 import { useFrames } from "../../frames.ts"
+import { inks } from "../../levels.ts"
 import { needle, swing, travel, type Needle } from "./meter.ts"
 
 const wide = 5
@@ -8,16 +9,6 @@ const gap = 2
 const thin = 3
 export const meterWidth = (bars: number) => bars * (wide + gap) + thin
 
-// The colours are read once: they never change while the page is open.
-let inks: Record<"warm" | "hot" | "taken", string> | undefined
-function colours() {
-  if (!inks) {
-    const style = getComputedStyle(document.documentElement)
-    const token = (name: string) => style.getPropertyValue(name).trim()
-    inks = { warm: token("--warm"), hot: token("--hot"), taken: token("--text-2") }
-  }
-  return inks
-}
 const still = matchMedia("(prefers-reduced-motion: reduce)")
 
 export type Channel = {
@@ -82,7 +73,7 @@ export const MeterBank = memo(function MeterBank({
     state.shown = shown
 
     const context = surface(canvas.current, width, height)
-    const { warm, hot, taken: grey } = colours()
+    const { warm, hot, taken } = inks
     const [loud, over] = [y(-6), y(-1)]
     channels.forEach(({ key, x, color }, c) => {
       state.needles.get(key)!.forEach(({ level, peak }, i) => {
@@ -97,7 +88,7 @@ export const MeterBank = memo(function MeterBank({
         const mark = y(peak)
         if (mark < height - 1) fill(mark, mark + 1.5, mark < over ? hot : mark < loud ? warm : color)
       })
-      context.fillStyle = grey
+      context.fillStyle = taken
       if (hanging[c]) context.fillRect(x + bars * (wide + gap), 0, thin, hanging[c])
     })
     return moving

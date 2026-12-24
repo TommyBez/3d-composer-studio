@@ -1,9 +1,11 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Plus, ZoomIn, ZoomOut } from "lucide-react"
 import { isFree, loopBeats, maxBars, maxTracks, roles, trackIds, type TrackId } from "../../music/session.ts"
 import { clamp, mod } from "../../music/theory.ts"
 import { Button, IconButton } from "../controls.tsx"
-import { useFrames } from "../frames.ts"
+import { Runner, useFrames } from "../frames.ts"
+import { trackColor } from "../instruments.ts"
+import { LevelBars } from "../LevelBars.tsx"
 import { drag } from "../pointer.ts"
 import { useMeters } from "../shell/meters.ts"
 import { useApp, useLayout, useStore } from "../workspace.ts"
@@ -29,6 +31,7 @@ export const Arranger = memo(function Arranger() {
   const { zoom } = useStore(ui, ({ zoom }) => ({ zoom }))
   const layout = useLayout()
   const scroller = useRef<HTMLDivElement>(null)
+  const marker = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState(0)
   const { project } = useStore(s, (s) => ({ project: s.project.id }))
   const [left, setLeft] = useState(0)
@@ -141,12 +144,14 @@ export const Arranger = memo(function Arranger() {
             </div>
             <Ruler bars={bars} bar={bar} />
             <ChordLane span={span} />
+            <div ref={marker} className="playhead marker" aria-hidden="true" />
           </div>
           {tracks.map((id) => (
             <TrackRow key={id} id={id} {...span} bars={bars} />
           ))}
           {!tracks.length && <Empty />}
-          <Playhead bar={bar} scroller={scroller} lanes={lanes} />
+          <Levels tracks={tracks} />
+          <Playhead bar={bar} {...{ scroller, marker, lanes }} scrolls={bars * bar + tail > lanes + 1} />
         </div>
       </div>
     </section>
@@ -234,39 +239,93 @@ function Ruler({ bars, bar }: { bars: number; bar: number }) {
   )
 }
 
+// At the edge of the heads, over all of them.
+const Levels = memo(function Levels({ tracks }: { tracks: readonly TrackId[] }) {
+  const { studio: s } = useApp()
+  const { playing } = useStore(s, (s) => ({ playing: s.playing }))
+  // All rows are as high as the first.
+  const [row, setRow] = useState(0)
+  const first = tracks[0]
+  useLayoutEffect(() => {
+    const element = document.getElementById("track-" + first)
+    if (!element) return
+    const read = () => setRow(element.offsetHeight)
+    const observer = new ResizeObserver(read)
+    observer.observe(element)
+    read()
+    return () => observer.disconnect()
+  }, [first])
+  const { meters } = s.engine
+  const bars = useMemo(
+    () =>
+      tracks.map((id, i) => ({
+        key: id,
+        x: 0,
+        y: i * row + 6,
+        color: trackColor(id),
+        read: () => meters.tracks.get(id)?.peak ?? -Infinity,
+      })),
+    [tracks, row, meters],
+  )
+  return (
+    <div className="levels">
+      <LevelBars bars={bars} width={4} height={tracks.length * row} long={row - 11} active={playing} />
+    </div>
+  )
+})
+
+// The line over the tracks, and with it the marker over the ruler.
 function Playhead({
   bar,
   scroller,
+  marker,
   lanes,
+  scrolls,
 }: {
   bar: number
   lanes: number
+  // Whether the song is longer than the page.
+  scrolls: boolean
   scroller: { current: HTMLDivElement | null }
+  marker: { current: HTMLDivElement | null }
 }) {
-  const { studio: s } = useApp()
-  const { at, playing, total } = useStore(s, (s) => ({
+  const { studio: s, ui } = useApp()
+  const { at, playing, total, bpm } = useStore(s, (s) => ({
     at: s.playing ? 0 : s.engine.position,
     playing: s.playing,
     total: loopBeats(s.song),
+    bpm: s.song.bpm,
   }))
   const line = useRef<HTMLDivElement>(null)
+  const runners = useRef<Runner[]>(undefined)
   // Whoever scrolls away from the music stays there until it comes by again.
   const page = useRef({ follow: true, left: 0 })
   useEffect(() => {
     page.current.follow = true
   }, [playing])
   useFrames(() => {
-    const x = (mod(playing ? s.engine.audiblePosition : at, total) / 4) * bar
-    line.current!.style.transform = "translateX(" + x.toFixed(1) + "px)"
+    const beat = mod(playing ? s.engine.audiblePosition : at, total)
+    runners.current ??= [line, marker].map(({ current }) => new Runner(current!))
+    for (const runner of runners.current)
+      runner.move(beat, { beats: total, bpm, from: 0, to: (total / 4) * bar }, playing)
+    const x = (beat / 4) * bar
+    // The scroller is not asked where it is: with something just moved, the
+    // answer costs a layout.
+    const { left } = ui.place
+    const behind = x < left - 5
+    if (marker.current!.hidden !== behind) marker.current!.hidden = behind
     // Turn the page when the music leaves it.
     const view = scroller.current
-    if (!playing || !view || view.scrollWidth <= view.clientWidth + 1) return
+    if (!playing || !scrolls || !view) return
     const own = page.current
-    const left = view.scrollLeft
     if (x >= left && x <= left + lanes - 24) own.follow = true
     else if (Math.abs(left - own.left) > 1) own.follow = false
-    else if (own.follow) view.scrollLeft = Math.max(0, x - 24)
-    own.left = view.scrollLeft
+    else if (own.follow) {
+      view.scrollLeft = Math.max(0, x - 24)
+      own.left = view.scrollLeft
+      return
+    }
+    own.left = left
   }, playing)
   return <div ref={line} className="playhead" aria-hidden="true" />
 }

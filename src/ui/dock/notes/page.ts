@@ -1,6 +1,6 @@
 import type { Note } from "../../../music/session.ts"
 import { clamp, mod, noteName } from "../../../music/theory.ts"
-import { animate } from "../../frames.ts"
+import { animate, type Runner } from "../../frames.ts"
 import {
   bestTop,
   lineBefore,
@@ -45,7 +45,7 @@ export class Page {
   ghost!: HTMLElement
   frame!: HTMLElement
   caret!: HTMLElement
-  playhead!: HTMLElement
+  runner!: Runner
   value!: HTMLElement
   finger = false
   gesture?: Running
@@ -358,11 +358,10 @@ export class Page {
     this.shine(on && !silent ? editor.notes : [])
   }
   private place() {
-    const { playing, view, playhead } = this
-    const x = playing.beat * view.beat - view.left
-    const shown = x > -5 && x < view.width + 5
-    const transform = shown ? `translateX(${x.toFixed(1)}px)` : "translateX(-20px)"
-    if (playhead.style.transform !== transform) playhead.style.transform = transform
+    const { playing, view, editor } = this
+    const { beats, beat, left } = view
+    const path = { beats, bpm: editor.s.song.bpm, from: -left, to: beats * beat - left }
+    this.runner.move(playing.beat, path, playing.on)
   }
   // Lights the notes that sound and their keys, only when they change.
   private shine(notes: Note[]) {

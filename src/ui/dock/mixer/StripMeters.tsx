@@ -18,7 +18,7 @@ export const StripMeters = memo(function StripMeters({ tracks }: { tracks: reado
   useEffect(() => {
     const strip = document.getElementById("strip-" + first)
     if (!strip) return
-    const element = strip.querySelector<HTMLElement>(".groove")!
+    const element = strip.querySelector<HTMLElement>(".strip-groove")!
     const observer = new ResizeObserver(() => {
       const { offsetLeft: x, offsetTop: top, offsetHeight: height } = element
       setGroove({ x, top, height, strip: strip.offsetWidth })

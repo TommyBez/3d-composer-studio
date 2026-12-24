@@ -329,14 +329,6 @@
 .master-meter[aria-expanded="true"] {
   background: var(--control);
 }
-.master-meter .bars {
-  display: grid;
-  gap: 3px;
-  width: 74px;
-}
-.master-meter .level {
-  --accent: var(--good);
-}
 .master-meter > .digits {
   min-width: 5ch;
   font-size: 12px;

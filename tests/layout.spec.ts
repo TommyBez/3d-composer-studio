@@ -37,6 +37,20 @@ test("la barra in alto non si accavalla a nessuna larghezza", async ({ page }) =
   }
 })
 
+test("quando arriva il resto dell’interfaccia la prima pagina resta com’era", async ({ page }) => {
+  await openStudio(page)
+  const pictures = page.locator(".start .song-sketch")
+  await expect(pictures).toHaveCount(11)
+  // The mixer comes by itself, and its styles hold for the whole page.
+  const arrived = () =>
+    [...document.querySelectorAll("style")].some((e) => /\.strip-level/.test(e.textContent))
+  await expect.poll(() => page.evaluate(arrived)).toBe(true)
+  const parts = await pictures.evaluateAll((all) =>
+    all.map((e) => e.clientWidth / e.parentElement!.clientWidth),
+  )
+  expect(Math.min(...parts)).toBeGreaterThan(0.8)
+})
+
 test("chi scorre mentre la musica va resta dov’è, e ritrova il punto quando torna", async ({ page }) => {
   const { errors } = await openStudio(page, { project: { song: long } })
   const scroller = page.locator(".arranger-scroll")

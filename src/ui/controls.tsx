@@ -14,8 +14,7 @@ import {
 } from "react"
 import { ChevronDown, X, type LucideIcon } from "lucide-react"
 import { clamp, mod } from "../music/theory.ts"
-import { useFrames } from "./frames.ts"
-import { meterHeight, showPercent } from "./levels.ts"
+import { showPercent } from "./levels.ts"
 import { drag } from "./pointer.ts"
 
 type Native = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
@@ -452,43 +451,6 @@ export function NumberField({
       {unit && <span className="caption">{unit}</span>}
     </label>
   )
-}
-
-/* Levels */
-
-// `read` returns dB. The bar rises at once and falls 24 dB a second, with a line
-// on the highest peak of the last second and a half.
-export function LevelMeter({
-  read,
-  active,
-  className = "",
-}: {
-  read: () => number
-  active: boolean
-  className?: string
-}) {
-  const element = useRef<HTMLSpanElement>(null)
-  const state = useRef({ level: -90, peak: -90, held: 0, shown: "" })
-  useFrames((now, elapsed) => {
-    const own = state.current
-    const db = active ? read() : -90
-    own.level = Math.max(db > -90 ? db : -90, own.level - (24 * elapsed) / 1000)
-    if (own.level >= own.peak || now - own.held > 1500) {
-      if (own.level >= own.peak) own.held = now
-      own.peak = Math.max(own.level, own.peak - (24 * elapsed) / 1000)
-    }
-    const height = meterHeight(own.level)
-    const peak = meterHeight(own.peak)
-    const shown = height.toFixed(3) + " " + peak.toFixed(3)
-    if (shown !== own.shown && element.current) {
-      own.shown = shown
-      element.current.style.setProperty("--level", height.toFixed(3))
-      element.current.style.setProperty("--peak", peak.toFixed(3))
-      element.current.classList.toggle("over", own.peak > -0.1)
-    }
-    return peak > 0
-  }, active)
-  return <span ref={element} className={"level " + className} aria-hidden="true" />
 }
 
 /* Layers */

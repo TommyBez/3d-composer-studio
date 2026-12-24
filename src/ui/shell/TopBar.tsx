@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import {
   ChevronDown,
   Circle,
@@ -27,7 +27,6 @@ import { maxName } from "../../music/project.ts"
 import {
   Button,
   IconButton,
-  LevelMeter,
   Menu,
   MenuItem,
   NumberField,
@@ -37,6 +36,7 @@ import {
   shortcut,
 } from "../controls.tsx"
 import { useFrames, write } from "../frames.ts"
+import { LevelBars } from "../LevelBars.tsx"
 import { showDb, toDb } from "../levels.ts"
 import { useApp, useStore } from "../workspace.ts"
 import { useMeters } from "./meters.ts"
@@ -308,8 +308,24 @@ function MasterMeter() {
   }
   useMeters(playing)
   const { meters } = s.engine
+  const bars = useMemo(
+    () =>
+      (["left", "right"] as const).map((side, i) => ({
+        key: side,
+        x: 0,
+        y: i * 7,
+        read: () => toDb(meters[side]),
+      })),
+    [meters],
+  )
   const loudness = useRef<HTMLElement>(null)
-  useFrames(() => write(loudness.current, showDb(playing ? meters.short : -Infinity)), playing)
+  const told = useRef(0)
+  useFrames((now) => {
+    // Nobody reads more than some numbers a second.
+    if (playing && now - told.current < 150) return
+    told.current = now
+    write(loudness.current, showDb(playing ? meters.short : -Infinity))
+  }, playing)
   return (
     <button
       type="button"
@@ -319,10 +335,7 @@ function MasterMeter() {
       data-tip="Loudness of the last 3 seconds. Open the master"
       onClick={() => ui.toggleDock("master")}
     >
-      <span className="bars">
-        <LevelMeter className="flat" read={() => toDb(meters.left)} active={playing} />
-        <LevelMeter className="flat" read={() => toDb(meters.right)} active={playing} />
-      </span>
+      <LevelBars bars={bars} width={74} height={11} long={74} flat active={playing} />
       <span className="digits" ref={loudness} />
       <small>LUFS</small>
     </button>

@@ -13,7 +13,7 @@ import { restSpans } from "../../../music/bars.ts"
 import { entry, type SynthSound } from "../../../music/catalog.ts"
 import { audible, isPitched, trackName, type TrackId } from "../../../music/session.ts"
 import { clamp, plural } from "../../../music/theory.ts"
-import { useFrames } from "../../frames.ts"
+import { Runner, useFrames } from "../../frames.ts"
 import { trackColor } from "../../instruments.ts"
 import { useApp, useStore } from "../../workspace.ts"
 import { grids, strokeLength } from "./editing.ts"
@@ -374,7 +374,7 @@ function Playhead({ page }: { page: Page }) {
     <div className="notes-heads" aria-hidden="true">
       <div
         ref={(node) => {
-          if (node) page.playhead = node
+          if (node) page.runner = new Runner(node)
         }}
       />
     </div>

@@ -1,10 +1,10 @@
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
 import { clamp } from "../../../music/theory.ts"
 import { surface } from "../../arranger/clip.ts"
-import { useFrames } from "../../frames.ts"
-import { showDb } from "../../levels.ts"
+import { useFrames, write } from "../../frames.ts"
+import { inks, showDb } from "../../levels.ts"
 import { useApp, useStore } from "../../workspace.ts"
-import { useMeasured, write } from "../mixer/desk.ts"
+import { useMeasured } from "../mixer/desk.ts"
 
 // What streaming services bring every song to, in LUFS.
 const streaming = -14
@@ -210,23 +210,12 @@ function drawHistory(canvas: HTMLCanvasElement, width: number, height: number, p
   }
 }
 
-let inks: Record<"groove" | "taken" | "warm" | "tick", string> | undefined
 function drawGauges(
   canvas: HTMLCanvasElement,
   width: number,
   now: { glue: number; limiter: number; phase: number } | undefined,
 ) {
   if (!width) return
-  if (!inks) {
-    const style = getComputedStyle(document.documentElement)
-    const token = (name: string) => style.getPropertyValue(name).trim()
-    inks = {
-      groove: token("--control"),
-      taken: token("--text-2"),
-      warm: token("--warm"),
-      tick: token("--edge"),
-    }
-  }
   const height = 5
   const context = surface(canvas, width, height)
   const wide = (width - 2 * 12) / 3
@@ -234,12 +223,12 @@ function drawGauges(
     context.fillStyle = ink
     context.fillRect(i * (wide + 12) + from * wide, 0, (to - from) * wide, height)
   }
-  for (let i = 0; i < 3; i++) bar(i, 0, 1, inks.groove)
+  for (let i = 0; i < 3; i++) bar(i, 0, 1, inks.ground)
   // Reductions up to 6 dB: whoever takes more is working too hard.
   const { glue = 0, limiter = 0, phase } = now ?? {}
   bar(0, 0, Math.min(1, glue / 6), inks.taken)
   bar(1, 0, Math.min(1, limiter / 6), limiter > 6 ? inks.warm : inks.taken)
-  bar(2, 0.49, 0.51, inks.tick)
+  bar(2, 0.49, 0.51, inks.edge)
   if (phase !== undefined) {
     const at = (clamp(phase, -1, 1) + 1) / 2
     bar(2, Math.min(at, 0.5), Math.max(at, 0.5), phase < 0 ? inks.warm : inks.taken)

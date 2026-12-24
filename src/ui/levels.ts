@@ -19,6 +19,18 @@ export const showPan = (pan: number) => {
 }
 export const showPercent = (value: number) => Math.round(value * 100) + "%"
 
+// What the meters draw with, as in tokens.css. Asking the page for its colours
+// has it laid out on the spot, even before it is shown for the first time.
+export const inks = {
+  ground: "#212127",
+  edge: "#32323b",
+  text: "#f3f2ef",
+  taken: "#b4b3bc",
+  good: "#46c98b",
+  warm: "#f4b740",
+  hot: "#ff5a52",
+}
+
 // Height of a level on a meter from -60 to 0 dB. Like the meters of a console,
 // the last 20 dB take more than half of it.
 const marks = [
