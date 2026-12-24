@@ -281,14 +281,18 @@ async function finish(span: Span, { commands, calm }: Finishing, total: Sum, pac
 }
 
 const jobs = {
-  // Adds a track to a sum.
-  async strip(job: { span: Span; strip: Strip; sends: number[][]; sum: number }, pace: Pace) {
+  // Adds a track to a sum, or hands it over to who adds them all.
+  async strip(job: { span: Span; strip: Strip; sends: number[][]; sum?: number }, pace: Pace) {
     const { span, strip, sends, sum } = job
     const sound = await hold(span, strip, pace)
+    if (sum !== undefined) return jobs.add({ sound, sends, sum })
+    return { audio: shelf.has(strip.key) ? sound.map((channel) => channel.slice()) : sound }
+  },
+  async add({ sound, sends, sum }: { sound: Pcm; sends: number[][]; sum: number }) {
     const total = sums.get(sum) ?? []
     sums.set(sum, total)
     spread(total, sound, sends)
-    return { audio: [] }
+    return { audio: [] as Pcm }
   },
 
   // Hands over a sum, bus by bus.

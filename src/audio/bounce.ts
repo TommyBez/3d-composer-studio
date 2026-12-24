@@ -20,15 +20,17 @@ export type Options = {
 type Pace = Options & { gentle?: boolean }
 
 // Bytes for the strips that wait for the next export, and for the sums of the
-// present one.
-const shelves = 384e6
+// present one. Four minutes of a band need all that a good computer can spare.
+const { deviceMemory = 4 } = navigator as Navigator & { deviceMemory?: number }
+const spacious = deviceMemory >= 8
+const shelves = spacious ? 768e6 : 384e6
 const workspace = 1e9
 
 // Every worker takes a core, and sums of its own: ten channels of buses, and
 // the strip in the making. A very long song leaves room for fewer.
 const cores = clamp(navigator.hardwareConcurrency || 4, 1, 8)
-export const workersFor = (frames: number, cores: number) =>
-  clamp(Math.floor(workspace / (frames * 4 * 14)), 1, cores)
+export const workersFor = (frames: number, cores: number, channels = 14) =>
+  clamp(Math.floor(workspace / (frames * 4 * channels)), 1, cores)
 
 type Call = {
   resolve: (result: never) => void
@@ -96,20 +98,25 @@ class Kernel {
 }
 const kernels: Kernel[] = []
 
+const buffersOf = (sound: { buffer: ArrayBuffer }[] | { buffer: ArrayBuffer }[][]) =>
+  sound.flat().map(({ buffer }) => buffer)
+
 // A track, where it goes after its strip, and how heavy it is.
 type Strand = { id: TrackId; strip: Strip; sends: number[][]; cost: number }
 
+async function hire(count: number) {
+  const module = await compileSynth()
+  while (kernels.length < count) kernels.push(new Kernel(module))
+  return kernels.slice(0, count)
+}
+
 // Hands the tracks out. Every worker takes those that it has kept, then the
-// heaviest that nobody has. Returns the workers.
+// heaviest that nobody has.
 async function share(
   strands: Strand[],
-  { lap, laps }: Span,
+  team: Kernel[],
   work: (kernel: Kernel, strand: Strand) => Promise<unknown>,
 ) {
-  const module = await compileSynth()
-  const width = workersFor(lap * laps, cores)
-  while (kernels.length < Math.min(width, strands.length || 1)) kernels.push(new Kernel(module))
-  const team = kernels.slice(0, width)
   const rest = strands.toSorted((a, b) => b.cost - a.cost)
   const lanes = team.map(async (kernel) => {
     for (;;) {
@@ -121,7 +128,6 @@ async function share(
     }
   })
   await Promise.all(lanes)
-  return team
 }
 
 // Runs a render made of many pieces. The progress of each counts as much as it
@@ -330,15 +336,25 @@ async function mix(project: Project, delivery: Delivery, options: Pace) {
   const name = JSON.stringify([rate, delivery.target, repeats, ending, digest(last.commands), tracks])
   async function make(options: Pace) {
     const total = strands.reduce((sum, { cost }) => sum + cost, weigh(span))
+    const frames = span.lap * span.laps
+    const width = workersFor(frames, cores)
+    // The sums of a long song weigh more than all the rest. One more worker
+    // makes them, and the others only have their strips to hold.
+    const apart = spacious && width < cores
     const { audio, report } = await together(options, total, async (piece, sum) => {
-      const team = await share(strands, span, (kernel, { strip, sends, cost }) =>
-        kernel.run("strip", { span, strip, sends, sum }, piece(cost)),
-      )
-      const sound = await Promise.all(team.map((kernel) => kernel.run("collect", { sum }, piece())))
-      const parts = sound.map(({ audio }) => audio)
+      const count = apart ? 1 + workersFor(frames, cores, 2) : Math.min(width, strands.length || 1)
+      const [first, ...others] = await hire(count)
+      const team = apart ? others : [first, ...others]
+      await share(strands, team, async (kernel, { strip, sends, cost }) => {
+        const job = { span, strip, sends, sum: apart ? undefined : sum }
+        const { audio: sound } = await kernel.run("strip", job, piece(cost))
+        if (apart) await first.run("add", { sound, sends, sum }, piece(), buffersOf(sound))
+      })
+      const adders = apart ? [first] : team
+      const sums = await Promise.all(adders.map((kernel) => kernel.run("collect", { sum }, piece())))
+      const parts = sums.map(({ audio }) => audio)
       const job = { span, finishing: last, parts, target }
-      const buffers = parts.flat(2).map(({ buffer }) => buffer)
-      return team[0].run("mix", job, piece(weigh(span)), buffers)
+      return first.run("mix", job, piece(weigh(span)), buffersOf(parts.flat()))
     })
     return { audio: bufferOf(audio, span.rate), report }
   }
@@ -387,8 +403,9 @@ export async function renderStems(project: Project, delivery: Delivery, options:
   const strands = await arrange(project, span)
   const stems = new Map<TrackId, Pcm>()
   const total = strands.reduce((sum, { cost }) => sum + cost + weigh(span), 0)
-  await together(options, total, (piece) =>
-    share(strands, span, async (kernel, { id, strip, sends, cost }) => {
+  const width = Math.min(workersFor(span.lap * span.laps, cores), strands.length || 1)
+  await together(options, total, async (piece) =>
+    share(strands, await hire(width), async (kernel, { id, strip, sends, cost }) => {
       const job = { span, strip, sends, finishing: finishing(song, span, dry) }
       const { audio } = await kernel.run("stem", job, piece(cost + weigh(span)))
       stems.set(id, audio)
