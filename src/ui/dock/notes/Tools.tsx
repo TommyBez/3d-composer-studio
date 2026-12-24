@@ -122,6 +122,7 @@ export const Tools = memo(function Tools({
           </Button>
         )}
         <Popover
+          menu
           label="Notes menu"
           side="bottom-end"
           button={(props) => <IconButton icon={Ellipsis} label="More for the notes" {...props} />}
@@ -133,15 +134,15 @@ export const Tools = memo(function Tools({
             }
             return (
               <Menu label="Notes">
-                <MenuItem icon={BoxSelect} keys="⌘A" disabled={!any} onClick={run(editor.selectAll)}>
+                <MenuItem icon={BoxSelect} keys="Mod+A" disabled={!any} onClick={run(editor.selectAll)}>
                   Select all
                 </MenuItem>
-                <MenuItem icon={Copy} keys="⌘C" disabled={!some} onClick={run(() => editor.copy())}>
+                <MenuItem icon={Copy} keys="Mod+C" disabled={!some} onClick={run(() => editor.copy())}>
                   Copy
                 </MenuItem>
                 <MenuItem
                   icon={Scissors}
-                  keys="⌘X"
+                  keys="Mod+X"
                   disabled={!some || locked}
                   onClick={run(() => editor.cut())}
                 >
@@ -149,7 +150,7 @@ export const Tools = memo(function Tools({
                 </MenuItem>
                 <MenuItem
                   icon={ClipboardPaste}
-                  keys="⌘V"
+                  keys="Mod+V"
                   disabled={!clip || locked}
                   onClick={run(() => editor.paste())}
                 >
@@ -157,7 +158,7 @@ export const Tools = memo(function Tools({
                 </MenuItem>
                 <MenuItem
                   icon={CopyPlus}
-                  keys="⌘D"
+                  keys="Mod+D"
                   disabled={!some || locked}
                   onClick={run(editor.duplicate)}
                 >
@@ -171,7 +172,7 @@ export const Tools = memo(function Tools({
                   <>
                     <MenuItem
                       icon={MoveUp}
-                      keys="⇧↑"
+                      keys="Shift+↑"
                       disabled={!any || locked}
                       onClick={run(() => editor.octave(1))}
                     >
@@ -179,7 +180,7 @@ export const Tools = memo(function Tools({
                     </MenuItem>
                     <MenuItem
                       icon={MoveDown}
-                      keys="⇧↓"
+                      keys="Shift+↓"
                       disabled={!any || locked}
                       onClick={run(() => editor.octave(-1))}
                     >

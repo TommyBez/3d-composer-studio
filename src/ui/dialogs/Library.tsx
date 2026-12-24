@@ -202,7 +202,7 @@ export default function Library() {
                 {deleted.length > 1 ? deleted.length + " songs" : `“${deleted[0].title}”`}
               </span>{" "}
               deleted
-              <Button keys="⌘Z" onClick={bringBack}>
+              <Button keys="Mod+Z" onClick={bringBack}>
                 Undo
               </Button>
             </p>
