@@ -39,6 +39,15 @@ function short(): Project {
 }
 const seconds = ({ song }: Project) => (loopBeats(song) * 60) / song.bpm
 
+// Without WebGL the stage is drawn quickly, even where there is no graphics card.
+const flat = (page: Page) =>
+  page.addInitScript(() => {
+    const { getContext } = HTMLCanvasElement.prototype
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...asked: [string]) {
+      return asked[0] === "webgl2" ? null : getContext.apply(this, asked)
+    } as typeof getContext
+  })
+
 async function exported(page: Page, button: string) {
   const file = page.waitForEvent("download")
   await window(page).getByRole("button", { name: button }).click()
@@ -351,13 +360,7 @@ test("un guasto si legge nella finestra, dove si può riprovare", async ({ page 
 
 test("un video esce intero, con la forma e la durata annunciate e il suono a 48 kHz", async ({ page }) => {
   test.slow()
-  // On a flat canvas, where the stage is drawn quickly without a graphics card.
-  await page.addInitScript(() => {
-    const { getContext } = HTMLCanvasElement.prototype
-    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...asked: [string]) {
-      return asked[0] === "webgl2" ? null : getContext.apply(this, asked)
-    } as typeof getContext
-  })
+  await flat(page)
   const { errors } = await openExport(page)
   const panel = window(page)
   await panel.getByRole("radio", { name: /^Video/ }).click()
@@ -379,6 +382,45 @@ test("un video esce intero, con la forma e la durata annunciate e il suono a 48 
   expect([sound?.sampleRate, sound?.numberOfChannels]).toEqual([48000, 2])
   expect(await file.computeDuration()).toBeCloseTo(seconds(short()), 2)
   await expect(panel.getByText("Saved in your downloads")).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test("senza H.264 il video esce in WebM, lungo quanto il loop e con l'attacco al suo posto", async ({
+  page,
+}) => {
+  test.slow()
+  await flat(page)
+  await page.addInitScript(() => {
+    const supported = VideoEncoder.isConfigSupported.bind(VideoEncoder)
+    VideoEncoder.isConfigSupported = (config) =>
+      config.codec.startsWith("avc") ? Promise.resolve({ supported: false, config }) : supported(config)
+  })
+  // A kick on the first beat: it says where the music begins.
+  const project = short()
+  const { drums } = project.song.tracks
+  const kick = { pitch: 36, at: 0, length: 0.25, velocity: 1 }
+  project.song.tracks.drums = { ...drums, enabled: true, notes: [kick] }
+  const { errors } = await openExport(page, project)
+  await window(page)
+    .getByRole("radio", { name: /^Video/ })
+    .click()
+  const { name, data } = await exported(page, "Export video")
+  expect(name).toBe("Night two - Video 16x9.webm")
+  const file = new Input({ formats: ALL_FORMATS, source: new BufferSource(data) })
+  const [picture, sound] = [await file.getPrimaryVideoTrack(), await file.getPrimaryAudioTrack()]
+  expect([await picture!.getCodec(), await sound!.getCodec()]).toEqual(["vp9", "opus"])
+  // The picture, the sound and the length that players show.
+  const lengths = [picture!.computeDuration(), sound!.computeDuration(), file.getDurationFromMetadata()]
+  for (const length of await Promise.all(lengths)) expect(length).toBeCloseTo(seconds(project), 3)
+  const heard = await page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.buffer)
+    const onset = pcm.getChannelData(0).findIndex((sample) => Math.abs(sample) > 0.05)
+    return { seconds: pcm.duration, onset: onset / pcm.sampleRate }
+  }, data.toString("base64"))
+  expect(heard.seconds).toBeCloseTo(seconds(project), 3)
+  expect(heard.onset).toBeGreaterThanOrEqual(0)
+  expect(heard.onset).toBeLessThan(0.012)
   expect(errors).toEqual([])
 })
 
