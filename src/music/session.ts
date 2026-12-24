@@ -81,6 +81,10 @@ export interface LivePart {
 }
 export const synthesis = { attack: "Attack", release: "Release", touch: "Touch", motion: "Motion" }
 export const synthParams = Object.keys(synthesis) as (keyof typeof synthesis)[]
+// The rest of a channel strip. The three bands are flat at one half; left out,
+// compression and drive are those that suit the part.
+export const strip = { low: "Low", mid: "Mid", high: "High", comp: "Compression", drive: "Drive" }
+export const stripParams = Object.keys(strip) as (keyof typeof strip)[]
 export function validFigure(grid: string) {
   return grid.length <= 16 * maxBars && /^(?:[1-8x.\-]{16})+$/.test(grid) && /[1-8x]/.test(grid)
 }
@@ -97,12 +101,35 @@ export interface Channel {
   release?: number
   touch?: number
   motion?: number
+  low?: number
+  mid?: number
+  high?: number
+  comp?: number
+  drive?: number
   variant: number
   octave: number
   notes?: Note[]
   figure?: string
   pattern?: PianoPattern
 }
+// The room behind the reverb faders, from the closest to the largest.
+export const spaces = ["Room", "Plate", "Hall", "Cathedral"] as const
+export type Space = (typeof spaces)[number]
+// Between one repeat of the delay and the next, in beats.
+export const echoes = [0.25, 0.5, 0.75, 1, 1.5, 2] as const
+export type Echo = (typeof echoes)[number]
+// The finishing of the whole mix. Tone and width are neutral at one half.
+export const mastering = {
+  low: "Low",
+  mid: "Mid",
+  high: "Air",
+  glue: "Glue",
+  warmth: "Warmth",
+  width: "Width",
+  loudness: "Loudness",
+}
+export const masterParams = Object.keys(mastering) as (keyof typeof mastering)[]
+export type Master = Partial<Record<keyof typeof mastering, number>>
 export interface Song {
   bpm: number
   progression: string[]
@@ -116,15 +143,23 @@ export interface Song {
   volume: number
   leslie: boolean
   phaser: boolean
+  // Left out, a hall, a dotted eighth and the usual finishing.
+  space?: Space
+  echo?: Echo
+  repeats?: number
+  master?: Master
   tracks: Record<TrackId, Channel>
 }
 export type Take = { samples: Float32Array; sampleRate: number; bpm: number; beats: number }
-export type Project = { song: Song; take?: Take }
+export type Project = { song: Song; take?: Take; name?: string }
 
 export const maxBars = 32
 export const swingsOf = (s: Song) => s.swings ?? styleInfo[s.style].swings
 export const feelOf = (s: Song) => s.feel ?? styleInfo[s.style].feel
 export const duckOf = (s: Song) => s.duck ?? styleInfo[s.style].duck
+export const spaceOf = (s: Song): Space => s.space ?? "Hall"
+export const echoOf = (s: Song): Echo => s.echo ?? 0.75
+export const repeatsOf = (s: Song) => s.repeats ?? 0.34
 export const loopBeats = (s: Song) => s.progression.length * 4
 export const secondsPerBeat = (s: Song) => 60 / s.bpm
 // Every track of the song, each role followed by its extras. Songs are edited
@@ -234,7 +269,11 @@ export function isNewProject(project: Project) {
     song.volume !== initial.volume ||
     song.swings !== undefined ||
     song.feel !== undefined ||
-    song.duck !== undefined
+    song.duck !== undefined ||
+    song.space !== undefined ||
+    song.echo !== undefined ||
+    song.repeats !== undefined ||
+    masterParams.some((p) => song.master?.[p] !== undefined)
   )
     return false
   if (trackIds(song).length > roles.length) return false
@@ -245,6 +284,7 @@ export function isNewProject(project: Project) {
       !channel.figure &&
       !channel.pattern &&
       synthParams.every((p) => (channel[p] ?? 0.5) === 0.5) &&
+      stripParams.every((p) => channel[p] === undefined) &&
       (Object.keys(initial.tracks[id]) as (keyof Channel)[]).every(
         (key) => channel[key] === initial.tracks[id][key],
       )

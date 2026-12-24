@@ -1,6 +1,7 @@
 // The small build: same rules and results, without the parts this page never uses.
 import * as z from "zod/mini"
 import {
+  echoes,
   feels,
   instruments,
   styles,
@@ -9,6 +10,7 @@ import {
   maxTracks,
   roleOf,
   roles,
+  spaces,
   tracks,
   validFigure,
   type Instrument,
@@ -50,6 +52,11 @@ const channel = z.object({
   release: z.optional(pct),
   touch: z.optional(pct),
   motion: z.optional(pct),
+  low: z.optional(pct),
+  mid: z.optional(pct),
+  high: z.optional(pct),
+  comp: z.optional(pct),
+  drive: z.optional(pct),
   octave: integer(-2, 2),
   // The players of a role start from different variations, one each.
   variant: integer(0, maxTracks - 1),
@@ -64,6 +71,15 @@ const channel = z.object({
       .check(z.refine((p) => p.strokes.every((h) => h.at < p.period))),
   ),
   instrument: z.enum(Object.keys(instruments) as Instrument[]),
+})
+const master = z.object({
+  low: z.optional(pct),
+  mid: z.optional(pct),
+  high: z.optional(pct),
+  glue: z.optional(pct),
+  warmth: z.optional(pct),
+  width: z.optional(pct),
+  loudness: z.optional(pct),
 })
 const chord = z.string().check(
   z.maxLength(18),
@@ -81,6 +97,10 @@ const songSchema = z
     volume: pct,
     leslie: z.boolean(),
     phaser: z.boolean(),
+    space: z.optional(z.enum(spaces)),
+    echo: z.optional(z.literal(echoes)),
+    repeats: z.optional(pct),
+    master: z.optional(master),
     tracks: z.record(z.string().check(z.refine(isTrackId)), channel),
   })
   .check(
@@ -98,6 +118,12 @@ const songSchema = z
         }),
     ),
   )
+export const maxName = 80
+// A name that cannot be used is not worth losing the song.
+export function named(name: unknown): Pick<Project, "name"> {
+  const clean = typeof name === "string" && name.trim().slice(0, maxName).trim()
+  return clean ? { name: clean } : {}
+}
 const header = z.object({ sampleRate: integer(8000, 96000), bpm, beats: integer(1, maxBeats) })
 
 function validateTake(take: Take) {
@@ -112,7 +138,7 @@ function validateTake(take: Take) {
   return take
 }
 
-export function projectText({ song, take }: Project) {
+export function projectText({ song, take, name }: Project) {
   let vocal
   if (take) {
     const { samples, ...meta } = take
@@ -122,7 +148,7 @@ export function projectText({ song, take }: Project) {
       base64 += btoa(String.fromCharCode(...bytes.subarray(i, i + 12000)))
     vocal = { ...meta, base64 }
   }
-  return JSON.stringify({ format: "helium-1", song, vocal })
+  return JSON.stringify({ format: "helium-1", name, song, vocal })
 }
 
 export function parseProject(text: string): Project {
@@ -130,12 +156,12 @@ export function parseProject(text: string): Project {
   const data = JSON.parse(text)
   if (data?.format !== "helium-1") throw new Error("Unrecognized project format.")
   const song: Song = songSchema.parse(data.song)
-  if (!data.vocal) return { song }
+  if (!data.vocal) return { song, ...named(data.name) }
   const info = header.parse(data.vocal)
   const raw = atob(data.vocal.base64)
   const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0))
   const take = validateTake({ ...info, samples: new Float32Array(bytes.buffer) })
-  return { song, take }
+  return { song, take, ...named(data.name) }
 }
 
 let open: Promise<IDBDatabase> | undefined
@@ -155,7 +181,7 @@ function database() {
 // a second tab may have replaced the take since our last save.
 const takeIds = new WeakMap<Take, string>()
 
-export async function saveProject({ song, take }: Project) {
+export async function saveProject({ song, take, name }: Project) {
   const db = await database()
   let takeId: string | undefined
   const fresh = !!take && !takeIds.has(take)
@@ -166,7 +192,7 @@ export async function saveProject({ song, take }: Project) {
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction("session", "readwrite")
     const store = tx.objectStore("session")
-    store.put({ song, takeId }, "current")
+    store.put({ song, takeId, name }, "current")
     if (fresh) {
       // Often the last save of a page that is closing: queue everything now, as
       // the answer to a read would come too late.
@@ -206,7 +232,7 @@ export async function loadProject() {
         if (data.takeId && !saved) throw new Error("Invalid recording.")
         const take = saved ? validateTake(saved) : undefined
         if (take && data.takeId) takeIds.set(take, data.takeId)
-        resolve({ song, take })
+        resolve({ song, take, ...named(data.name) })
       } catch (error) {
         reject(error)
       }

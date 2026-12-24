@@ -1,7 +1,7 @@
 import { Engine, renderLoop } from "./audio/engine.ts"
 import { asWave } from "./audio/encoding.ts"
 import { encodeMidi } from "./audio/midi.ts"
-import { maxFile, parseProject, projectText, saveProject } from "./music/project.ts"
+import { maxFile, named, parseProject, projectText, saveProject } from "./music/project.ts"
 import { exampleSong, type ExampleName } from "./music/examples.ts"
 import {
   addTrack,
@@ -12,10 +12,12 @@ import {
   trackIds,
   loopBeats,
   isNewProject,
+  roleOf,
   type Project,
   type TrackId,
   type Channel,
   type Instrument,
+  type Master,
   type PianoPattern,
   type PlayedRole,
   type Song,
@@ -85,6 +87,8 @@ export class Studio {
   models: ModelStatus = { speech: false }
   notice?: Notice
   working = ""
+  // Whether the project in this browser is up to date.
+  saved: "saved" | "saving" | "failed" = "saved"
   exporting = false
   progress?: number
   private exportController?: AbortController
@@ -177,14 +181,24 @@ export class Studio {
   private save = () => {
     clearTimeout(this.toSave)
     this.toSave = undefined
-    saveProject(this.project).catch(() =>
-      this.error("Local saving is unavailable. Download the project to keep it."),
+    const { project } = this
+    saveProject(project).then(
+      () => {
+        if (project !== this.project) return
+        this.saved = "saved"
+        this.changed()
+      },
+      () => {
+        this.saved = "failed"
+        this.error("Local saving is unavailable. Download the project to keep it.")
+      },
     )
   }
   private update(next: Project) {
     this.project = next
     this.engine.setProject(next)
     window.clearTimeout(this.toSave)
+    this.saved = "saving"
     this.toSave = window.setTimeout(this.save, 250)
     this.changed()
   }
@@ -202,6 +216,21 @@ export class Studio {
   }
   edit(patch: Partial<Song>, mergeKey?: string) {
     this.commit({ ...this.project, song: { ...this.song, ...patch } }, mergeKey)
+  }
+  rename(name: string) {
+    const { name: _, ...project } = this.project
+    this.commit({ ...project, ...named(name) }, "name")
+  }
+  // The finishing of the mix. An undefined value returns to the usual one.
+  master(patch: Master, mergeKey?: string) {
+    const entries = Object.entries({ ...this.song.master, ...patch }).filter(
+      ([, value]) => value !== undefined,
+    )
+    this.edit({ master: entries.length ? Object.fromEntries(entries) : undefined }, mergeKey)
+  }
+  setMetronome(on: boolean) {
+    this.engine.metronome = on
+    this.changed()
   }
   track(id: TrackId, patch: Partial<Channel>, mergeKey?: string) {
     if (id === "vocal" && patch.enabled && !this.project.take) {
@@ -225,6 +254,22 @@ export class Studio {
       this.error(message(e))
     }
   }
+  // The same player once more, with the same part and settings.
+  duplicateTrack(id: TrackId): TrackId | undefined {
+    const role = roleOf(id)
+    if (role === "vocal" || !Object.hasOwn(this.song.tracks, id)) return
+    // A part that is only named, without a value, would still replace the others.
+    const settings = Object.entries(this.song.tracks[id]).filter(([, value]) => value !== undefined)
+    try {
+      const { song, id: copy } = addTrack(this.song, role, Object.fromEntries(settings))
+      this.commit({ ...this.project, song })
+      if (this.locked) return
+      this.last = copy
+      return copy
+    } catch (e) {
+      this.error(message(e))
+    }
+  }
   removeTrack(id: TrackId) {
     if (!Object.hasOwn(this.song.tracks, id)) return
     if (this.last === id) this.last = undefined
@@ -234,7 +279,8 @@ export class Studio {
     this.commit({ ...this.project, song: applyStyle(this.song, style) })
   }
   removeTake() {
-    this.commit({ song: setTrack(this.song, "vocal", { enabled: false }) })
+    const { take: _, ...project } = this.project
+    this.commit({ ...project, song: setTrack(this.song, "vocal", { enabled: false }) })
     this.notify("Recording removed")
   }
   undo = (redo = false) => {
@@ -542,7 +588,7 @@ export class Studio {
   }
   private insertTake = (take: Take) => {
     const song = setTrack(this.song, "vocal", { enabled: true })
-    this.commit({ take, song })
+    this.commit({ ...this.project, take, song })
     this.last = "vocal"
     this.log({ text: "Recording", changes: ["Vocal loop"], source: "record" })
     this.notify("Voice recorded")
@@ -579,7 +625,9 @@ export class Studio {
   async export(kind: Download) {
     if (this.exporting) return
     const current = this.project
-    const name = "3d-composer-" + this.song.style + "-" + this.song.bpm
+    // Characters that a file system may refuse.
+    const title = current.name?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim()
+    const name = title || "3d-composer-" + this.song.style + "-" + this.song.bpm
     const controller = (this.exportController = new AbortController())
     this.exporting = true
     if (kind === "video") this.progress = 0

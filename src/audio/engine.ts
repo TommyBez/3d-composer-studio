@@ -15,6 +15,7 @@ import { auditionNotes, score, type Score } from "../music/score.ts"
 import { mod } from "../music/theory.ts"
 import { createMixer, tailSeconds } from "./mixer.ts"
 import { disposeBus, hasKick, lapEvents, loadSynth, send, type Bus } from "./instruments.ts"
+import { silence, type Meters } from "./meters.ts"
 import { loopVoice, prepareVocal, vocalLevel, voiceKey, type Voice } from "./vocal.ts"
 
 export { renderLoop } from "./bounce.ts"
@@ -133,6 +134,9 @@ export class Engine {
   playing = false
   private unlocking = 0
   performance: Score
+  readonly meters: Meters = silence()
+  // Clicks on every beat of the speakers, never in an export.
+  metronome = false
   onError: (message: string) => void = () => {}
   onState: () => void = () => {}
 
@@ -259,6 +263,11 @@ export class Engine {
     // Keep scheduled audio connected through the fade, then release the graph.
     const wait = Math.max(0, at - bus.input.context.currentTime) * 1000
     window.setTimeout(() => disposeBus(bus), wait + 90)
+  }
+
+  // Measure for as long as somebody looks. Returns how to stop.
+  watch() {
+    return () => {}
   }
 
   get auditioning() {

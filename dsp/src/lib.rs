@@ -2,7 +2,13 @@
 //! No audio files, soundfonts or network imports are used by the kernel.
 mod amp;
 mod board;
+mod clock;
+mod desk;
+mod drive;
+mod dynamics;
+mod echo;
 mod electronic;
+mod finish;
 mod flute;
 mod gesture;
 mod hands;
@@ -13,10 +19,13 @@ use gesture::Gesture;
 mod mallet;
 mod master;
 mod math;
+mod meter;
+mod motion;
 mod piano;
 mod plucked;
 mod resonance;
 mod simd;
+mod space;
 mod strike;
 mod sustained;
 mod synth;
