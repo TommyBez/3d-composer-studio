@@ -416,7 +416,7 @@ function Notes({ empty }: { empty?: string }) {
       }
       items={parts.map((id) => ({
         id,
-        name: trackName(id),
+        name: trackName(id, song),
         detail: plural(performance[id].length, "note"),
       }))}
     />

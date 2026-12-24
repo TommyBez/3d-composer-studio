@@ -67,7 +67,7 @@
 .notes-track {
   flex-shrink: 1;
   min-width: 80px;
-  max-width: 150px;
+  max-width: clamp(150px, 26cqi, 210px);
 }
 .notes-grid.long {
   flex-shrink: 100;

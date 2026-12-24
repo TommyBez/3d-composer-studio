@@ -59,7 +59,26 @@ export const tracks: Record<Role, Description> = {
   drums: { name: "Drums", color: "#f7b23f", sounds: kits },
   vocal: { name: "Voice", color: "#ff8fc0", sounds: ["natural", "choir", "bright", "deep", "original"] },
 }
-export const trackName = (id: TrackId) => tracks[roleOf(id)].name + (isExtra(id) ? " " + place(id) : "")
+export const usualName = (id: TrackId) => tracks[roleOf(id)].name + (isExtra(id) ? " " + place(id) : "")
+// The name somebody gave to a track, or the usual one.
+export const trackName = (id: TrackId, song: Song) => song.tracks[id]?.name ?? usualName(id)
+export const maxTrackName = 40
+// A copy of "Trumpet" is "Trumpet 2", or nobody could tell them apart.
+export function copyName(name: string, song: Song) {
+  const names = trackIds(song).map((id) => trackName(id, song))
+  const base = name.replace(/ \d+$/, "").slice(0, maxTrackName - 3)
+  let n = 2
+  while (names.includes(base + " " + n)) n++
+  return base + " " + n
+}
+// The same with its sound, for a file: without what a file system may refuse.
+export function stemName(id: TrackId, song: Song) {
+  const name = trackName(id, song)
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .trim()
+  const sound = instruments[song.tracks[id].instrument]
+  return id === "vocal" || name === sound ? name : name + " - " + sound
+}
 
 // All positions and lengths in a score are measured in quarter notes.
 // Uniform points along the sung note, in cents and percent of the sustained level.
@@ -89,6 +108,7 @@ export function validFigure(grid: string) {
   return grid.length <= 16 * maxBars && /^(?:[1-8x.\-]{16})+$/.test(grid) && /[1-8x]/.test(grid)
 }
 export interface Channel {
+  name?: string
   enabled: boolean
   solo: boolean
   instrument: Instrument
@@ -285,6 +305,7 @@ export function isNewProject(project: Project) {
   return roles.every((id) => {
     const channel = song.tracks[id]
     return (
+      !channel.name &&
       !channel.notes &&
       !channel.figure &&
       !channel.pattern &&

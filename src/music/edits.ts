@@ -323,7 +323,11 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
     const { instrument } = song.tracks[id]
     if (isKeyboard(id)) {
       const pattern = readPattern(args, bars)
-      add(id, { enabled: true, pattern }, trackName(id) + " · " + plural(pattern.strokes.length, "chord"))
+      add(
+        id,
+        { enabled: true, pattern },
+        trackName(id, song) + " · " + plural(pattern.strokes.length, "chord"),
+      )
       return
     }
     if (!isPercussion(id)) throw new Error("A rhythm needs chords, drums or percussion")
@@ -339,11 +343,11 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
     if (!tokens.length) throw new Error("There are no hits")
     const others = playing(id).filter((n) => n.pitch !== hit && !(hit === 42 && n.pitch === 46))
     const notes = tokens.join() === "off" ? [] : readLane(tokens, bars, hit)
-    write(id, inOrder([...others, ...notes]), trackName(id) + " · " + lane)
+    write(id, inOrder([...others, ...notes]), trackName(id, song) + " · " + lane)
   }
   function clear(id: TrackId, first: string, second = first) {
     if (id === "vocal") throw new Error("A recorded voice has no written notes")
-    const label = trackName(id) + " · Cleared"
+    const label = trackName(id, song) + " · Cleared"
     if (!first) return add(id, { notes: [] }, label)
     const [from, to] = [number(first) - 1, number(second)].map((bar) => bar * 4)
     if (!(from >= 0 && to > from && to <= loopBeats(song)))
@@ -437,7 +441,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
       const id = name
       if (!Object.hasOwn(song.tracks, id))
         ({ song } = anotherTrack(song, roleOf(id) as PlayedRole, id as ExtraId))
-      const title = trackName(id)
+      const title = trackName(id, song)
       const current = song.tracks[id]
       const amount = number(value)
       const before = song
@@ -657,6 +661,7 @@ export function describe(song: Song, last?: TrackId, hasVoice = false) {
       const rests = restText(song, id)
       const head = [
         id,
+        c.name ? JSON.stringify(c.name) : "",
         c.instrument + (id === "vocal" ? "" : ` (${entry(c.instrument as SynthSound).family})`),
         c.enabled ? "" : "OFF",
         c.solo ? "SOLO" : "",

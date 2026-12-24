@@ -59,8 +59,8 @@ export function findStyles(query: string): FoundGroup[] {
   })
 }
 
-const list = (ids: TrackId[]) => {
-  const names = ids.slice(0, ids.length > 5 ? 4 : 5).map(trackName)
+const list = (ids: TrackId[], song: Song) => {
+  const names = ids.slice(0, ids.length > 5 ? 4 : 5).map((id) => trackName(id, song))
   if (ids.length > 5) names.push(ids.length - 4 + " more")
   return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]
 }
@@ -75,9 +75,11 @@ export function reachOf(song: Song) {
   const free = playing.filter((id) => !written.includes(id))
   if (!playing.length) return "Nobody plays yet. Add the band to hear it."
   if (!free.length) return "Every part here is written, so only swing and feel change."
-  const follow = list(free) + (free.length === 1 ? " follows it." : " follow it.")
+  const follow = list(free, song) + (free.length === 1 ? " follows it." : " follow it.")
   if (!written.length) return follow
-  return follow + " " + list(written) + (written.length === 1 ? " stays as written." : " stay as written.")
+  return (
+    follow + " " + list(written, song) + (written.length === 1 ? " stays as written." : " stay as written.")
+  )
 }
 
 /* Chords */
@@ -135,7 +137,7 @@ export function playTwice({ take, ...project }: Project): Project {
     if (notes) {
       const inside = notes.filter((n) => n.at < end)
       if (inside.length * 2 > maxNotes)
-        throw new Error(`${trackName(id)} would have more than ${plural(maxNotes, "note")}.`)
+        throw new Error(`${trackName(id, song)} would have more than ${plural(maxNotes, "note")}.`)
       patch = { notes: laps(inside, end, end * 2) }
     } else if (figure && (end * 4) % figure.length) {
       const steps = figure.repeat(Math.ceil((end * 4) / figure.length)).slice(0, end * 4)

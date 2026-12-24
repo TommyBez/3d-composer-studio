@@ -172,15 +172,18 @@ function Choice({
 // The selected track under the hands. The voice is not played but sung.
 const ByHand = memo(function ByHand() {
   const { studio: s, ui, hands } = useApp()
-  const { track, now } = useStore(s, ({ song }) => {
+  const { track, name, now } = useStore(s, ({ song }) => {
     const { track } = hands
-    if (!track) return { track, now: "" }
+    if (!track) return { track, name: "", now: "" }
     const part = written(song.tracks[track])
     const change = part && (hands.adding ? " · adds to " : " · replaces ") + part
-    return { track, now: instruments[song.tracks[track].instrument] + (change || "") }
+    return {
+      track,
+      name: "Play " + trackName(track, song) + " on the keys",
+      now: instruments[song.tracks[track].instrument] + (change || ""),
+    }
   })
   if (!track) return null
-  const name = "Play " + trackName(track) + " on the keys"
   return (
     <div className="record-take by-hand" style={{ "--accent": trackColor(track) } as CSSProperties}>
       <Choice
@@ -201,13 +204,14 @@ const ByHand = memo(function ByHand() {
 
 const Take = memo(function Take({ id, icon, how, keys }: (typeof takes)[number]) {
   const { studio: s, ui } = useApp()
-  const { now } = useStore(s, ({ song, project }) => {
+  const { name, now } = useStore(s, ({ song, project }) => {
+    const name = trackName(id, song)
     if (id === "vocal")
-      return { now: project.take ? "Replaces the voice recorded before" : "Nothing recorded yet" }
+      return { name, now: project.take ? "Replaces the voice recorded before" : "Nothing recorded yet" }
     const part = written(song.tracks[id])
-    return { now: instruments[song.tracks[id].instrument] + (part ? " · replaces " + part : "") }
+    const now = instruments[song.tracks[id].instrument] + (part ? " · replaces " + part : "")
+    return { name, now }
   })
-  const name = trackName(id)
   return (
     <li className="record-take" style={{ "--accent": trackColor(id) } as CSSProperties}>
       <Choice

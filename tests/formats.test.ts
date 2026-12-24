@@ -3,17 +3,19 @@ import { test } from "node:test"
 import { encodeWav } from "../src/audio/encoding.ts"
 import { encodeMidi } from "../src/audio/midi.ts"
 import { changeChords, repeatBar, restBars } from "../src/music/bars.ts"
-import { applyEdits } from "../src/music/edits.ts"
+import { applyEdits, describe } from "../src/music/edits.ts"
 import { catalog } from "../src/music/catalog.ts"
 import { maxNotes } from "../src/music/notation.ts"
-import { parseProject, projectText } from "../src/music/project.ts"
+import { parseProject, projectText, validateSong } from "../src/music/project.ts"
 import {
   addTrack,
   isNewProject,
   maxBars,
+  maxTrackName,
   maxTracks,
   session,
   setTrack,
+  stemName,
   trackIds,
   type Project,
 } from "../src/music/session.ts"
@@ -89,6 +91,22 @@ test("le pause passano per il file e per il MIDI, e i progetti di prima si apron
     drums(song),
     heard.filter((at) => at > 7.9),
   )
+})
+
+test("il nome di una traccia passa per il file, per il MIDI e per il compositore", () => {
+  const { song: two, id } = addTrack(setTrack(session(true), "bass", { name: "Low end" }), "lead")
+  const song = setTrack(two, id, { name: "AC/DC" })
+  assert.deepEqual(parseProject(projectText({ song })).song, song)
+  const tracks = readMidi(
+    encodeMidi(setTrack(song, id, { notes: [{ at: 0, length: 1, pitch: 60, velocity: 1 }] })),
+  )
+  const names = tracks.slice(1).map((events) => Buffer.from(meta(events, 3)!).toString())
+  assert.ok(names.includes("Low end") && names.includes("AC/DC"), names.join())
+  assert.match(describe(song), /^bass "Low end" /m)
+  assert.equal(stemName("bass", song), "Low end - " + catalog[song.tracks.bass.instrument as "electric"].name)
+  assert.match(stemName(id, song), /^AC DC - /)
+  assert.throws(() => validateSong(setTrack(song, "bass", { name: "x".repeat(maxTrackName + 1) })))
+  assert.equal(isNewProject({ song: setTrack(session(), "bass", { name: "Low end" }) }), false)
 })
 
 test("ripetere una battuta non crea mai un file che poi non si riapre", () => {

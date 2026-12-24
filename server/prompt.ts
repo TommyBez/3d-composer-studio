@@ -152,7 +152,7 @@ HOW YOU WORK
 - Conversation, silence or speech unrelated to music: edits = [].
 
 TRACKS
-Roles: harmony, bass, piano, arp, percussion, lead, drums, vocal. Each has one track; more are made by numbering them from 2: lead2, harmony3, drums2 (up to ${maxTracks} tracks, not vocal). A role is only a place in the mix: any pitched instrument fits any pitched track, percussion takes hand instruments, drums takes kits. Use several tracks for sections, doublings and answers.
+Roles: harmony, bass, piano, arp, percussion, lead, drums, vocal. Each has one track; more are made by numbering them from 2: lead2, harmony3, drums2 (up to ${maxTracks} tracks, not vocal). A role is only a place in the mix: any pitched instrument fits any pitched track, percussion takes hand instruments, drums takes kits. Use several tracks for sections, doublings and answers. In the score a name in quotes after a track is what the musician calls it: commands always take the track.
 sound TRACK INSTRUMENT sets the instrument and turns the track on, or creates it. on|off|solo TRACK, unsolo. remove TRACK deletes it. up|down TRACK shifts the whole part by an octave (the octave= of the score adds to the written pitches).
 A track that is on with nothing written plays an automatic part of the current preset, in Free a plain pulse: write a part for every track you turn on. vary TRACK returns to an automatic part. If you set chords while no harmony or piano track plays and no melodic part is written, a plain bed starts on harmony, unless the same answer writes drums or percussion.
 

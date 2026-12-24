@@ -10,9 +10,8 @@ import {
   type Target,
 } from "../../audio/delivery.ts"
 import { encodeMidi } from "../../audio/midi.ts"
-import { catalog, type SynthSound } from "../../music/catalog.ts"
 import { projectText } from "../../music/project.ts"
-import { audible, loopBeats, secondsPerBeat, trackIds, trackName } from "../../music/session.ts"
+import { audible, loopBeats, secondsPerBeat, stemName, trackIds } from "../../music/session.ts"
 import type { Project, Song } from "../../music/session.ts"
 import { clamp } from "../../music/theory.ts"
 import { fileTitle } from "../../music/title.ts"
@@ -88,12 +87,7 @@ export function deliveryOf(settings: Settings, song: Song): Delivery {
 export function stems({ song }: Project) {
   return trackIds(song)
     .filter((id) => audible(song, id))
-    .map((id, i) => {
-      const { instrument } = song.tracks[id]
-      const sound = instrument in catalog ? catalog[instrument as SynthSound].name : undefined
-      const name = [String(i + 1).padStart(2, "0") + " " + trackName(id), sound].filter(Boolean).join(" - ")
-      return { id, name: name + ".wav" }
-    })
+    .map((id, i) => ({ id, name: String(i + 1).padStart(2, "0") + " " + stemName(id, song) + ".wav" }))
 }
 
 // Of the many files of a song, which one this is: what is not as usual in it.

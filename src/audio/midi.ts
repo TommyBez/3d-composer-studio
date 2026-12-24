@@ -7,7 +7,7 @@ import {
   roleOf,
   roles,
   trackIds,
-  trackName,
+  usualName,
   type Song,
   type TrackId,
 } from "../music/session.ts"
@@ -150,7 +150,8 @@ export function encodeMidi(song: Song) {
     if (id === kit && program) events.unshift({ tick: 0, bytes: [201, program] })
     if (id === beaten[0]) events.unshift({ tick: 0, bytes: [185, 7, Math.round(127 * full)] })
     if (ports) events.unshift({ tick: 0, bytes: [255, 33, 1, port] })
-    const name = trackName(id) + (isExtra(id) ? " - " + instruments[sound] : "")
+    const usual = usualName(id) + (isExtra(id) ? " - " + instruments[sound] : "")
+    const name = song.tracks[id].name ?? usual
     list.push(track(events, name, end, instruments[sound]))
   }
   return new Uint8Array([...chunk("MThd", [0, 1, 0, list.length, ppq >> 8, ppq & 255]), ...list.flat()])

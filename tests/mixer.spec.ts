@@ -177,7 +177,9 @@ test("i canali seguono la selezione e la guidano", async ({ page }) => {
   await expect(name("Chords")).toBeFocused()
 
   await name("Bass").dblclick()
-  await expect(page.getByRole("tab", { name: "Notes" })).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.type("Low end")
+  await page.keyboard.press("Enter")
+  await expect(strip(page, "Low end")).toBeVisible()
   expect(errors).toEqual([])
 })
 

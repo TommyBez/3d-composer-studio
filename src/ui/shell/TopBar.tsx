@@ -253,17 +253,17 @@ function RecordButton() {
   const { studio: s, ui, hands } = useApp()
   const { keys, begun } = useStore(ui, ({ keys, begun }) => ({ keys, begun }))
   const { writing } = useStore(hands, ({ writing }) => ({ writing }))
-  const { locked, track } = useStore(s, (s) => ({
-    locked: s.locked,
+  const { locked, into } = useStore(s, (s) => {
     // The start page has no keys.
-    track: keys && (begun || !s.isNew) ? hands.track : undefined,
-  }))
+    const track = keys && (begun || !s.isNew) ? hands.track : undefined
+    return { locked: s.locked, into: track && trackName(track, s.song) }
+  })
   const [tip, press] = locked
     ? ["Finish recording", () => s.recorder.finish()]
     : writing
       ? ["Stop recording. The song goes on", () => hands.stop()]
-      : track
-        ? ["Record what you play into " + trackName(track), () => void hands.record()]
+      : into
+        ? ["Record what you play into " + into, () => void hands.record()]
         : ["Record", () => ui.open("record")]
   const taking = locked || writing
   return (

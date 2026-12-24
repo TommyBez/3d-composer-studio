@@ -3,7 +3,6 @@ import { compOf, driveOf } from "../../../audio/house.ts"
 import {
   audible,
   instruments,
-  isExtra,
   roleOf,
   session,
   trackName,
@@ -11,7 +10,7 @@ import {
   type Song,
   type TrackId,
 } from "../../../music/session.ts"
-import { TrackMenu } from "../../arranger/TrackRow.tsx"
+import { openTrackMenu, TrackMenu, useRename } from "../../arranger/TrackRow.tsx"
 import { Knob, Lamp } from "../../controls.tsx"
 import { trackColor } from "../../instruments.ts"
 import { useFrames, write } from "../../frames.ts"
@@ -25,18 +24,19 @@ const usualVolumes = session().tracks
 
 // One track of the console, from its sound at the top to its volume.
 export const Strip = memo(function Strip({ id, tall }: { id: TrackId; tall: boolean }) {
-  const { studio: s, ui } = useApp()
-  const { song, selected, heard, instrument, noTake } = useStore(s, (s) => ({
+  const { studio: s } = useApp()
+  const { name, song, selected, heard, instrument, noTake } = useStore(s, (s) => ({
+    name: trackName(id, s.song),
     song: s.project.id,
     selected: shownTrack(s.song, s.selected) === id,
     heard: Object.hasOwn(s.song.tracks, id) && audible(s.song, id),
     instrument: s.song.tracks[id]?.instrument,
     noTake: id === "vocal" && !s.project.take,
   }))
+  const [field, rename] = useRename(id)
   if (!instrument) return null
-  const name = trackName(id)
   // The number of a player must not be the part that is cut off.
-  const [, part, number] = isExtra(id) ? /^(.*) (\d+)$/.exec(name)! : [name, name]
+  const [, part, number] = /^(.*) (\d+)$/.exec(name) ?? [name, name]
   return (
     <div
       id={"strip-" + id}
@@ -48,22 +48,24 @@ export const Strip = memo(function Strip({ id, tall }: { id: TrackId; tall: bool
       onPointerDown={(e) => e.pointerType === "mouse" && s.select(id)}
       onClick={() => s.select(id)}
     >
-      <header>
-        <button
-          type="button"
-          className="strip-name"
-          aria-label={"Select " + name}
-          aria-pressed={selected}
-          onClick={() => s.select(id)}
-          onDoubleClick={() => ui.set({ dock: "notes", view: "studio" })}
-        >
-          <b>
-            <span className="cut">{part}</span>
-            {number && <span>{number}</span>}
-          </b>
-          <small className="cut">{noTake ? "No take" : instruments[instrument]}</small>
-        </button>
-        <TrackMenu id={id} className="strip-menu" />
+      <header onContextMenu={openTrackMenu}>
+        {field ?? (
+          <button
+            type="button"
+            className="strip-name"
+            aria-label={"Select " + name}
+            aria-pressed={selected}
+            onClick={() => s.select(id)}
+            onDoubleClick={() => rename("mouse")}
+          >
+            <b>
+              <span className="cut">{part}</span>
+              {number && <span>{number}</span>}
+            </b>
+            <small className="cut">{noTake ? "No take" : instruments[instrument]}</small>
+          </button>
+        )}
+        <TrackMenu id={id} rename={rename} className="strip-menu" />
       </header>
       {tall && <Tone id={id} />}
       <div className="strip-knobs">
@@ -108,14 +110,14 @@ function usualOf(song: Song, id: TrackId, param: ParamName) {
 
 const Param = memo(function Param({ id, param, size }: { id: TrackId; param: ParamName; size: number }) {
   const { studio: s } = useApp()
-  const { value, usual, locked } = useStore(s, ({ song, locked }) => {
+  const { track, value, usual, locked } = useStore(s, ({ song, locked }) => {
     const usual = Object.hasOwn(song.tracks, id) ? usualOf(song, id, param) : 0
-    return { value: song.tracks[id]?.[param] ?? usual, usual, locked }
+    return { track: trackName(id, song), value: song.tracks[id]?.[param] ?? usual, usual, locked }
   })
   const { name, ...look }: { name: string; min?: number; show?: (value: number) => string } = params[param]
   return (
     <Knob
-      label={trackName(id) + " channel " + name.toLowerCase()}
+      label={track + " channel " + name.toLowerCase()}
       name={name}
       size={size}
       value={value}
@@ -152,11 +154,10 @@ const Tone = memo(function Tone({ id }: { id: TrackId }) {
 
 const Level = memo(function Level({ id, heard }: { id: TrackId; heard: boolean }) {
   const { studio: s } = useApp()
-  const { volume, enabled, solo, playing, locked } = useStore(s, (s) => {
+  const { name, volume, enabled, solo, playing, locked } = useStore(s, (s) => {
     const { volume = 0, enabled = false, solo = false } = s.song.tracks[id] ?? {}
-    return { volume, enabled, solo, playing: s.playing, locked: s.locked }
+    return { name: trackName(id, s.song), volume, enabled, solo, playing: s.playing, locked: s.locked }
   })
-  const name = trackName(id)
   const { meters } = s.engine
   const top = useRef(-Infinity)
   const peak = useRef<HTMLSpanElement>(null)

@@ -42,7 +42,8 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
   const { studio: s, hands } = useApp()
   const editor = editorOf(s)
   const [page] = useState(() => new Page(editor))
-  const { part, progression, instrument, octave, rests, heard, locked } = useStore(s, (s) => ({
+  const { name, part, progression, instrument, octave, rests, heard, locked } = useStore(s, (s) => ({
+    name: trackName(id, s.song),
     part: partOf(s, id),
     progression: s.song.progression,
     rests: s.song.tracks[id]?.rests,
@@ -330,7 +331,7 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
             ref={refs.scroller}
             className="notes-scroll"
             role="application"
-            aria-label={trackName(id) + " notes"}
+            aria-label={name + " notes"}
             aria-describedby={help}
             tabIndex={0}
             onScroll={page.scrolled}

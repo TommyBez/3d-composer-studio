@@ -31,8 +31,8 @@ async function openNotes(page: Page, song: Song, id: TrackId) {
   // Sullo schermo piccolo l'editor è una delle parti fra cui scegliere.
   const tab = page.getByRole("button", { name: "Notes", exact: true })
   if (await tab.count()) await tab.click()
-  const name = trackName(id)
-  await page.getByLabel("Track to edit").selectOption({ label: name })
+  const name = trackName(id, song)
+  await page.getByLabel("Track to edit").selectOption(id)
   const roll = page.getByRole("application", { name: name + " notes" })
   await expect(roll).toBeVisible()
   const { mouse } = page
@@ -675,7 +675,7 @@ test("La voce mostra la presa, e uno studio vuoto offre da dove cominciare", asy
     project: { song, take: { samples, sampleRate, bpm: song.bpm, beats } },
   })
   errors = studio.errors
-  await page.getByLabel("Track to edit").selectOption({ label: "Voice" })
+  await page.getByLabel("Track to edit").selectOption("vocal")
   const wave = page.getByRole("img", { name: "Voice recording, 2 bars" })
   await expect(wave).toBeVisible()
   await expect(page.getByText("2 bars recorded · repeats until the end of the loop")).toBeVisible()

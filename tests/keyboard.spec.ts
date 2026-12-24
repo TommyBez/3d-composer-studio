@@ -26,7 +26,7 @@ test("un menu chiuso non è nella pagina, uno aperto si percorre e si lascia con
   const menu = page.getByRole("menu", { name: "Piano options" })
   await expect(menu.getByRole("menuitem", { name: "Edit notes" })).toBeFocused()
   await page.keyboard.press("ArrowDown")
-  await expect(menu.getByRole("menuitem", { name: "Replace instrument" })).toBeFocused()
+  await expect(menu.getByRole("menuitem", { name: "Rename" })).toBeFocused()
   await page.keyboard.press("End")
   await expect(menu.getByRole("menuitem", { name: "Remove Piano" })).toBeFocused()
   // Tab leaves the menu for what comes after its button.
@@ -43,6 +43,7 @@ test("un menu chiuso non è nella pagina, uno aperto si percorre e si lascia con
 
   // A window opened from a menu gives the focus back to the button of the menu.
   await page.keyboard.press("Enter")
+  await page.keyboard.press("ArrowDown")
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("Enter")
   const dialog = page.getByRole("dialog")

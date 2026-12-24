@@ -11,11 +11,13 @@ import { removeBar, repeatBar, restBars, takeAfter } from "./music/bars.ts"
 import { barsOf, sectionAt, songOf, written, type Section } from "./music/section.ts"
 import { wholePart } from "./music/score.ts"
 import { punchIn } from "./audio/vocal.ts"
-import { catalog, type SynthSound } from "./music/catalog.ts"
+import type { SynthSound } from "./music/catalog.ts"
 import {
   addTrack,
+  copyName,
   session,
   setTrack,
+  stemName,
   trackName,
   audible,
   trackIds,
@@ -415,8 +417,10 @@ export class Studio {
     if (role === "vocal" || !Object.hasOwn(this.song.tracks, id)) return
     // A part that is only named, without a value, would still replace the others.
     const settings = Object.entries(this.song.tracks[id]).filter(([, value]) => value !== undefined)
+    const patch: Partial<Channel> = Object.fromEntries(settings)
+    if (patch.name) patch.name = copyName(patch.name, this.song)
     try {
-      const { song, id: copy } = addTrack(this.song, role, Object.fromEntries(settings))
+      const { song, id: copy } = addTrack(this.song, role, patch)
       return this.withTrack(song, copy)
     } catch (e) {
       this.error(message(e))
@@ -766,10 +770,10 @@ export class Studio {
         hum,
       )
       if (pattern) {
-        labels.push("Piano · " + plural(pattern.strokes.length, "chord"))
+        labels.push(trackName("piano", song) + " · " + plural(pattern.strokes.length, "chord"))
         song = withPiano(song, pattern)
       } else if (notes.length) {
-        labels.push(trackName(hum) + " · " + plural(notes.length, "note"))
+        labels.push(trackName(hum, song) + " · " + plural(notes.length, "note"))
         song = withMelody(song, hum, notes)
       } else result.rejected.push("hum " + hum)
       if (pattern || notes.length) last = hum
@@ -782,7 +786,7 @@ export class Studio {
     }
     if (target) labels.unshift(stepped(redo))
     if (control && control !== "undo" && control !== "redo") labels.push(control)
-    if (capture) labels.push("Recording · " + trackName(capture))
+    if (capture) labels.push("Recording · " + trackName(capture, song))
     this.log(entry)
     if (labels.length) {
       const count = result.rejected.length
@@ -851,9 +855,10 @@ export class Studio {
       ? written(song, "piano", wholePart(withPiano(songOf(song, section), pattern), "piano"), section)
       : withPiano(song, pattern)
     if (!this.insert("piano", next)) return
+    const name = trackName("piano", this.song)
     const detail = plural(pattern.strokes.length, "chord") + " · " + plural(pattern.period / 4, "bar")
-    this.log({ text: "Rhythm · Piano", changes: [detail], source: "record" })
-    this.notify("Piano", detail)
+    this.log({ text: "Rhythm · " + name, changes: [detail], source: "record" })
+    this.notify(name, detail)
     if (!this.playing) void this.play()
   }
   private insertMelody = (target: MelodyTrack, notes: Note[], section?: Section) => {
@@ -863,9 +868,10 @@ export class Studio {
     const sung = () => notes.map((n) => ({ ...n, pitch: n.pitch - up }))
     const next = section ? written(song, target, sung(), section) : withMelody(song, target, notes)
     if (!this.insert(target, next)) return
+    const name = trackName(target, this.song)
     const labels = notes.map((n) => noteName(n.pitch))
-    this.log({ text: "Singing · " + trackName(target), changes: labels, source: "record" })
-    this.notify(trackName(target) + " · " + plural(notes.length, "note"), labels.slice(0, 12).join("  "))
+    this.log({ text: "Singing · " + name, changes: labels, source: "record" })
+    this.notify(name + " · " + plural(notes.length, "note"), labels.slice(0, 12).join("  "))
     if (!this.playing) void this.play()
   }
   private insertTake = async (sung: Take, section?: Section) => {
@@ -978,10 +984,8 @@ export class Studio {
       } else {
         const stems = await renderStems(current, delivery, { signal, progress })
         const files = stems.map(async ({ id, audio }, i) => {
-          const { instrument } = current.song.tracks[id]
-          const sound = instrument in catalog ? " - " + catalog[instrument as SynthSound].name : ""
-          const number = String(i + 1).padStart(2, "0")
-          return { name: number + " " + trackName(id) + sound + ".wav", data: await waveOf(audio, depth) }
+          const name = String(i + 1).padStart(2, "0") + " " + stemName(id, current.song)
+          return { name: name + ".wav", data: await waveOf(audio, depth) }
         })
         file = await zip(await Promise.all(files))
         extension = "zip"

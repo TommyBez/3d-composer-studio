@@ -105,6 +105,35 @@ test("un nome si scrive mentre lo si batte, ed è un passo solo", async ({ page 
   expect(errors).toEqual([])
 })
 
+test("una traccia si chiama come si vuole, dalla sua riga e dal suo menu", async ({ page }) => {
+  const { errors, saved } = await openStudio(page, { project })
+  const row = (name: string) => page.getByRole("region", { name, exact: true })
+  const field = page.getByRole("textbox", { name: /^Name of/ })
+  await row("Bass").getByRole("button", { name: "Bass", exact: true }).dblclick()
+  await page.keyboard.type("Low end")
+  await page.keyboard.press("Enter")
+  await expect(field).toBeHidden()
+  await expect(row("Low end")).toBeVisible()
+  await expect(page.getByRole("option", { name: /^Low end · / })).toHaveCount(1)
+  expect((await saved()).song.tracks.bass.name).toBe("Low end")
+
+  // The right button opens the menu, and nothing written is the usual name.
+  await row("Low end").getByRole("button", { name: "Low end", exact: true }).click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Rename" }).click()
+  await page.keyboard.press("Delete")
+  await page.keyboard.press("Enter")
+  await expect(row("Bass")).toBeVisible()
+  await undo(page)
+  await expect(row("Low end")).toBeVisible()
+
+  await row("Low end").getByRole("button", { name: "Low end", exact: true }).dblclick()
+  await page.keyboard.type("Ripensato")
+  await page.keyboard.press("Escape")
+  await expect(field).toBeHidden()
+  await expect(row("Low end")).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test("ripetere una battuta porta con sé la voce, e le luci dicono dove una traccia tace", async ({
   page,
 }) => {

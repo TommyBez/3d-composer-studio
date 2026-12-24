@@ -7,6 +7,7 @@ import {
   styles,
   isTrackId,
   maxBars,
+  maxTrackName,
   maxTracks,
   roleOf,
   roles,
@@ -41,6 +42,7 @@ const note = z.object({
 })
 const stroke = z.object({ at: start, length: z.number().check(z.gt(0), z.maximum(4)), velocity: pct })
 const channel = z.object({
+  name: z.optional(z.string().check(z.minLength(1), z.maxLength(maxTrackName))),
   enabled: z.boolean(),
   solo: z.boolean(),
   volume: pct,

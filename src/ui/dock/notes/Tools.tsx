@@ -18,7 +18,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react"
-import { isPitched, roleOf, trackName, type TrackId } from "../../../music/session.ts"
+import { instruments, isPitched, roleOf, trackName, type TrackId } from "../../../music/session.ts"
 import { Button, IconButton, Menu, MenuItem, Popover, Segmented, Select } from "../../controls.tsx"
 import { trackColor } from "../../instruments.ts"
 import { useApp, useStore } from "../../workspace.ts"
@@ -36,13 +36,13 @@ const coarse = matchMedia("(pointer: coarse)")
 // Which track is open. On a small screen this is also the way to the others.
 export function TrackPicker({ id }: { id: TrackId }) {
   const { studio: s } = useApp()
-  const { tracks } = useStore(s, (s) => ({ tracks: s.tracks }))
+  const { song, tracks } = useStore(s, (s) => ({ song: s.song, tracks: s.tracks }))
   return (
     <span className="notes-track" style={{ "--accent": trackColor(id) } as React.CSSProperties}>
       <Select label="Track to edit" value={id} onChange={(e) => s.select(e.target.value as TrackId)}>
         {tracks.map((id) => (
           <option key={id} value={id}>
-            {trackName(id)}
+            {trackName(id, song) + " · " + instruments[song.tracks[id].instrument]}
           </option>
         ))}
       </Select>
@@ -64,9 +64,10 @@ export const Tools = memo(function Tools({
 }) {
   const { studio: s } = useApp()
   const editor = editorOf(s)
-  const { written, figure, locked } = useStore(s, (s) => {
+  const { name, written, figure, locked } = useStore(s, (s) => {
     const track = s.song.tracks[id]
     return {
+      name: trackName(id, s.song),
       written: !!track?.notes,
       figure: !!(track?.figure || track?.pattern),
       locked: s.locked,
@@ -83,7 +84,6 @@ export const Tools = memo(function Tools({
   }))
   const pitched = isPitched(id)
   const kit = roleOf(id) === "drums"
-  const name = trackName(id)
   const automatic = () => s.track(id, { notes: undefined })
   const pieces = () => editor.set({ allPieces: !allPieces })
   const piecesName = allPieces ? "Fewer pieces" : "All pieces"

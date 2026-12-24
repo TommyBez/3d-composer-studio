@@ -95,7 +95,7 @@ function Recording({ target }: { target: TrackId }) {
   return (
     <div className="notice recording" role="status" style={{ "--accent": trackColor(target) } as object}>
       <i className="recording-light" />
-      <strong>{trackName(target)}</strong>
+      <strong>{trackName(target, studio.song)}</strong>
       <MicLevel count={12} />
       <b ref={count} className="digits" aria-hidden="true" />
       <IconButton icon={CircleStop} size={19} label="Finish recording" onClick={() => r.finish()} />

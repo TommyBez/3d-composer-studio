@@ -30,7 +30,7 @@ import {
 } from "../../music/session.ts"
 import { isResting } from "../../music/bars.ts"
 import { mod } from "../../music/theory.ts"
-import { TrackMenu } from "../arranger/TrackRow.tsx"
+import { TrackMenu, useRename } from "../arranger/TrackRow.tsx"
 import { Button, IconButton, Knob, Toggle, walkRadios } from "../controls.tsx"
 import { soundGroups, trackColor } from "../instruments.ts"
 import { drag } from "../pointer.ts"
@@ -78,9 +78,10 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
     previewing: s.engine.auditioning === id,
     locked: s.locked,
   }))
+  const [field, rename] = useRename(id)
   useEffect(() => () => s.engine.stopAudition(), [s, id])
   if (!c) return null
-  const name = trackName(id)
+  const name = trackName(id, song)
   const voice = id === "vocal"
   const usual: Partial<Record<Param, number>> = {
     tone: 0.8,
@@ -121,8 +122,8 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
       <div className="sound-column">
         <header>
           <i className="dot" />
-          <h2 className="cut">{name}</h2>
-          <TrackMenu id={id} />
+          {field ?? <h2 className="cut">{name}</h2>}
+          <TrackMenu id={id} rename={rename} />
           {!voice && (
             <IconButton
               icon={previewing ? Square : Play}
@@ -226,7 +227,8 @@ function Group({ title, reset, children }: { title: string; reset?: () => void; 
 
 function InstrumentPicker({ id }: { id: TrackId }) {
   const { studio: s, ui } = useApp()
-  const { instrument, style, locked } = useStore(s, ({ song, locked }) => ({
+  const { name, instrument, style, locked } = useStore(s, ({ song, locked }) => ({
+    name: trackName(id, song),
     instrument: song.tracks[id].instrument,
     style: song.style,
     locked,
@@ -245,7 +247,7 @@ function InstrumentPicker({ id }: { id: TrackId }) {
       <button
         type="button"
         className="instrument-name"
-        aria-label={trackName(id) + " instrument, " + instruments[instrument]}
+        aria-label={name + " instrument, " + instruments[instrument]}
         data-tip="Choose another instrument"
         disabled={locked}
         onClick={() => ui.open("browser", { replace: id })}
@@ -322,7 +324,7 @@ function Bars({ id }: { id: TrackId }) {
   const stroke = useRef({ count: 0, mouse: false })
   const count = song.progression.length
   if (count < 2) return null
-  const name = trackName(id)
+  const name = trackName(id, song)
   // One stroke of the mouse does the same to all the bars it crosses. A finger
   // may only want to scroll the page: it changes one when it is lifted.
   function press(e: PointerEvent) {

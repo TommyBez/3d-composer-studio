@@ -27,8 +27,9 @@ import "./keys.css"
 export const KeysBar = memo(function KeysBar() {
   const { studio: s, ui, hands } = useApp()
   const layout = useLayout()
-  const { track, sound } = useStore(s, (s) => ({
+  const { track, name, sound } = useStore(s, (s) => ({
     track: hands.track,
+    name: hands.track ? trackName(hands.track, s.song) : "Voice",
     sound: hands.track && instruments[s.song.tracks[hands.track].instrument],
   }))
   // A take keeps its track, whatever is selected meanwhile.
@@ -48,7 +49,7 @@ export const KeysBar = memo(function KeysBar() {
       <div className="keys-track">
         <span>
           <i className="dot" />
-          <b className="cut">{track ? trackName(track) : "Voice"}</b>
+          <b className="cut">{name}</b>
         </span>
         <small className="cut">{sound}</small>
         {track && isPitched(track) && (

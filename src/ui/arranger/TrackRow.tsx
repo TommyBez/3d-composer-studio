@@ -1,11 +1,19 @@
-import { memo, useLayoutEffect, useRef, type CSSProperties } from "react"
-import { Copy, Dices, Ellipsis, KeyboardMusic, Replace, Trash2 } from "lucide-react"
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react"
+import { Copy, Dices, Ellipsis, KeyboardMusic, PenLine, Replace, Trash2 } from "lucide-react"
 import { restSpans } from "../../music/bars.ts"
 import { arrangeTrack } from "../../music/score.ts"
-import { audible, instruments, trackName, type TrackId } from "../../music/session.ts"
+import {
+  audible,
+  instruments,
+  maxTrackName,
+  trackName,
+  usualName,
+  type TrackId,
+} from "../../music/session.ts"
 import { IconButton, Lamp, Menu, MenuItem, Popover, Slider } from "../controls.tsx"
 import { trackColor } from "../instruments.ts"
 import { faderGain, faderPosition, showDb, toDb } from "../levels.ts"
+import { takesLetters } from "../shortcuts.ts"
 import { shownTrack, useApp, useLayout, useStore } from "../workspace.ts"
 import type { RowProps } from "./Arranger.tsx"
 import { drawNotes, drawVoice } from "./clip.ts"
@@ -14,7 +22,8 @@ const height = 44
 
 export const TrackRow = memo(function TrackRow({ id, ...span }: RowProps) {
   const { studio: s, ui } = useApp()
-  const { selected, heard } = useStore(s, (s) => ({
+  const { name, selected, heard } = useStore(s, (s) => ({
+    name: trackName(id, s.song),
     selected: shownTrack(s.song, s.selected) === id,
     heard: audible(s.song, id),
   }))
@@ -22,7 +31,7 @@ export const TrackRow = memo(function TrackRow({ id, ...span }: RowProps) {
     <section
       id={"track-" + id}
       className={"track" + (selected ? " selected" : "") + (heard ? "" : " silent")}
-      aria-label={trackName(id)}
+      aria-label={name}
       style={{ "--accent": trackColor(id) } as CSSProperties}
     >
       <TrackHead id={id} />
@@ -43,19 +52,28 @@ export const TrackRow = memo(function TrackRow({ id, ...span }: RowProps) {
 const TrackHead = memo(function TrackHead({ id }: { id: TrackId }) {
   const { studio: s } = useApp()
   const layout = useLayout()
-  const { channel, locked, selected } = useStore(s, (s) => ({
+  const { name, channel, locked, selected } = useStore(s, (s) => ({
+    name: trackName(id, s.song),
     channel: s.song.tracks[id],
     locked: s.locked,
     selected: shownTrack(s.song, s.selected) === id,
   }))
-  const name = trackName(id)
+  const [field, rename] = useRename(id)
   return (
-    <div className="track-head">
-      <button className="track-name" aria-label={name} aria-pressed={selected} onClick={() => s.select(id)}>
-        <b className="cut">{name}</b>
-        <small className="cut">{instruments[channel.instrument]}</small>
-      </button>
-      <TrackMenu id={id} />
+    <div className="track-head" onContextMenu={openTrackMenu}>
+      {field ?? (
+        <button
+          className="track-name"
+          aria-label={name}
+          aria-pressed={selected}
+          onClick={() => s.select(id)}
+          onDoubleClick={() => rename("mouse")}
+        >
+          <b className="cut">{name}</b>
+          <small className="cut">{instruments[channel.instrument]}</small>
+        </button>
+      )}
+      <TrackMenu id={id} rename={rename} />
       <span className="track-lamps">
         <Lamp
           on={!channel.enabled}
@@ -89,13 +107,78 @@ const TrackHead = memo(function TrackHead({ id }: { id: TrackId }) {
   )
 })
 
-export function TrackMenu({ id, className = "" }: { id: TrackId; className?: string }) {
+// The name of a track becomes a field in its own place. Leaving it writes the
+// name, and nothing at all goes back to the usual one.
+type By = "mouse" | "keys"
+export function useRename(id: TrackId) {
+  const { studio: s } = useApp()
+  const [by, setBy] = useState<By>()
+  const rename = (by: By) => !s.locked && setBy(by)
+  const name = trackName(id, s.song)
+  const field = by && (
+    <input
+      className="field track-field"
+      aria-label={"Name of " + name}
+      placeholder={usualName(id)}
+      defaultValue={name}
+      maxLength={maxTrackName}
+      autoComplete="off"
+      spellCheck="false"
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => {
+        const name = e.currentTarget.value.trim()
+        setBy(undefined)
+        s.track(id, { name: name && name !== usualName(id) ? name : undefined })
+      }}
+      onKeyDown={(e) => {
+        const field = e.currentTarget
+        if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return
+        e.stopPropagation()
+        if (e.key === "Escape") field.value = name
+        const head = field.parentElement!
+        field.blur()
+        // Whoever came with the keyboard goes on from the name.
+        if (by === "keys") requestAnimationFrame(() => head.querySelector("button")?.focus())
+      }}
+    />
+  )
+  return [field, rename] as const
+}
+
+// The right button opens the menu of the track that is under it. A finger has
+// the button of the menu always in sight.
+export function openTrackMenu(e: MouseEvent) {
+  const button = e.currentTarget.querySelector<HTMLElement>(".track-menu")!
+  const finger = (e.nativeEvent as PointerEvent).pointerType === "touch"
+  if (finger || takesLetters(e.target) || !button.checkVisibility()) return
+  e.preventDefault()
+  const open = () =>
+    setTimeout(() => {
+      button.click()
+      // Opened from here, it is filled too late to take the focus by itself.
+      setTimeout(() => button.nextElementSibling!.querySelector<HTMLElement>("[autofocus]")?.focus())
+    })
+  // Where the press already asks for a menu, its release would close it.
+  if (e.buttons) window.addEventListener("pointerup", open, { once: true })
+  else open()
+}
+
+export function TrackMenu({
+  id,
+  rename,
+  className = "",
+}: {
+  id: TrackId
+  rename: (by: By) => void
+  className?: string
+}) {
   const { studio: s, ui } = useApp()
-  const { locked, variant } = useStore(s, (s) => ({
+  const { name, locked, variant } = useStore(s, (s) => ({
+    name: trackName(id, s.song),
     locked: s.locked,
     variant: s.song.tracks[id]?.variant ?? 0,
   }))
-  const name = trackName(id)
   return (
     <Popover
       menu
@@ -126,6 +209,15 @@ export function TrackMenu({ id, className = "" }: { id: TrackId; className?: str
               })}
             >
               Edit notes
+            </MenuItem>
+            <MenuItem
+              icon={PenLine}
+              onClick={(e) => {
+                close()
+                rename(e.detail ? "mouse" : "keys")
+              }}
+            >
+              Rename
             </MenuItem>
             {id !== "vocal" && (
               <>
