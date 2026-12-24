@@ -190,7 +190,7 @@ export default function Browser() {
 
   return (
     <Dialog
-      title={replace ? "Sound of " + trackName(replace) : "Add an instrument"}
+      title={replace ? "Sound of " + trackName(replace) : "Add instrument"}
       close={ui.close}
       className="browser"
       footer={

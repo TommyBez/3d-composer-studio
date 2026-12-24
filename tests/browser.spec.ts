@@ -150,7 +150,7 @@ test("la ricerca trova nomi, famiglie, parti e stili senza badare agli accenti, 
   for (const text of ["鼓", "!?", "  "]) {
     await search(page).fill(text)
     await search(page).press("Enter")
-    await expect(page.getByRole("dialog", { name: "Add an instrument" })).toBeVisible()
+    await expect(page.getByRole("dialog", { name: "Add instrument" })).toBeVisible()
   }
   await search(page).fill("鼓")
   await expect(page.getByText("No instrument matches.")).toBeVisible()
@@ -343,7 +343,7 @@ test("la pagina iniziale riapre i brani più recenti, un file e lo studio vuoto"
   })
   await expect(page.getByRole("alert")).toContainText("Choose a .composer project")
   await emptyStudio(page)
-  await expect(button(page, "Choose an instrument")).toBeVisible()
+  await expect(page.locator(".arranger-empty").getByRole("button", { name: "Add instrument" })).toBeVisible()
   expect(errors).toEqual([])
 })
 

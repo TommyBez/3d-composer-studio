@@ -16,7 +16,7 @@ export default function NotesEditor() {
         <p>Add an instrument to write a melody or a rhythm by hand.</p>
         <div>
           <Button icon={Plus} onClick={() => ui.open("browser")}>
-            Browse instruments
+            Add instrument
           </Button>
         </div>
       </div>

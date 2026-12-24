@@ -90,14 +90,14 @@ function Console() {
               onClick={() => ui.open("browser")}
             >
               <Plus size={16} />
-              Add track
+              Add instrument
             </button>
           ) : (
             <div className="mixer-empty">
               <h2>Every instrument gets its channel here</h2>
               <p>Volume, place in the room, tone and dynamics, side by side.</p>
               <Button icon={Plus} disabled={locked} onClick={() => ui.open("browser")}>
-                Add track
+                Add instrument
               </Button>
             </div>
           )}

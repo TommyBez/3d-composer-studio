@@ -168,10 +168,10 @@ function Empty() {
   return (
     <div className="arranger-empty">
       <h2>The studio is ready</h2>
-      <p>Choose an instrument, or describe the music you hear in your head.</p>
+      <p>Begin with a sound, or describe the music you hear in your head.</p>
       <div>
         <Button kind="primary" icon={Plus} onClick={() => ui.open("browser")}>
-          Choose an instrument
+          Add instrument
         </Button>
         <Button onClick={() => document.querySelector<HTMLElement>("#request")?.focus()}>Describe it</Button>
       </div>

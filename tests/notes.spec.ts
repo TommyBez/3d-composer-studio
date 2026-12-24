@@ -690,7 +690,7 @@ test("La voce mostra la presa, e uno studio vuoto offre da dove cominciare", asy
   await options(page, "Melody").click()
   await page.getByRole("menuitem", { name: "Remove Melody" }).click()
   await expect(page.getByRole("heading", { name: "No notes yet" })).toBeVisible()
-  await page.getByRole("button", { name: "Browse instruments" }).click()
+  await page.locator(".notes-start").getByRole("button", { name: "Add instrument" }).click()
   await expect(page.getByRole("dialog").first()).toBeVisible()
 })
 
