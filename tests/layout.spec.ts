@@ -196,6 +196,19 @@ test.describe("sul telefono", () => {
     expect(errors).toEqual([])
   })
 
+  test("il nome della canzone si legge intero sullo Stage del telefono e sul tablet", async ({ page }) => {
+    await openStudio(page, { project: { song: demo } })
+    const name = page.getByRole("textbox", { name: "Song name" })
+    await name.fill("House in A minor")
+    await name.blur()
+    const hidden = () => name.evaluate((field) => field.scrollWidth - field.clientWidth)
+    await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Stage" }).tap()
+    await expect.poll(hidden).toBe(0)
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await expect(page.getByRole("radio", { name: "Stage" })).toBeChecked()
+    await expect.poll(hidden).toBe(0)
+  })
+
   test("Mute risponde anche al dito che non lo prende in pieno, qui e sul tablet", async ({ page }) => {
     await openStudio(page, { project: { song: demo } })
     const [mute, solo] = ["Mute Bass", "Solo Bass"].map((name) => page.getByRole("button", { name }))

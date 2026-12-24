@@ -156,11 +156,16 @@
 .topbar-side {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   min-width: 0;
 }
 .topbar-side.end {
+  gap: 8px;
   justify-content: flex-end;
+}
+/* An icon has its own air around it. */
+.topbar-side.end .icon-button {
+  margin: 0 -6px;
 }
 .brand {
   display: inline-flex;
@@ -186,7 +191,6 @@
 .project-name input {
   width: 100%;
   min-width: 60px;
-  max-width: 260px;
   height: 30px;
   padding: 0 8px;
   overflow: hidden;
@@ -211,7 +215,7 @@
   flex: none;
   width: 6px;
   height: 6px;
-  margin: 6px;
+  margin-right: 4px;
   border-radius: 50%;
   background: var(--good);
 }
@@ -352,6 +356,16 @@
   box-shadow: none;
 }
 
+/* The name of the song takes the room that is left: the middle of the bar gives
+   up the middle of the page, and a meter that the master has too its place. */
+@media (max-width: 1240px), (max-width: 1440px) and (pointer: coarse) {
+  .topbar {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+  .master-meter {
+    display: none;
+  }
+}
 @media (max-width: 1360px) {
   .topbar {
     gap: 8px;
@@ -385,6 +399,14 @@
   .medium .style-button,
   .medium .pair {
     display: none;
+  }
+}
+@media (max-width: 860px), (max-width: 1023px) and (pointer: coarse) {
+  .medium .export {
+    gap: 0;
+    width: 38px;
+    padding: 0;
+    font-size: 0;
   }
 }
 
@@ -692,9 +714,6 @@
   padding: 0;
   font-size: 0;
 }
-.narrow .project-name input {
-  max-width: none;
-}
 .narrow .bottom {
   gap: 4px;
 }
@@ -733,6 +752,9 @@
   .grow textarea,
   .project-name input {
     font-size: 16px;
+  }
+  .topbar-side .icon-button {
+    width: 34px;
   }
 }
 
