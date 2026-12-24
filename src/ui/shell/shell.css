@@ -377,7 +377,7 @@
   }
 }
 @media (max-width: 900px) {
-  .stage .style-button {
+  .medium.stage .style-button {
     display: none;
   }
 }
