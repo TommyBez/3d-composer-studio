@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react"
 import { masterOf } from "../../../audio/house.ts"
+import { mastering } from "../../../music/session.ts"
 import { clamp } from "../../../music/theory.ts"
 import { surface } from "../../arranger/clip.ts"
 import { useFrames, write } from "../../frames.ts"
@@ -41,6 +42,10 @@ export const Spectrum = memo(function Spectrum() {
   const view = useRef<HTMLDivElement>(null)
   const hertz = useRef<HTMLSpanElement>(null)
   const region = useRef<HTMLSpanElement>(null)
+  // A point of the curve under the pointer or held, or else a knob that has the focus.
+  const [over, setOver] = useState<Band | "graph">()
+  const [focused, setFocused] = useState<Band>()
+  const named = over === "graph" ? undefined : (over ?? focused)
   const [{ width, height, seen }, setView] = useState({ width: 0, height: 0, seen: false })
   useLayoutEffect(() => {
     const element = view.current!
@@ -86,6 +91,9 @@ export const Spectrum = memo(function Spectrum() {
     })
   }
   function point(e: PointerEvent) {
+    const band = bands.find((band) => band === (e.target as HTMLElement).dataset.band)
+    setOver(band ?? "graph")
+    if (band) return
     const hz = frequencyAt(clamp(e.nativeEvent.offsetX / width, 0, 1))
     write(hertz.current, showHz(hz))
     write(region.current, " · " + regions.find(([to]) => hz < to)![1])
@@ -95,15 +103,26 @@ export const Spectrum = memo(function Spectrum() {
       <header>
         <h3 className="caption">Tone</h3>
         <span className="caption cut" aria-hidden="true">
-          <span ref={hertz} className="digits" />
-          <span ref={region} />
+          {named && (
+            <>
+              {mastering[named]} ·{" "}
+              <span className="digits">{showHz(masterBands[bands.indexOf(named)].hz)}</span> ·{" "}
+              <span className="digits">{showDb(toneDb(values[named]))} dB</span>
+            </>
+          )}
+          <span hidden={!!named}>
+            <span ref={hertz} className="digits" />
+            <span ref={region} />
+          </span>
         </span>
       </header>
       <div
         ref={view}
         className="spectrum-view"
+        onPointerDown={point}
         onPointerMove={point}
         onPointerLeave={() => {
+          setOver(undefined)
           write(hertz.current, "")
           write(region.current, "")
         }}
@@ -136,6 +155,7 @@ export const Spectrum = memo(function Spectrum() {
         {bands.map((band, i) => (
           <span
             key={band}
+            data-band={band}
             className={"tone-point" + (locked ? " disabled" : "")}
             style={{ left: placeOf(masterBands[i].hz) * width, top: y(curveAt(gains, i)) }}
             onPointerDown={(e) => take(band, e)}
@@ -145,7 +165,12 @@ export const Spectrum = memo(function Spectrum() {
       </div>
       <div className="tone-knobs">
         {bands.map((band, i) => (
-          <span key={band} style={{ "--at": placeOf(masterBands[i].hz) } as CSSProperties}>
+          <span
+            key={band}
+            style={{ "--at": placeOf(masterBands[i].hz) } as CSSProperties}
+            onFocus={() => setFocused(band)}
+            onBlur={() => setFocused(undefined)}
+          >
             <MasterKnob param={band} />
           </span>
         ))}
