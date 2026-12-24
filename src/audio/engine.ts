@@ -474,19 +474,31 @@ export class Engine {
     if (this.playing) return
     this.stopAudition()
     const ticket = ++this.request
-    const ctx = await this.unlock()
-    if (this.project.take && audible(this.song, "vocal")) {
-      await this.preparingVoice
-      // A long take may outlast the idle timer started by the unlock.
-      this.rest()
-      await ctx.resume()
+    const unlocked = this.unlock()
+    const sings = !!this.project.take && audible(this.song, "vocal")
+    // With the desk ready the music leaves at once. After an answer it would
+    // have to wait for the page to draw itself around a new song.
+    if (!this.desk || sings) {
+      const ctx = await unlocked
+      if (sings) {
+        await this.preparingVoice
+        // A long take may outlast the idle timer started by the unlock.
+        this.rest()
+        await ctx.resume()
+      }
+      if (ticket !== this.request || !this.desk) return
+      this.stopAudition()
     }
-    if (ticket !== this.request || !this.desk) return
-    this.stopAudition()
     this.playing = true
     this.send([["meters_reset"]])
     this.start(this.soon + Math.round(countInBeats * this.clock.beat), this.pausedBeat)
     this.onState()
+    try {
+      await unlocked
+    } catch (e) {
+      this.pause()
+      throw e
+    }
   }
 
   pause(rewind = false) {
