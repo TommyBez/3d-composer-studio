@@ -17,7 +17,7 @@ import { entry, type SynthSound } from "../music/catalog.ts"
 import { compOf, compression, driveOf, house, masterOf } from "./house.ts"
 import type { SynthEvent } from "./instruments.ts"
 import type { Meters } from "./meters.ts"
-import { cutoffOf, levelOf, places, timbreOf } from "./timbres.ts"
+import { cutoffOf, gainOf, levelOf, places, timbreOf } from "./timbres.ts"
 
 // A song as the desk of dsp/src/desk understands it: numbers in a fixed order.
 // Nothing here knows about Web Audio, so that playback, exports and tests share
@@ -137,17 +137,17 @@ export function stripOf(song: Song, id: TrackId): Strip {
   const place = places[role]
   const channel = song.tracks[id]
   const { instrument, motion = 0.5, low = 0.5, mid = 0.5, high = 0.5 } = channel
-  const { chorus, trim, presence = place.presence, hall = 1 } = timbreOf(instrument)
+  const { chorus, presence = place.presence, hall = 1 } = timbreOf(instrument)
   const organ = instrument === "organ"
   // The first chords always go through the cabinet. Behind them only other
   // keyboards do: a string section would not spin with the organ.
   const plugged =
     role === "harmony" && (id === "harmony" || entry(instrument as SynthSound).family === "Keyboards")
   const phased = song.phaser && plugged
-  const level = phased && organ ? house.phased : (trim?.[role] ?? 1)
+  const level = amplitude(gainOf(role, instrument)) * (phased && organ ? house.phased : 1)
   const { phaser, cutoff, band } = house
   return {
-    gain: audible(song, id) ? channel.volume * place.level * level : 0,
+    gain: audible(song, id) ? channel.volume * level : 0,
     pan: channel.pan,
     cutoff: Math.min(cutoff.open, cutoff.hz * 2 ** (channel.tone * cutoff.octaves)),
     // A solo piano needs the left hand. Carve out space only when a real bass

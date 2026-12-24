@@ -1,11 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { drySynth } from "../scripts/dry-synth.ts"
-import { audioThread, browser, power, residual, type FakeContext } from "./audio-thread.ts"
+import { audioThread, browser, onChannel, power, residual, type FakeContext } from "./audio-thread.ts"
 import { finishingOf, makeRoom, modes, pack, part, stripOf } from "../src/audio/desk.ts"
 import { kicksOf, lapEvents, synthEvent } from "../src/audio/instruments.ts"
 import { encodeMidi } from "../src/audio/midi.ts"
-import { cutoffOf, places, timbreOf } from "../src/audio/timbres.ts"
+import { cutoffOf, pitched } from "../src/audio/timbres.ts"
 import { entry, synthSounds, type SynthSound } from "../src/music/catalog.ts"
 import {
   addTrack,
@@ -62,91 +61,56 @@ test("il taglio dei bassi lascia passare la nota più grave di chi suona nel reg
   assert.ok(cutoffOf("percussion", "taiko", true) < 40)
 })
 
-// How loud a few notes are at the fader, with the weighting of a loudness meter.
-function loudness(sound: SynthSound, role: PlayedRole) {
-  const { range, family } = entry(sound)
-  const fold = (pitch: number) => {
-    while (pitch < range![0]) pitch += 12
-    while (pitch > range![1]) pitch -= 12
-    return pitch
+test("chi cambia solo lo strumento ritrova lo stesso equilibrio", () => {
+  const spread = (role: PlayedRole, sounds: SynthSound[]) => {
+    const all = sounds.map((instrument) => {
+      const [soul, pop] = (["Neo soul", "Synth-pop"] as const).map((style) => {
+        const song = setTrack({ ...session(), style }, role, { instrument, enabled: true })
+        return onChannel(song, role, { gain: stripOf(song, role).gain }).loudness
+      })
+      return (soul + pop) / 2
+    })
+    return all.map((one) => one - all[0])
   }
-  const pitches = role === "bass" ? [33, 40, 29, 43] : [69, 72, 76, 67]
-  const notes = pitches.map((pitch, at) => ({ at, length: 0.9, pitch: fold(pitch), velocity: 0.8 }))
-  const song = setTrack({ ...session(), bpm: 120 }, role, { instrument: sound })
-  const shelf = 1 - Math.exp((-2 * Math.PI * 1500) / 44100)
-  const cut = 1 - Math.exp((-2 * Math.PI * cutoffOf(role, sound, true)) / 44100)
-  let power = 0
-  for (const side of drySynth(song, role, notes, 2)) {
-    let dark = 0,
-      rumble = 0
-    for (const x of side) {
-      rumble += cut * (x - rumble)
-      const y = x - rumble
-      dark += shelf * (y - dark)
-      power += (1.58 * y - 0.58 * dark) ** 2
-    }
-  }
-  const level = places[role].level * (timbreOf(sound).trim?.[role] ?? 1)
-  return { sound, family, db: 10 * Math.log10(power / 88200) + 20 * Math.log10(level) }
-}
-
-test("sulla traccia del basso ogni strumento è forte come un basso, e un basso altrove come gli altri", () => {
-  const pitched = synthSounds.filter((sound) => entry(sound).range)
-  const median = (list: { db: number }[]) => list.map(({ db }) => db).sort((a, b) => a - b)[list.length >> 1]
-  for (const role of ["bass", "lead", "harmony"] as const) {
-    const all = pitched.map((sound) => loudness(sound, role))
-    const basses = all.filter(({ family }) => family === "Basses")
-    const others = all.filter(({ family }) => family !== "Basses")
-    const [guests, hosts] = role === "bass" ? [others, basses] : [basses, others]
-    const target = median(hosts)
-    for (const { sound, db } of guests)
-      assert.ok(Math.abs(db - target) < 4, role + " · " + sound + " · " + (db - target).toFixed(1) + " dB")
+  const sounds: SynthSound[] = ["piano", "organ", "bell", "nylon", "sub", "violin", "brass", "flute", "aahs"]
+  for (const role of pitched)
+    for (const [i, more] of spread(role, sounds).entries())
+      assert.ok(Math.abs(more) < 1, `${role} · ${sounds[i]} · ${more.toFixed(1)} dB`)
+  // A shaker stays behind the skins, and brushes behind a machine.
+  for (const [role, sounds] of [
+    ["percussion", ["congas", "shaker"]],
+    ["drums", ["tr909", "brushes"]],
+  ] as [PlayedRole, SynthSound[]][]) {
+    const [, behind] = spread(role, sounds)
+    assert.ok(behind < -1 && behind > -5, `${role} · ${behind.toFixed(1)} dB`)
   }
 })
 
-test("i suoni e i ruoli di sempre conservano livello, taglio dei bassi e brillantezza", () => {
-  // Gain of the part, brightness, then the gain of the sounds that had one.
-  const first: [PlayedRole, number, number, Partial<Record<SynthSound, number>>][] = [
-    ["harmony", 0.765, 0, { synth: 1.23, organ: 1, pad: 1, strings: 1, rhodes: 1, piano: 0.88 }],
-    ["bass", 0.969, 0, { analog: 1, electric: 1, sub: 1 }],
-    ["piano", 0.944, 0, { house: 1, piano: 0.88, rhodes: 1, organ: 1, synth: 1.23 }],
-    ["arp", 0.849, 0, { bell: 1, pluck: 1, square: 1, piano: 0.88, synth: 1 }],
-    ["percussion", 1.04, 0, { tamb: 1, shaker: 1 }],
-    [
-      "lead",
-      0.944,
-      1.5,
-      { saw: 1, flute: 1, pluck: 1.13, square: 1, synth: 1.83, piano: 1.55, rhodes: 1.23, bell: 1.96 },
-    ],
-    ["drums", 0.918, -0.7, { live: 1, machine: 1 }],
-  ]
+test("ogni parte ha il suo taglio dei bassi e la sua brillantezza", () => {
   const shine: Partial<Record<SynthSound, number>> = { house: 7.75, rhodes: 3.9, piano: 3.2 }
-  const lows = {
-    harmony: [163, 69],
-    piano: [221, 121],
-    percussion: [460, 460],
-    bass: [28, 28],
-    drums: [28, 28],
-  }
-  for (const [role, level, presence, sounds] of first)
-    for (const [name, trim] of Object.entries(sounds)) {
-      const instrument = name as SynthSound
-      const label = role + " · " + name
-      for (const [i, hasBass] of [true, false].entries()) {
+  const parts: [PlayedRole, number, number, number, SynthSound[]][] = [
+    ["harmony", 163, 69, 1, ["synth", "organ", "pad", "strings", "rhodes", "piano"]],
+    ["bass", 28, 28, 0, ["analog", "electric", "sub"]],
+    ["piano", 221, 121, 1, ["house", "piano", "rhodes", "organ", "synth"]],
+    ["arp", 95, 95, 1, ["bell", "pluck", "square", "piano"]],
+    ["percussion", 460, 460, 0, ["tamb", "shaker"]],
+    ["lead", 95, 95, 2, ["saw", "flute", "square", "synth", "piano", "rhodes"]],
+    ["drums", 28, 28, -0.7, ["live", "machine"]],
+  ]
+  for (const [role, withBass, alone, presence, sounds] of parts)
+    for (const instrument of sounds)
+      for (const hasBass of role === "bass" ? [true] : [true, false]) {
         const song = setTrack(setTrack(session(), "bass", { enabled: hasBass }), role, {
           instrument,
           enabled: true,
-          volume: 1,
         })
-        if (role === "bass" && !hasBass) continue
         const strip = stripOf(song, role)
-        assert.equal(strip.gain, level * trim, label)
-        assert.equal(strip.high, shine[instrument] ?? presence, label)
-        const keys = ["piano", "rhodes"].includes(name)
-        const cut = keys ? [116, 43][i] : ((lows as Record<string, number[]>)[role]?.[i] ?? 95)
-        assert.equal(strip.lowcut, cut, label)
+        // Two hands play their own low notes.
+        const full = ["piano", "rhodes"].includes(instrument)
+        const cut = hasBass ? (full ? 116 : withBass) : full ? 43 : alone
+        assert.equal(strip.lowcut, cut, role + " · " + instrument)
+        assert.equal(strip.high, shine[instrument] ?? presence, role + " · " + instrument)
       }
-    }
 })
 
 test("otto tracce restano al loro livello, le altre abbassano la somma a poco a poco", () => {

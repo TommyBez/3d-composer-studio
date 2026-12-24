@@ -60,7 +60,7 @@ const finishing: Required<Master> = {
   glue: 0.4,
   warmth: 0.25,
   width: 0.5,
-  loudness: 0.3,
+  loudness: 0.24,
 }
 export function masterOf({ master }: Song) {
   const all = { ...finishing }

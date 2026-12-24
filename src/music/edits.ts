@@ -168,7 +168,11 @@ export function playBand(song: Song) {
     let id =
       others.find((id) => plays(song, id, player)) ??
       others.find((id) => !song.tracks[id].enabled && !isWritten(song.tracks[id]))
-    if (!id) ({ song, id } = anotherTrack(song, role))
+    if (!id) {
+      ;({ song, id } = anotherTrack(song, role))
+      // Two basses at full voice would cover everybody else.
+      if (role === "bass") song = setTrack(song, id, { volume: 0.5 })
+    }
     busy.add(id)
     if (isWritten(song.tracks[id])) continue
     const rests = form.get(id)

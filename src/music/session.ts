@@ -335,11 +335,13 @@ export function addTrack(song: Song, role: PlayedRole, patch: Partial<Channel> =
   for (let n = 2; !id; n++) if (!song.tracks[`${role}${n}`]) id = `${role}${n}`
   if (song.tracks[id] || !isTrackId(id) || roleOf(id) !== role) throw new Error("Invalid track.")
   const count = trackIds(song).filter((other) => roleOf(other) === role).length
+  const { pan } = initial.tracks[role]
   const channel: Channel = {
     ...initial.tracks[role],
     enabled: true,
     variant: count % 12,
-    pan: count % 2 ? -0.32 * (initial.tracks[role].pan < 0 ? -1 : 1) : 0.32,
+    // Basses and drums stay in the middle, the others make room for each other.
+    pan: pan && (count % 2 ? -0.32 * Math.sign(pan) : 0.32),
   }
   const next = { ...song, tracks: { ...song.tracks, [id]: channel } }
   return { song: setTrack(next, id, patch), id }
