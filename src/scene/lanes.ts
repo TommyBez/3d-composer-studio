@@ -1,81 +1,98 @@
-import { roleOf, trackIds, type Role, type Song, type TrackId } from "../music/session.ts"
+import {
+  isExtra,
+  isFree,
+  roleOf,
+  trackIds,
+  tracks,
+  type Role,
+  type Song,
+  type TrackId,
+} from "../music/session.ts"
 import { mod } from "../music/theory.ts"
 
-// Where a track runs, seen from the first one of its role. `x` and `y` move it
-// along the walls of the tunnel. When the walls are full `out` pushes it to an
-// outer ring, always behind the lanes in front of it, and `back` delays it so
-// that its notes still cross the edge of the frame on the beat.
+// The strip of the wall where a track runs. Angles are in radians, from the
+// right of the frame and counterclockwise.
 export type Lane = {
   id: TrackId
   role: Role
-  copy: number
-  x: number
-  y: number
-  turn: number
-  // How much of the width of the first lane is left to follow the pitch.
-  span: number
-  out: number
-  back: number
-  // Many players would flood the frame with light: those added glow less.
-  glow: number
+  color: number
+  angle: number
+  half: number
+  // 1 or -1, so that a higher note is higher at the sides of the tunnel, and
+  // more to the right above and below.
+  up: number
 }
-type Slot = [x: number, y: number, turn: number, span?: number]
-const first: Slot = [0, 0, 0]
-const slots: Partial<Record<Role, Slot[]>> = {
-  harmony: [first, [0.08, -1.62, 0.6], [-0.5, -4.15, 1.28]],
-  piano: [first, [0.25, -3.35, 0.95]],
-  bass: [first, [3.3, 0.05, 0.1, 0.42]],
-  arp: [first, [0.55, 1.2, -0.3]],
-  percussion: [first, [-0.15, 0.72, 0]],
-  lead: [first, [3.3, -0.16, 0, 0.4]],
-  drums: [first, [0.55, -1.72, 0]],
-}
-// Distance at which each role leaves the frame.
-const edge: Record<Role, number> = {
-  harmony: 5.5,
-  bass: 5.9,
-  piano: 5.1,
-  arp: 4.6,
-  percussion: 5,
-  lead: 6.3,
-  drums: 5.1,
-  vocal: 6.2,
-}
-const rings = 12
 
-// The songs are edited by copy: the lanes last as long as the list of tracks.
-const lanes = new WeakMap<TrackId[], Lane[]>()
-export function lanesOf(song: Song) {
-  const ids = trackIds(song)
-  let list = lanes.get(ids)
-  if (!list) {
-    list = ids.map((id) => {
-      const role = roleOf(id)
-      const copy = copyOf(id)
-      const places = slots[role] ?? [first]
-      const [x, y, turn, span = 1] = places[copy % places.length]
-      const ring = Math.floor(copy / places.length)
-      const out = ring ? 1.2 + 0.17 * ((ring - 1) % rings) : 1
-      return {
-        id,
-        role,
-        copy,
-        x,
-        y,
-        turn,
-        span,
-        out,
-        back: (out - 1) * edge[role],
-        glow: 1 / (1 + 0.5 * copy),
-      }
+// Where the first track of each role would like to be, and how much of the
+// circle it takes when there is room, in degrees.
+const homes: Record<Role, [angle: number, width: number]> = {
+  piano: [16, 40],
+  lead: [90, 40],
+  vocal: [127, 28],
+  arp: [156, 34],
+  percussion: [186, 24],
+  drums: [224, 48],
+  bass: [270, 40],
+  harmony: [324, 44],
+}
+const gap = 4
+
+// A track that nobody has used has no lane. One that is only silent keeps it.
+const present = (song: Song, id: TrackId) =>
+  song.tracks[id].enabled || isExtra(id) || (id !== "vocal" && !isFree(song, id as Role))
+
+// The lanes stay the same until a track comes or goes. A take is recorded in
+// the lane of its track, which may have been empty until then.
+let last: { tracks?: Song["tracks"]; target?: TrackId; key: string; lanes: Lane[] } = { key: "", lanes: [] }
+export function lanesOf(song: Song, target?: TrackId) {
+  if (last.tracks === song.tracks && last.target === target) return last.lanes
+  const ids = trackIds(song).filter((id) => id === target || present(song, id))
+  const key = ids.join()
+  last = { tracks: song.tracks, target, key, lanes: key === last.key ? last.lanes : arrange(ids) }
+  return last.lanes
+}
+
+// Everybody as close to home as the others allow.
+function arrange(ids: TrackId[]): Lane[] {
+  const places = ids
+    .map((id) => {
+      const [home, width] = homes[roleOf(id)]
+      return { id, width, at: home + copyOf(id) * 0.01 }
     })
-    lanes.set(ids, list)
+    .sort((a, b) => a.at - b.at)
+  const total = places.reduce((sum, { width }) => sum + width + gap, 0)
+  const scale = Math.min(1, 360 / total)
+  for (let pass = 0, moved = 1; pass < 600 && moved > 0 && places.length > 1; pass++) {
+    moved = 0
+    for (let i = 0; i < places.length; i++) {
+      const a = places[i]
+      const b = places[(i + 1) % places.length]
+      const free = b.at - a.at + (i + 1 === places.length ? 360 : 0)
+      const missing = ((a.width + b.width) / 2 + gap) * scale - free
+      if (missing <= 0.01) continue
+      a.at -= missing / 2
+      b.at += missing / 2
+      moved = missing
+    }
   }
-  return list
+  return places.map(({ id, at, width }) => {
+    const angle = (at * Math.PI) / 180
+    const [x, y] = [Math.cos(angle), Math.sin(angle)]
+    return {
+      id,
+      role: roleOf(id),
+      color: colorOf(id),
+      angle,
+      half: (width * scale * Math.PI) / 360,
+      up: Math.abs(x) >= Math.abs(y) * 0.95 ? Math.sign(x) : -Math.sign(y),
+    }
+  })
 }
 
 // 0 for the first track of a role, 1 for lead2, 2 for lead3…
 export const copyOf = (id: TrackId) => Math.max(0, Number(/\d*$/.exec(id)![0]) - 1)
+
+const colorOf = (id: TrackId) => tint(parseInt(tracks[roleOf(id)].color.slice(1), 16), copyOf(id))
 
 // Tracks of the same role share a family of colours. The first keeps the
 // original, the others turn its hue a little to one side and to the other.
