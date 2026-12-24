@@ -304,8 +304,11 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
           mark={refs.mark}
         />
         <div className="notes-side" onPointerDown={play}>
-          <div ref={refs.side} aria-hidden={pitched || undefined}>
-            {pitched ? <Keyboard range={written} /> : <Pieces rows={rows} press={strike} />}
+          {/* They end with the notes: the lane and the scrollbar are below. */}
+          <div className="notes-keys" style={{ height }}>
+            <div ref={refs.side} aria-hidden={pitched || undefined}>
+              {pitched ? <Keyboard range={written} /> : <Pieces rows={rows} press={strike} />}
+            </div>
           </div>
           <div className="lane-name" style={{ top: height, height: lane }} hidden={!lane}>
             <span className="caption">Velocity</span>

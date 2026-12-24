@@ -185,6 +185,9 @@
   overflow: hidden;
   touch-action: none;
 }
+.notes-keys {
+  overflow: hidden;
+}
 .octave {
   position: relative;
   height: calc(var(--row) * 12);
