@@ -349,11 +349,9 @@ test("un carattere imposta tutte le manopole del master in un solo passo", async
     .evaluateAll((all) => all.map((knob) => Math.round(knob.getBoundingClientRect().top)))
   expect(tops).toHaveLength(9)
   expect(new Set(tops).size, "le manopole stanno su una riga").toBe(1)
-  // What is already chosen is not an edit: one step back is the song before.
+  // What is already chosen is not an edit.
   for (const name of ["Natural", "Hall", "1/8 dotted"]) await character(name).click()
-  await undo(page).click()
-  expect((await saved()).song.style).not.toBe("Disco")
-  await page.getByRole("button", { name: "Redo", exact: true }).click()
+  await expect(undo(page)).toBeDisabled()
 
   await character("Warm").click()
   await expect(character("Warm")).toBeChecked()

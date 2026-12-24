@@ -16,7 +16,7 @@ const track = (page: Page, name: string) => button(page, name)
 const options = (page: Page, track: string) =>
   page.getByRole("region", { name: track, exact: true }).getByRole("button", { name: track + " options" })
 async function addInstrument(page: Page) {
-  await button(page, "Add instrument").click()
+  await button(page, "Add instrument").first().click()
   await expect(search(page)).toBeFocused()
 }
 async function pick(page: Page, text: string, part?: string) {
