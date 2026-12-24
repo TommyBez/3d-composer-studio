@@ -1,5 +1,6 @@
 import type { Instrument } from "./session.ts"
-import { inRegister, mod, type Chord } from "./theory.ts"
+import { isSustained, rangeOf } from "./technique.ts"
+import { clamp, inRegister, mod, type Chord } from "./theory.ts"
 
 type Hand = { pitches: number[]; cost: number }
 
@@ -70,9 +71,11 @@ export function keyboardVoicings(
   part: "piano" | "harmony",
   instrument: Instrument,
   bass = false,
+  // Another player of the same role leaves the register of the first.
+  shift = 0,
 ) {
   const high = instrument === "synth" && part === "harmony"
-  const center = high
+  const usual = high
     ? 74
     : instrument === "house"
       ? 66.8
@@ -81,7 +84,9 @@ export function keyboardVoicings(
         : instrument === "organ"
           ? 60.2
           : 61
-  const open = instrument === "rhodes" || instrument === "strings" || instrument === "pad"
+  const [lowest, highest] = rangeOf(instrument)
+  const center = clamp(usual + shift, lowest + 12, highest - 12)
+  const open = instrument === "rhodes" || isSustained(instrument)
   const key = [center, open, bass, ...chords.map((c) => c.name)].join()
   let voicing = known.get(key)
   if (!voicing) {
@@ -89,6 +94,72 @@ export function keyboardVoicings(
     known.set(key, (voicing = search(chords.map((c) => candidates(c, center, open, bass)))))
   }
   return voicing
+}
+
+// Open strings from the lowest, in standard tuning.
+const guitar = [40, 45, 50, 55, 59, 64]
+const tunings: Partial<Record<Instrument, number[]>> = {
+  nylon: guitar,
+  steel: guitar,
+  twelve: guitar,
+  clean: guitar,
+  // Funk chops stay on the thin strings.
+  muted: guitar.slice(2),
+  banjo: [50, 55, 59, 62],
+  mandolin: [55, 62, 69, 76],
+  ukulele: [60, 64, 67, 69],
+}
+
+// The shape a hand can hold within four frets, from the given position up.
+function grip(chord: Chord, strings: number[], position: number) {
+  const { root, bass, tones } = chord
+  const pcs = tones.map((n) => mod(root + n, 12))
+  // What names the chord comes first, the fifth is the first to go.
+  const wanted = [bass, pcs[1], ...pcs.slice(3), root, pcs[2]]
+  let best = Infinity,
+    shape: number[] = []
+  for (let fret = position; fret < position + 6; fret++)
+    for (let skipped = 0; skipped <= strings.length - 3; skipped++) {
+      const pitches: number[] = []
+      const missing = new Set(wanted)
+      for (const string of strings.slice(skipped)) {
+        // Only a whole guitar has strings low enough for the bass of the chord.
+        const lowest = !pitches.length && strings === guitar
+        const reach = [0, 1, 2, 3].map((n) => string + fret + n).filter((n) => n > (pitches.at(-1) ?? 0))
+        const usable = reach.filter((n) => (lowest ? n % 12 === bass : pcs.includes(n % 12)))
+        const pitch = usable.find((n) => missing.has(n % 12) && n % 12 !== pcs[2]) ?? usable[0]
+        if (pitch === undefined) continue
+        pitches.push(pitch)
+        missing.delete(pitch % 12)
+      }
+      const rank = [...missing].reduce((sum, pc) => sum + (pc === pcs[2] && pcs.length > 3 ? 1 : 6), 0)
+      const cost = rank + (fret - position) * 0.7 + (strings.length - pitches.length) * 0.9
+      if (cost < best) {
+        best = cost
+        shape = pitches
+      }
+    }
+  return shape
+}
+
+// The chords of a harmony or piano track under the hands of its player.
+export function voicings(
+  chords: Chord[],
+  part: "piano" | "harmony",
+  place: number,
+  instrument: Instrument,
+  bass: boolean,
+) {
+  const second = (part === "piano" ? 1 : 0) + place - 1
+  // Distortion turns thirds into noise: root, fifth and octave.
+  if (instrument === "distortion" || instrument === "crunch")
+    return chords.map(({ root, tones }) => {
+      const low = inRegister(root, second % 2 ? 45 : 40)
+      return [low, low + tones[2], low + 12]
+    })
+  const strings = tunings[instrument]
+  if (strings) return chords.map((chord) => grip(chord, strings, (second * 4) % 7))
+  return keyboardVoicings(chords, part, instrument, bass, [0, 7, -6][(place - 1) % 3])
 }
 
 // Choose the whole sequence of inversions including the seam of the loop.
@@ -121,6 +192,11 @@ function search(hands: Hand[][]) {
     }
   }
   return answer
+}
+
+// Chord tones continue upward across octaves.
+export function degree(tones: number[], index: number) {
+  return tones[mod(index, tones.length)] + Math.floor(index / tones.length) * 12
 }
 
 // Resolve a requested seventh on a plain triad from the surrounding

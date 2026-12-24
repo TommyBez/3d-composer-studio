@@ -4,10 +4,13 @@ import {
   useSyncExternalStore,
   type ButtonHTMLAttributes,
   type ReactNode,
+  type RefObject,
   type CSSProperties,
 } from "react"
 import { X, type LucideIcon } from "lucide-react"
+import { instruments, type Instrument } from "../music/session.ts"
 import type { Studio } from "../studio.ts"
+import type { SoundGroup } from "./instruments.ts"
 
 export type Panel =
   "examples" | "project" | "transport" | "mixer" | "download" | "history" | "record" | "help" | "volume"
@@ -78,21 +81,28 @@ export function Sheet({
   title,
   show,
   children,
+  footer,
   className = "",
+  focus,
 }: {
   title: string
   show: Controls["show"]
   children: ReactNode
+  // Always in view, below the contents that scroll.
+  footer?: ReactNode
   className?: string
+  // Where to start typing. A touch keyboard would cover the sheet instead.
+  focus?: RefObject<HTMLElement | null>
 }) {
   const element = useRef<HTMLElement>(null)
   useEffect(() => {
     const prev = document.activeElement
-    element.current?.focus({ preventScroll: true })
+    const start = matchMedia("(pointer: fine)").matches ? focus?.current : undefined
+    ;(start ?? element.current)?.focus({ preventScroll: true })
     return () => {
       if (prev instanceof HTMLElement && prev.matches(":focus-visible")) prev.focus({ preventScroll: true })
     }
-  }, [])
+  }, [focus])
   return (
     <section
       ref={element}
@@ -106,8 +116,24 @@ export function Sheet({
         <IconButton label="Close" icon={X} size={17} onClick={() => show()} />
       </header>
       <div className="contents">{children}</div>
+      {footer && <footer>{footer}</footer>}
     </section>
   )
+}
+
+export function SoundOptions({ groups }: { groups: SoundGroup[] }) {
+  const options = (sounds: Instrument[]) =>
+    sounds.map((sound) => (
+      <option key={sound} value={sound}>
+        {instruments[sound]}
+      </option>
+    ))
+  if (groups.length === 1) return options(groups[0][1])
+  return groups.map(([name, sounds]) => (
+    <optgroup key={name} label={name}>
+      {options(sounds)}
+    </optgroup>
+  ))
 }
 
 export function Range({

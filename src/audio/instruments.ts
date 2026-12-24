@@ -1,5 +1,6 @@
 import {
   loopBeats,
+  roleOf,
   secondsPerBeat,
   type Channel,
   type Instrument,
@@ -7,31 +8,10 @@ import {
   type Song,
   type TrackId,
 } from "../music/session.ts"
+import { catalog, entry, synthSounds, type SynthSound } from "../music/catalog.ts"
 import { mod } from "../music/theory.ts"
 import { occurrences } from "./timeline.ts"
 
-// The order matches the public interface of dsp/src/lib.rs.
-const patches: Instrument[] = [
-  "piano",
-  "house",
-  "rhodes",
-  "electric",
-  "pluck",
-  "bell",
-  "organ",
-  "synth",
-  "pad",
-  "strings",
-  "saw",
-  "square",
-  "flute",
-  "analog",
-  "sub",
-  "live",
-  "machine",
-  "tamb",
-  "shaker",
-]
 const registrations = new WeakMap<BaseAudioContext, Promise<void>>()
 let synth: Promise<WebAssembly.Module> | undefined
 
@@ -60,10 +40,29 @@ export async function loadSynth(ctx: BaseAudioContext) {
   return module
 }
 
-export function legato(previous: Note | undefined, note: Note) {
+// Basses that slide from one note to the next, like all that is bowed, blown
+// or sung. An organ or a plucked string strikes every note of a bass line.
+const sliding: Instrument[] = ["fretless", "acid", "reese", "eight", "wobble", "theremin", "contrabass"]
+const struck: Instrument[] = ["strings", "pizzicato"]
+// A melody joins its notes on any instrument, the other single lines only on
+// those above. Chords never do.
+export function joins(id: TrackId, instrument: Instrument) {
+  const role = roleOf(id)
+  if (role === "lead") return true
+  if ((role !== "bass" && role !== "arp") || !(instrument in catalog)) return false
+  const { family } = entry(instrument as SynthSound)
+  return (
+    sliding.includes(instrument) ||
+    (["Strings", "Brass", "Woodwinds", "Voices"].includes(family) && !struck.includes(instrument))
+  )
+}
+
+// These slide as far as they like: an acid line jumps an octave that way.
+const far: Instrument[] = ["acid", "eight", "theremin"]
+export function legato(previous: Note | undefined, note: Note, instrument: Instrument) {
   return previous &&
     Math.abs(previous.at + previous.length - note.at) < 0.025 &&
-    Math.abs(previous.pitch - note.pitch) <= 4
+    Math.abs(previous.pitch - note.pitch) <= (far.includes(instrument) ? 12 : 4)
     ? previous.pitch - note.pitch
     : 0
 }
@@ -76,7 +75,7 @@ export function synthEvent(
   offset: number,
   glide: number,
 ) {
-  const id = patches.indexOf(channel.instrument)
+  const id = synthSounds.indexOf(channel.instrument as SynthSound)
   if (id < 0) throw new Error("Instrument unavailable.")
   const key = Math.round(n.at * 960) + n.pitch * 5101 + id * 12671
   const seed = Math.imul(key ^ (key >>> 11), 1597334677) >>> 0
@@ -113,16 +112,25 @@ export function lapEvents(
   const size = loopBeats(song)
   const step = secondsPerBeat(song)
   const events: SynthEvent[] = []
+  const channel = song.tracks[id]
+  const strokes = roleOf(id) === "drums" || roleOf(id) === "percussion"
+  const before = new Map(joins(id, channel.instrument) ? notes.map((n, i) => [n, notes[i - 1]]) : [])
   const head = mod(from, size)
   occurrences(notes, size, head, head + size, true, (n, beat, offset) => {
-    if ((id === "drums" || id === "percussion") && offset > 0.034 / step) return
-    const previous = id === "lead" ? notes[notes.indexOf(n) - 1] : undefined
+    if (strokes && offset > 0.034 / step) return
     const frame = origin + (beat - head) * step * sampleRate
     const length = (n.length - offset) * step
-    events.push(synthEvent(song.tracks[id], n, frame, length, offset * step, legato(previous, n)))
+    events.push(
+      synthEvent(channel, n, frame, length, offset * step, legato(before.get(n), n, channel.instrument)),
+    )
   })
   return events
 }
+
+// Only a track that plays the kick has something to say to the sidechain.
+export const hasKick = (id: TrackId, notes: Note[]) =>
+  roleOf(id) === "drums" && notes.some((n) => n.pitch === 36)
+
 export type Bus = {
   input: GainNode
   source?: AudioWorkletNode

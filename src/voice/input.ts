@@ -1,11 +1,79 @@
 import { clamp } from "../music/theory.ts"
+import { blockSize, EchoCanceller } from "./echo.ts"
 
-export type Chunk = { at: number; samples: Float32Array }
+// `level` is how loud a voice may be in it, and `masking` the level under which
+// the speakers may explain the sound. All but the time may be corrected for a
+// moment, when the music in the last chunks is recognised.
+// `corrected` marks the chunk that arrived when the samples were. The level
+// alone may also drop without notice, so it is read again at every chunk.
+export type Chunk = {
+  at: number
+  samples: Float32Array
+  level?: number
+  masking?: number
+  corrected?: boolean
+}
 const captureReady = new WeakMap<AudioContext, Promise<void>>()
+// The room learnt with one microphone still holds when it is opened again.
+const rooms = new WeakMap<AudioContext, { device: string; echo: EchoCanceller }>()
+
+// A Bluetooth headset that also records drops its playback to call quality.
+// Prefer the computer's own microphone, or any other real one, and leave the
+// headset to the music.
+const wireless = /bluetooth|airpods|hands-?free|buds|\b(wh|wf)-\w/i
+const wired = /built-?in|macbook|imac|internal|integrat|incorporat/i
+// Inputs that carry another device or the computer itself, not a voice.
+const unlikely =
+  /virtual|blackhole|loopback|soundflower|vb-audio|cable|background music|steam|teams|zoom|iphone|\bmix\b|missaggio|\bline(a|in)?\b|digital audio|s\/?pdif|hdmi/i
+const microphone = /\bmi(c\b|[ck]r[oó](ph|f))/i
+// Windows lists the devices it has chosen a second time under these names.
+const aliases = ["default", "communications"]
+export function musicalInput(devices: MediaDeviceInfo[]) {
+  const inputs = devices.filter((d) => d.kind === "audioinput")
+  const chosen = inputs.find((d) => d.deviceId === "default") ?? inputs[0]
+  if (!chosen || !wireless.test(chosen.label)) return
+  const real = inputs.filter(
+    ({ label, deviceId }) =>
+      label && !aliases.includes(deviceId) && !wireless.test(label) && !unlikely.test(label),
+  )
+  const best = [wired, microphone, /./].map((kind) => real.find((d) => kind.test(d.label)))
+  return best.find(Boolean)?.deviceId
+}
+
+// No processing by the browser. Any of it may switch the whole system to the
+// sound of a call, muffling the music that is playing.
+function openInput(deviceId?: string) {
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: 1,
+      ...(deviceId && { deviceId: { exact: deviceId } }),
+    },
+  })
+}
+const listInputs = async () => (await navigator.mediaDevices.enumerateDevices?.().catch(() => [])) ?? []
+
+async function openMusicalInput() {
+  // Device names are only visible once the microphone has been allowed.
+  const known = musicalInput(await listInputs())
+  const stream = await openInput(known).catch((error) => {
+    if (!known) throw error
+    return openInput()
+  })
+  if (known) return stream
+  const better = musicalInput(await listInputs())
+  if (!better || stream.getTracks().some((t) => t.getSettings().deviceId === better)) return stream
+  stream.getTracks().forEach((track) => track.stop())
+  return openInput(better).catch(() => openInput())
+}
 
 export async function connectMic(
   ctx: AudioContext,
-  onChunk: (data: Chunk) => void,
+  // Everything the studio is playing, to be removed from the microphone.
+  playing: AudioNode | undefined,
+  onChunk: (chunk: Chunk) => void,
   onDisconnect: () => void,
 ) {
   if (!navigator.mediaDevices?.getUserMedia || !ctx.audioWorklet)
@@ -16,23 +84,27 @@ export async function connectMic(
     captureReady.set(ctx, ready)
   }
   await ready
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: 1,
-    },
-  })
+  const stream = await openMusicalInput()
   try {
     const source = ctx.createMediaStreamSource(stream)
     const capture = new AudioWorkletNode(ctx, "studio-capture", {
-      channelCount: 1,
+      numberOfInputs: 2,
+      channelCount: 2,
       channelCountMode: "explicit",
+      processorOptions: { size: blockSize(ctx.sampleRate) },
     })
-    capture.port.onmessage = (event) => onChunk(event.data)
+    const device = stream.getTracks()[0]?.label ?? ""
+    const room = rooms.get(ctx)
+    const echo = new EchoCanceller(ctx.sampleRate, room?.device === device ? room.echo : undefined)
+    rooms.set(ctx, { device, echo })
+    capture.port.onmessage = ({
+      data: { at, samples, left, right },
+    }: MessageEvent<Chunk & { left?: Float32Array; right?: Float32Array }>) =>
+      // Not a copy, because the canceller may still correct it.
+      onChunk(Object.assign(echo.process(samples, left, right), { at }))
     capture.onprocessorerror = onDisconnect
     source.connect(capture).connect(ctx.destination)
+    playing?.connect(capture, 0, 1)
     for (const track of stream.getTracks()) track.addEventListener("ended", onDisconnect)
     return () => {
       for (const track of stream.getTracks()) {
@@ -43,6 +115,7 @@ export async function connectMic(
       capture.port.postMessage("stop")
       capture.port.close()
       source.disconnect()
+      playing?.disconnect(capture)
       capture.disconnect()
     }
   } catch (e) {
@@ -89,14 +162,16 @@ export class SpeechGate {
   private before: Chunk[] = []
   private phrase: Chunk[] = []
   private floor = 0.0025
-  lastSound = 0
   private firstSound = 0
+  lastSound = 0
+  // Seconds of sound in the phrase.
+  private sound = 0
   private hot = 0
   private rate: number
 
   // Long enough to be a voice rather than a knock.
   get voiced() {
-    return this.phrase.length > 0 && this.lastSound - this.firstSound >= 0.12
+    return this.phrase.length > 0 && this.sound > 0.1
   }
   // A short silence, probably the end of the phrase but not yet confirmed.
   get pausing() {
@@ -108,25 +183,34 @@ export class SpeechGate {
     this.rate = rate
   }
 
-  push(chunk: Chunk, rms: number) {
-    const threshold = Math.max(0.005, Math.min(0.045, this.floor * 3.1))
+  private threshold({ masking = 0 }: Chunk) {
+    return Math.max(0.005, Math.min(0.045, this.floor * 3.1), masking)
+  }
+
+  push(chunk: Chunk) {
+    const level = (chunk.level ??= intensity(chunk.samples))
     if (!this.phrase.length) {
       this.before.push(chunk)
       while (this.before.length > 1 && chunk.at - this.before[0].at > 0.29) this.before.shift()
-      if (rms >= threshold) this.hot++
+      if (level >= this.threshold(chunk)) this.hot++
       else {
         this.hot = 0
-        this.floor = 0.96 * this.floor + 0.04 * rms
+        this.floor = 0.96 * this.floor + 0.04 * level
       }
       if (this.hot < 2) return
       this.phrase = this.before
       this.before = []
-      this.lastSound = this.firstSound = chunk.at
-      return
-    }
-    this.phrase.push(chunk)
-    if (rms > threshold * 0.62) this.lastSound = chunk.at
-    if (chunk.at - this.lastSound > phraseEnd || chunk.at - this.firstSound > 14) return this.flush()
+      this.firstSound = chunk.at
+    } else this.phrase.push(chunk)
+    // Judged anew each time: the first moments of music may have been
+    // recognised, and taken away, after they were mistaken for a voice.
+    const { phrase, firstSound } = this
+    const loud = phrase.filter(
+      (c) => c.at >= firstSound && c.level! > Math.max(this.threshold(c) * 0.62, c.masking ?? 0),
+    )
+    this.lastSound = loud.at(-1)?.at ?? firstSound
+    this.sound = loud.reduce((sum, c) => sum + c.samples.length / this.rate, 0)
+    if (chunk.at - this.lastSound > phraseEnd || chunk.at - firstSound > 14) return this.flush()
   }
 
   // The phrase so far, with the silence between its sounds.

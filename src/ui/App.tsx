@@ -126,7 +126,7 @@ export function App({ studio: s }: { studio: Studio }) {
         (empty ? " empty" : "")
       }
       onFocus={(e) => {
-        if (e.target instanceof HTMLInputElement) setEditing(true)
+        if (e.target.matches("input, textarea")) setEditing(true)
       }}
       onBlur={() => setEditing(false)}
       onPointerDown={(e) => {

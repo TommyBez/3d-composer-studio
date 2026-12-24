@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { detectNotes, quantize } from "../src/voice/melody.ts"
-import { captureWindow, intensity, prepareRecording, resampleSpeech, SpeechGate } from "../src/voice/input.ts"
+import { captureWindow, prepareRecording, resampleSpeech, SpeechGate } from "../src/voice/input.ts"
 import { evidence } from "../src/voice/analysis.ts"
 import { TakeMonitor, placeInLoop } from "../src/voice/monitor.ts"
 import { session } from "../src/music/session.ts"
@@ -66,6 +66,25 @@ test("l’anteprima disegna le note prima del termine e non scrive nella session
   )
 })
 
+test("l’anteprima riconosce le note con blocchi di ogni misura, anche più lunghi della sua finestra", () => {
+  for (const [rate, size] of [
+    [48000, 1024],
+    [96000, 2048],
+    [176400, 4096],
+    [192000, 4096],
+  ]) {
+    const monitor = new TakeMonitor("lead", rate)
+    const input = melody(rate)
+    for (let i = 0; i < rate * 2; i += size)
+      monitor.push({ at: i / rate, samples: input.subarray(i, i + size) }, session(), 0, 0)
+    assert.deepEqual(
+      monitor.part.notes.slice(0, 3).map((n) => n.pitch),
+      pitches.slice(0, 3).map((p) => p + 12),
+      `${rate}`,
+    )
+  }
+})
+
 test("accenti ripetuti su una nota producono accordi di piano nelle battute successive", () => {
   const pulse = [0, 0.375, 0.75, 1.25, 1.5].map((start) => ({
     start,
@@ -85,7 +104,7 @@ test("il rilevatore conserva l’attacco, chiude la frase e ignora il silenzio",
     out: Float32Array[] = []
   for (let j = 0; j < 90; j++) {
     const samples = new Float32Array(960).fill(j >= 20 && j < 44 ? 0.15 : 0.0002)
-    const audio = gate.push({ at: j * 0.02, samples }, intensity(samples))
+    const audio = gate.push({ at: j * 0.02, samples })
     if (audio) out.push(audio)
   }
   assert.equal(out.length, 1)

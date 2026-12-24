@@ -1,9 +1,10 @@
-import { type Note, type Style } from "./session.ts"
+import { styleInfo, type Note, type Style } from "./session.ts"
 import { mod, type Chord } from "./theory.ts"
 
 // The manual variation button works even without a model. Explicit clips
-// from voice, the editor and the composer always take precedence.
-const entrances: Record<Style, number[][]> = {
+// from voice, the editor and the composer always take precedence. The other
+// styles bring their rhythms in the groove.
+const entrances: Partial<Record<Style, number[][]>> = {
   Disco: [
     [0, 6, 9, 12, 14],
     [0, 3, 6, 10],
@@ -30,7 +31,7 @@ const entrances: Record<Style, number[][]> = {
   ],
 }
 const diatonic = [0, 2, 4, 5, 7, 9, 11]
-function scaleFor(chords: Chord[]) {
+export function scaleFor(chords: Chord[]) {
   // Infer the best shared collection, biasing equal scores to the first
   // chord's major or natural minor scale. Borrowed notes remain chord tones.
   const tonic = chords[0].root + (chords[0].tones.includes(3) ? 3 : 0)
@@ -53,8 +54,11 @@ function scaleFor(chords: Chord[]) {
 
 export function phrase(chords: Chord[], style: Style, variant: number): Note[] {
   const scale = scaleFor(chords)
-  const slow = style === "Ambient" || style === "Lo-fi"
-  const rhythm = entrances[style]
+  const { groove, calm } = styleInfo[style]
+  const rhythm = groove?.lead ?? entrances[style]!
+  const bars = chords.map((_, i) => rhythm[(i + Math.floor(variant / 4)) % rhythm.length])
+  // A loop too short to leave the rest behind would be silent.
+  if (!bars.some((bar) => bar.length)) bars[0] = rhythm.find((bar) => bar.length)!
   const line: Note[] = []
   const contours = [
     [0, -2, -4, -1, 2, 4],
@@ -70,7 +74,7 @@ export function phrase(chords: Chord[], style: Style, variant: number): Note[] {
     const group = i % 4
     const accent = group === 2 ? 2 : reply ? -2 : 0
     const strong = new Set(chord.tones.map((t) => mod(chord.root + t, 12)))
-    const steps = rhythm[(i + Math.floor(variant / 4)) % 2]
+    const steps = bars[i]
     for (const [j, t] of steps.entries()) {
       const gap = (steps[j + 1] ?? 16) - t
       const end = j === steps.length - 1
@@ -80,7 +84,9 @@ export function phrase(chords: Chord[], style: Style, variant: number): Note[] {
       // An answer inverts the opening contour. At the end of the phrase,
       // favour a note that resolves by a step or common tone into the repeat.
       const target =
-        cadence && line.length ? line[0].pitch - 2 : anchor + accent + (reply ? -1 : 1) * shape[j]
+        cadence && line.length
+          ? line[0].pitch - 2
+          : anchor + accent + (reply ? -1 : 1) * shape[j % shape.length]
       let pitch = 0,
         best = Infinity
       for (let candidate = 62; candidate <= 86; candidate++) {
@@ -98,8 +104,8 @@ export function phrase(chords: Chord[], style: Style, variant: number): Note[] {
         }
       }
       const breathe = end && (reply || final)
-      const gate = slow ? 0.91 : style === "Funk" ? 0.58 : pickup ? 0.96 : 0.81
-      const length = breathe ? Math.max(1, gap - (slow ? 2 : 1.75)) : gap * gate
+      const gate = groove?.gate ?? (calm ? 0.91 : style === "Funk" ? 0.58 : pickup ? 0.96 : 0.81)
+      const length = breathe ? Math.max(1, gap - (calm ? 2 : 1.75)) : gap * gate
       const velocity =
         (j === 0 ? 0.85 : pickup ? 0.63 : gap >= 4 ? 0.86 : 0.77) +
         0.035 * Math.sin((i + 1) * 1.17 + j * 0.94)

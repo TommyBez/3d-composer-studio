@@ -1,8 +1,11 @@
 import { memo, useRef, useState, type FormEvent } from "react"
 import { ArrowUp, AudioLines, CircleStop, LoaderCircle, Mic, Square, X } from "lucide-react"
-import { tracks, type TrackId } from "../music/session.ts"
+import { limits } from "../music/edits.ts"
+import { trackName, type TrackId } from "../music/session.ts"
 import { IconButton, Meter, useFrame, useStudio, type Controls } from "./common.tsx"
 import type { Studio } from "../studio.ts"
+
+const longest = limits.prompt
 
 export const CommandBar = memo(function CommandBar({ studio: s, show, active }: Controls) {
   const { listening, opening, hasSound } = useStudio(s, (s) => ({
@@ -11,9 +14,9 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
     hasSound: !!s.hasSound,
   }))
   const [text, setText] = useState("")
-  const focus = useRef<HTMLInputElement>(null)
-  function submit(e: FormEvent) {
-    e.preventDefault()
+  const focus = useRef<HTMLTextAreaElement>(null)
+  function submit(e?: FormEvent) {
+    e?.preventDefault()
     if (!text.trim()) return
     s.submit(text)
     setText("")
@@ -40,33 +43,45 @@ export const CommandBar = memo(function CommandBar({ studio: s, show, active }: 
           <Mic size={21} />
         )}
       </button>
-      <div className="prompt">
+      <div className={"prompt" + (text.length > 120 || text.includes("\n") ? " long" : "")}>
         {listening && !text && (
           <span className="hearing">
             <Meter studio={s} count={12} />
             Listening
           </span>
         )}
-        <input
-          ref={focus}
-          type="text"
-          aria-label="Music request"
-          spellCheck="false"
-          autoComplete="off"
-          maxLength={500}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") e.currentTarget.blur()
-          }}
-          placeholder={
-            listening
-              ? ""
-              : hasSound
-                ? "How do you want to change the song?"
-                : "Describe the music you have in mind…"
-          }
-        />
+        {/* The copy of the text in the attribute gives the field its height. */}
+        <div className="grow" data-text={text}>
+          <textarea
+            ref={focus}
+            rows={1}
+            aria-label="Music request"
+            spellCheck="false"
+            autoComplete="off"
+            enterKeyHint="send"
+            maxLength={longest}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") e.currentTarget.blur()
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              submit()
+            }}
+            placeholder={
+              listening
+                ? ""
+                : hasSound
+                  ? "Ask for any change, like a muted trumpet that answers…"
+                  : "Describe any music, like two cellos over a slow marimba…"
+            }
+          />
+        </div>
+        {text.length > longest - 300 && (
+          <small className="count">
+            {text.length} / {longest}
+          </small>
+        )}
       </div>
       <IconButton
         label="Record or import"
@@ -165,7 +180,7 @@ function Recording({ studio: s, target }: { studio: Studio; target: TrackId }) {
   return (
     <div className="recording glass" role="status">
       <span className="rec-light" />
-      <strong>{tracks[target].name}</strong>
+      <strong>{trackName(target)}</strong>
       <Meter studio={s} count={11} />
       <span ref={value} className="countdown" />
       <IconButton icon={CircleStop} size={23} label="Finish recording" onClick={() => r.finish()} />

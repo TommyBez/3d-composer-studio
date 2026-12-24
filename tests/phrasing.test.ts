@@ -1,9 +1,24 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { test } from "node:test"
 import { exampleSong } from "../src/music/examples.ts"
 import { applyEdits, describe, scoreError } from "../src/music/edits.ts"
 import { arrangeTrack, score } from "../src/music/score.ts"
-import { isNewProject, session, setTrack, styles, type TrackId } from "../src/music/session.ts"
+import {
+  addTrack,
+  isNewProject,
+  roles,
+  session,
+  setTrack,
+  styleInfo,
+  styles,
+  tracks,
+  type Instrument,
+  type PlayedRole,
+  type Song,
+  type TrackId,
+} from "../src/music/session.ts"
+import { dialects, traditions } from "../src/music/hands.ts"
 import { mod, parseChord } from "../src/music/theory.ts"
 import { parseProject, projectText } from "../src/music/project.ts"
 import { evidence } from "../src/voice/analysis.ts"
@@ -184,8 +199,10 @@ test("le variazioni di melodia iniziano le battute su note dell'accordo e rimang
       assert.ok(part.every((n) => n.length > 0 && n.at + n.length <= 32 && n.velocity <= 1 && n.velocity > 0))
       for (const [bar, symbol] of progression.entries()) {
         const chord = parseChord(symbol)!
-        const first = part.find((n) => Math.floor(n.at / 4) === bar)!
-        assert.ok(chord.tones.some((t) => mod(chord.root + t, 12) === first.pitch % 12))
+        const first = part.find((n) => Math.floor(n.at / 4) === bar)
+        // Some styles leave a bar to the others.
+        if (!first) assert.ok(styleInfo[style].groove?.lead.some((attacks) => !attacks.length))
+        else assert.ok(chord.tones.some((t) => mod(chord.root + t, 12) === first.pitch % 12))
       }
     }
     assert.ok(variations.size >= 8)
@@ -240,4 +257,177 @@ test("Notturno conserva gli otto accordi e passa dal piano a due mani a un quart
     arrangeTrack(explicit.song, "piano").map((n) => n.pitch),
     Array(4).fill(80),
   )
+})
+
+test("i modelli di tutti gli stili sono scritti nella grammatica e nessuno copia un altro", () => {
+  const strokes = /^[Xxo.-]+$/
+  const check = (label: string, patterns: string[], characters: RegExp) => {
+    assert.ok(patterns.length, label)
+    for (const pattern of patterns) {
+      assert.ok(pattern.length && pattern.length % 16 === 0, label + " · " + pattern)
+      assert.match(pattern, characters, label)
+    }
+  }
+  const drums = new Set<string>()
+  const basses = new Set<string>()
+  let grooves = 0
+  for (const style of styles) {
+    const { groove, bpm, range, swing, duck, band } = styleInfo[style]
+    assert.ok(range[0] >= 55 && range[0] < bpm && bpm < range[1] && range[1] <= 200, style)
+    assert.ok(swing >= 0 && swing <= 1 && duck >= 0 && duck <= 1.2, style)
+    assert.ok(band.length >= 4 && band.length <= 8, style)
+    for (const [role, sound] of band) assert.ok(tracks[role].sounds.includes(sound), style + " " + sound)
+    if (!groove) continue
+    for (const beat of [...groove.drums, groove.fill ?? {}]) check(style, Object.values(beat), strokes)
+    check(style, groove.bass, /^[0-8<>x.-]+$/)
+    check(style, groove.arp, /^[1-8.-]+$/)
+    for (const part of ["harmony", "piano", "percussion"] as const) check(style, groove[part], strokes)
+    assert.ok(groove.drums.length >= 3 && groove.bass.length >= 3, style)
+    assert.ok(groove.harmony.length >= 2 && groove.piano.length >= 2 && groove.lead.length >= 2, style)
+    for (const attacks of groove.lead)
+      assert.ok(
+        attacks.every((t, i) => Number.isInteger(t) && t < 16 && t > (attacks[i - 1] ?? -1)),
+        style,
+      )
+    drums.add(JSON.stringify(groove.drums))
+    basses.add(JSON.stringify(groove.bass))
+    grooves++
+  }
+  assert.equal(grooves, styles.length - 6)
+  assert.equal(drums.size, grooves)
+  assert.equal(basses.size, grooves)
+  for (const parts of [traditions, ...Object.values(dialects)])
+    for (const [sound, patterns] of Object.entries(parts)) check(sound, patterns, /^[1-5a-c.]+$/)
+})
+
+test("le dodici variazioni di uno stile sono quasi tutte diverse in ogni strumento", () => {
+  const progression = ["Am9", "Dm9", "G13", "Cmaj9"]
+  for (const style of styles) {
+    const { groove } = styleInfo[style]
+    if (!groove) continue
+    for (const id of ["drums", "bass", "harmony", "piano", "arp", "lead"] as const) {
+      const parts = Array.from({ length: 12 }, (_, variant) => {
+        const song = setTrack({ ...session(), style, progression }, id, { variant, instrument: played[id] })
+        return JSON.stringify(arrangeTrack(song, id))
+      })
+      // Two patterns alone have fewer ways to alternate.
+      const enough = groove[id].length < 3 ? 4 : 9
+      assert.ok(new Set(parts).size >= enough, style + " " + id)
+    }
+  }
+})
+const played = {
+  drums: "live",
+  bass: "electric",
+  harmony: "organ",
+  piano: "piano",
+  arp: "bell",
+  lead: "saw",
+} as const
+
+test("i sei stili originali suonano esattamente le note di sempre", () => {
+  // Every arrangement was compared with the version that had only these six.
+  const sounds: Record<PlayedRole, Instrument[]> = {
+    harmony: ["synth", "organ", "pad", "strings", "rhodes", "piano"],
+    bass: ["analog", "electric", "sub"],
+    piano: ["house", "piano", "rhodes", "organ", "synth"],
+    arp: ["bell", "pluck", "square", "piano", "synth"],
+    percussion: ["tamb", "shaker"],
+    lead: ["saw", "flute", "pluck", "square", "synth", "piano", "rhodes", "bell"],
+    drums: ["live", "machine"],
+  }
+  const digest = createHash("sha256")
+  for (const style of ["Disco", "House", "Funk", "Lo-fi", "Techno", "Ambient"] as const)
+    for (let variant = 0; variant < 12; variant++)
+      for (const progression of [
+        ["Dm7", "Dm7", "Fmaj7", "G"],
+        ["Am9", "D13", "Bbmaj7/D", "E7alt", "C#m7b5"],
+      ]) {
+        let song: Song = { ...session(), style, progression, swing: 0.4, bpm: 92 }
+        for (const id of roles)
+          if (id !== "vocal")
+            song = setTrack(song, id, {
+              enabled: id !== "bass" || variant % 4 !== 3,
+              variant,
+              instrument: sounds[id][variant % sounds[id].length],
+            })
+        for (const id of roles)
+          for (const n of score(song)[id])
+            digest.update([n.at, n.length, n.pitch, n.velocity].map((x) => x.toFixed(6)).join(":"))
+      }
+  assert.equal(digest.digest("hex"), "ea7ccc0d7cf00941cf737608dacff8ebf006fb8a009490a1666eb74353960804")
+})
+
+test("le tracce aggiunte suonano come il loro ruolo senza raddoppiare la prima", () => {
+  for (const style of styles) {
+    let song: Song = { ...session(), style, progression: ["Am7", "Fmaj7", "C", "G"] }
+    for (const role of ["harmony", "bass", "piano", "arp", "percussion", "lead", "drums"] as const) {
+      song = setTrack(song, role, {
+        enabled: true,
+        ...(role === "percussion" ? { instrument: "congas" } : {}),
+      })
+      const { instrument } = song.tracks[role]
+      for (let n = 0; n < 2; n++) {
+        const added = addTrack(song, role, { instrument })
+        song = added.song
+        const [first, other] = [score(song)[role], score(song)[added.id]]
+        assert.ok(other.length, style + " " + added.id)
+        if (n === 0) assert.notDeepEqual(other, first, style + " " + added.id)
+      }
+    }
+  }
+  // A second bass takes the root from the pianist too.
+  const solo = applyEdits(session(), ["sound piano piano", "chords Am9 Dm9"]).song
+  assert.ok(arrangeTrack(solo, "piano").some((n) => n.pitch < 48))
+  const duo = addTrack(solo, "bass").song
+  assert.ok(arrangeTrack(duo, "piano").every((n) => n.pitch >= 48))
+  const pads = addTrack(solo, "harmony").song
+  assert.ok(arrangeTrack(pads, "piano").every((n) => n.pitch >= 48))
+})
+
+test("lo swing piega la griglia fino alla terzina e lascia stare il tempo libero", () => {
+  const at = [0, 0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1]
+  const notes = at.map((at) => ({ at, length: 0.1, pitch: 60, velocity: 0.8 }))
+  const song: Song = { ...session(), swing: 1, feel: "grid", progression: ["C"] }
+  const bent = (swings: 8 | 16) =>
+    score(setTrack({ ...song, swings }, "lead", { enabled: true, notes })).lead.map(
+      (n) => Math.round(n.at * 1000) / 1000,
+    )
+  assert.deepEqual(bent(8), [0, 0.333, 0.333, 0.667, 0.667, 0.833, 1])
+  assert.deepEqual(bent(16), [0, 0.333, 0.39, 0.5, 0.667, 0.89, 1])
+  // A stiff feel is the written score. The others move it, a relaxed snare most of all.
+  const drums = setTrack({ ...song, swing: 0, style: "Free" }, "drums", { enabled: true })
+  assert.deepEqual(
+    score(drums).drums.map((n) => n.at),
+    arrangeTrack(drums, "drums").map((n) => n.at),
+  )
+  const snare = (feel: Song["feel"]) => score({ ...drums, feel }).drums.find((n) => n.pitch === 38)!.at
+  assert.ok(snare("grid") < snare("live") && snare("live") < snare("laid-back"))
+})
+
+test("le percussioni a mano e le chitarre hanno i loro gesti", () => {
+  const play = (instrument: Instrument, style: Song["style"], figure?: string) => {
+    const song = { ...session(), style, progression: ["G"] }
+    return arrangeTrack(setTrack(song, "percussion", { enabled: true, instrument, figure }), "percussion")
+  }
+  const positions = (instrument: Instrument, style: Song["style"]) =>
+    play(instrument, style).map((n) => n.at * 4)
+  assert.deepEqual(positions("claves", "Salsa"), [0, 3, 6, 10, 12])
+  // The bossa clave takes two bars, like the one on the rim of the drums.
+  assert.deepEqual(positions("claves", "Bossa nova"), [0, 6, 12])
+  // Not the baiao of the other styles.
+  assert.deepEqual(positions("triangle", "March"), [0, 8])
+  assert.deepEqual(positions("clap", "Soul"), [4, 12])
+  assert.deepEqual(new Set(play("congas", "Disco").map((n) => n.pitch)), new Set([62, 63, 64]))
+  assert.deepEqual(
+    play("cajon", "Pop", "1.2.3.x.........").map((n) => n.pitch),
+    [90, 91, 92, 90],
+  )
+  const strum = (instrument: Instrument) =>
+    arrangeTrack(
+      setTrack({ ...session(), style: "Free", progression: ["G"] }, "harmony", { instrument, enabled: true }),
+      "harmony",
+    ).map((n) => n.pitch)
+  assert.deepEqual(strum("steel"), [43, 47, 50, 55, 59, 67])
+  assert.deepEqual(strum("distortion"), [43, 50, 55])
 })

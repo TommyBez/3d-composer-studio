@@ -1,8 +1,9 @@
 import { test, expect, type Page } from "@playwright/test"
 import { readFile } from "node:fs/promises"
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny"
-import { parseProject } from "../src/music/project.ts"
+import { parseProject, projectText } from "../src/music/project.ts"
 import { exampleSong } from "../src/music/examples.ts"
+import { roleOf, session, styleInfo, trackIds } from "../src/music/session.ts"
 
 const control = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function demo(page: Page) {
@@ -125,28 +126,65 @@ test("i comandi si nascondono in proiezione e restano accessibili su schermi str
   await expect(page.locator("header.top")).toHaveAttribute("inert", "")
   await page.keyboard.press("f")
   await expect(page.locator("main")).not.toHaveClass(/projection/)
+  const fits = async (sheet: string) => {
+    for (const [width, height] of [
+      [320, 680],
+      [390, 844],
+      [852, 393],
+      [1280, 720],
+    ]) {
+      await page.setViewportSize({ width, height })
+      const overflow = await page
+        .locator("main,.command,.contents,.contents *:not(input, select, option, optgroup, .channel-title *)")
+        .evaluateAll((elements) =>
+          elements
+            .filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline")
+            .map((e) => [e.className, e.scrollWidth, e.clientWidth]),
+        )
+      expect(overflow, sheet + " " + width).toEqual([])
+    }
+  }
   await control(page, "Mixer").click()
+  const reachable = async () => {
+    for (const [width, height] of [
+      [320, 680],
+      [375, 667],
+      [852, 393],
+      [1280, 800],
+    ]) {
+      await page.setViewportSize({ width, height })
+      const list = page.getByRole("dialog").locator(".contents")
+      await list.evaluate((e) => e.scrollTo(0, 0))
+      await expect(control(page, "Add instrument")).toBeInViewport({ ratio: 1 })
+      // The list ends above the button, so its last row is never covered.
+      const [rows, button] = await Promise.all([
+        list.boundingBox(),
+        control(page, "Add instrument").boundingBox(),
+      ])
+      expect(rows!.y + rows!.height).toBeLessThanOrEqual(button!.y)
+      expect(rows!.height, "rows at " + width).toBeGreaterThan(90)
+    }
+  }
+  await reachable()
   await control(page, "Edit Chords").click()
   await control(page, "Synthesis").click()
   await control(page, "Notes").click()
-  for (const [width, height] of [
-    [320, 680],
-    [390, 844],
-    [852, 393],
-    [1280, 720],
-  ]) {
-    await page.setViewportSize({ width, height })
-    const overflow = await page
-      .locator("main,.contents,.settings,.clip-controls,.editor")
-      .evaluateAll((elements) =>
-        elements
-          .filter((e) => e.scrollWidth > e.clientWidth + 1)
-          .map((e) => [e.className, e.scrollWidth, e.clientWidth]),
-      )
-    expect(overflow, String(width)).toEqual([])
-  }
+  await fits("settings")
+  await control(page, "Edit Drums").click()
+  await control(page, "Notes").click()
+  await control(page, "All pieces").click()
+  await fits("drums")
+  await control(page, "Add instrument").click()
+  await fits("picker")
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.getByLabel("Tempo, chords and style").click()
+  await page.locator("#chords").fill("Dbmaj7 ".repeat(32))
+  await fits("transport")
+  await page.keyboard.press("Escape")
+  await page.getByLabel("Music request").fill("Un violoncello lento sopra una marimba. ".repeat(50))
+  await fits("request")
 })
 
 test("il video termina sul campione del WAV anche per un numero non intero di fotogrammi", async ({
@@ -384,7 +422,7 @@ test("ogni pannello aperto mostra lo stesso stato di uno appena creato", async (
     const { Transport } = await import("/src/ui/Transport.tsx")
     const { CommandBar, Activity } = await import("/src/ui/Command.tsx")
     const { exampleSong } = await import("/src/music/examples.ts")
-    const { trackIds } = await import("/src/music/session.ts")
+    const { roles, trackIds } = await import("/src/music/session.ts")
     const s = new Studio()
     const show = () => {}
     const panels = ["mixer", "download", "history", "volume", "record"] as const
@@ -458,8 +496,18 @@ test("ogni pannello aperto mostra lo stesso stato di uno appena creato", async (
       () => s.removeTake(),
       () => s.undo(),
       () => s.undo(true),
+      () => s.addTrack("lead", "violin"),
+      () => s.addTrack("drums", "tr909"),
+      () => s.track("lead2", { volume: 0.2, solo: true }),
+      () => s.removeTrack("lead2"),
+      () => s.undo(),
+      () => s.applyStyle("Bossa nova"),
+      () => {
+        while (trackIds(s.song).length < 32) s.addTrack("percussion", "congas")
+      },
+      () => s.removeTrack("percussion5"),
       () => s.newSession(),
-      ...trackIds.map((id) => () => s.track(id, id === "vocal" ? { reverb: 1 } : { enabled: true })),
+      ...roles.map((id) => () => s.track(id, id === "vocal" ? { reverb: 1 } : { enabled: true })),
     ]
     const stale: string[] = []
     for (const [i, step] of steps.entries()) {
@@ -476,5 +524,172 @@ test("ogni pannello aperto mostra lo stesso stato di uno appena creato", async (
     s.dispose()
     return { stale, steps: steps.length }
   })
-  expect(checked).toEqual({ stale: [], steps: 30 })
+  expect(checked).toEqual({ stale: [], steps: 38 })
+})
+
+test("dal catalogo si aggiungono strumenti senza limiti di ruolo, si tolgono, si annulla e si ricarica", async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await page.goto("/")
+  const press = (name: string) => control(page, name).click()
+  const pick = async (search: string, name: RegExp, part?: string) => {
+    await press("Add instrument")
+    if (part) await page.getByLabel("Plays").selectOption({ label: part })
+    await page.getByLabel("Search instruments").fill(search)
+    await page.getByRole("button", { name }).click()
+  }
+  const song = async () => parseProject((await download(page, /^Project\s*Tracks/)).toString()).song
+  await press("Mixer")
+  // The melody is off and untouched, so the first solo instrument takes it.
+  await pick("violin", /^Violin/)
+  await expect(control(page, "Turn off Melody")).toBeVisible()
+  await expect(page.getByLabel("Melody sound")).toHaveValue("violin")
+  await expect(control(page, "Remove Melody")).toHaveCount(0)
+  await expect(page.locator("#track-lead")).toBeFocused()
+  // The second one gets a track of its own, from the keyboard alone.
+  await control(page, "Add instrument").press("Enter")
+  await expect(page.getByLabel("Search instruments")).toBeFocused()
+  await page.keyboard.type("trumpet")
+  await page.keyboard.press("ArrowDown")
+  await expect(page.getByRole("button", { name: /^Trumpet/ })).toBeFocused()
+  await page.keyboard.press("ArrowRight")
+  await expect(page.getByRole("button", { name: /^Muted trumpet/ })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(control(page, "Edit Melody 2")).toBeVisible()
+  await expect(page.getByLabel("Melody 2 sound")).toHaveValue("mutedtrumpet")
+  await expect(page.locator("#track-lead2")).toBeFocused()
+  // The same instrument can do another job.
+  await pick("violin", /^Violin/, "Chords")
+  await expect(page.getByLabel("Chords sound")).toHaveValue("violin")
+  await press("Edit Melody 2")
+  await press("Remove Melody 2")
+  await expect(control(page, "Edit Melody 2")).toHaveCount(0)
+  await press("Undo")
+  await expect(control(page, "Edit Melody 2")).toBeVisible()
+  await press("Close")
+  const before = await song()
+  expect(before.tracks.lead2).toMatchObject({ enabled: true, instrument: "mutedtrumpet" })
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { loadProject } = await import("/src/music/project.ts")
+        return Object.keys((await loadProject())?.song.tracks ?? {}).length
+      }),
+    )
+    .toBe(9)
+  await page.reload()
+  expect(await song()).toEqual(before)
+  await press("Mixer")
+  await expect(control(page, "Edit Melody 2")).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test("un preset non tocca le note scritte, neppure quelle fuori griglia, e la sua band si annulla in un colpo", async ({
+  page,
+}) => {
+  const notes = [
+    { pitch: 64, at: 0.09, length: 0.2, velocity: 0.5 },
+    { pitch: 64, at: 1 / 3, length: 0.3, velocity: 0.6 },
+    { pitch: 60, at: 15.95, length: 0.05, velocity: 0.7 },
+  ]
+  const project = { song: session() }
+  project.song.tracks.piano = { ...project.song.tracks.piano, enabled: true, notes }
+  await page.goto("/")
+  const press = (name: string) => control(page, name).click()
+  const song = async () => parseProject((await download(page, /^Project\s*Tracks/)).toString()).song
+  await press("Project menu")
+  await page.locator('input[accept*="helium"]').setInputFiles({
+    name: "Brano.composer",
+    mimeType: "application/json",
+    buffer: Buffer.from(projectText(project)),
+  })
+  await expect(page.getByText("Project opened")).toBeVisible()
+  await press("Tempo, chords and style")
+  await page.getByLabel("Style preset").selectOption("Bossa nova")
+  await expect(page.getByLabel("Style preset")).toHaveValue("Bossa nova")
+  const preset = await song()
+  expect(preset).toMatchObject({ style: "Bossa nova", bpm: project.song.bpm })
+  expect(preset.tracks.piano.notes).toEqual(notes)
+  await press("Tempo, chords and style")
+  await page.getByRole("button", { name: /^Add the band/ }).click()
+  await page.getByLabel("Swing on").selectOption("8")
+  await page.getByLabel("Feel").selectOption("laid-back")
+  const full = await song()
+  for (const [role, sound] of styleInfo["Bossa nova"].band)
+    expect(
+      trackIds(full).some((id) => roleOf(id) === role && full.tracks[id].instrument === sound),
+      sound,
+    ).toBe(true)
+  expect(full).toMatchObject({ swings: 8, feel: "laid-back" })
+  expect(full.tracks.piano.notes).toEqual(notes)
+  for (let i = 0; i < 3; i++) await press("Undo")
+  expect(await song()).toEqual(preset)
+  // Every written note is shown, and editing a cell leaves the others alone.
+  await press("Mixer")
+  await press("Edit Piano")
+  await press("Notes")
+  await expect(control(page, "E4 · 1")).toHaveAttribute("aria-pressed", "true")
+  await expect(control(page, "E4 · 2")).toHaveAttribute("aria-pressed", "true")
+  await press("F4 · 9")
+  await page.getByLabel("Bar", { exact: true }).selectOption("3")
+  await expect(control(page, "C4 · 16")).toHaveAttribute("aria-pressed", "true")
+  await press("Close")
+  const edited = (await song()).tracks.piano.notes!
+  expect(edited).toHaveLength(4)
+  expect(edited).toEqual(expect.arrayContaining(notes))
+})
+
+test("a 32 tracce il catalogo riempie ancora i posti liberi e si ferma solo quando servirebbe un’altra traccia", async ({
+  page,
+}) => {
+  const song = session()
+  for (let i = 2; i < 26; i++)
+    song.tracks[`lead${i}`] = { ...song.tracks.lead, enabled: true, instrument: "violin" }
+  await page.goto("/")
+  const press = (name: string) => control(page, name).click()
+  const pick = async (search: string) => {
+    await press("Add instrument")
+    await page.getByLabel("Search instruments").fill(search)
+    await page.getByLabel("Search instruments").press("Enter")
+  }
+  await press("Project menu")
+  await page.locator('input[accept*="helium"]').setInputFiles({
+    name: "Brano.composer",
+    mimeType: "application/json",
+    buffer: Buffer.from(projectText({ song })),
+  })
+  await expect(page.getByText("Project opened")).toBeVisible()
+  await press("Mixer")
+  await pick("808 kit")
+  await expect(control(page, "Turn off Drums")).toBeVisible()
+  // This one has no place left.
+  await pick("909 kit")
+  await expect(page.getByRole("alert")).toContainText("up to 32 tracks")
+  for (const name of ["organ", "upright bass", "grand piano", "kalimba", "congas", "oboe"]) await pick(name)
+  await expect(control(page, "Add instrument")).toBeDisabled()
+  await expect(page.getByText("Remove one to add another")).toBeInViewport()
+  await press("Edit Melody 2")
+  await press("Remove Melody 2")
+  await expect(control(page, "Add instrument")).toBeEnabled()
+})
+
+test("la ricerca nel catalogo ignora gli accenti e non sceglie nulla da un testo senza lettere", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await control(page, "Mixer").click()
+  await control(page, "Add instrument").click()
+  const search = page.getByLabel("Search instruments")
+  for (const text of ["鼓", "!?", "  "]) {
+    await search.fill(text)
+    await search.press("Enter")
+    await expect(page.getByRole("dialog", { name: "Add instrument" })).toBeVisible()
+  }
+  await search.fill("鼓")
+  await expect(page.getByText("No instrument matches.")).toBeVisible()
+  await search.fill("cuíca")
+  await search.press("Enter")
+  await expect(page.getByLabel("Percussion sound")).toHaveValue("cuica")
 })

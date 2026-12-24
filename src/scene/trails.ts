@@ -1,7 +1,7 @@
 import { leadPath, zPerBeat, type Trail } from "./field.ts"
 import { clamp } from "../music/theory.ts"
 
-const capacity = 12
+const capacity = 32
 const steps = 48
 const vertices = (steps + 1) * 2
 // Position, then the coordinates and light of the strip.
@@ -49,21 +49,23 @@ export function lightTrails() {
     count = 0
     power = strength
   }
-  const add: Trail = (id, note, z, fit, energy) => {
+  const add: Trail = (lane, note, z, fit, strength) => {
+    const energy = strength * lane.glow
     if (count === capacity || energy * power < 0.01) return
-    const bass = id === "bass"
+    const bass = lane.role === "bass"
     const length = bass ? 4.1 : note.length * zPerBeat
+    z += lane.back
     const start = Math.max(4.3, z - (bass ? 2.45 : 0.86))
     const end = Math.min(start + 15, z + length + 0.51)
     if (end < start + 0.05) return
-    const y = bass ? -3.69 : 3.92
-    const width = (bass ? 2.68 : 1.04) * fit
+    const y = ((bass ? -3.69 : 3.92) + lane.y) * lane.out
+    const width = (bass ? 2.68 * lane.span : 1.04) * fit
     let o = count++ * vertices * stride
     for (let i = 0; i <= steps; i++) {
       const along = i / steps
       const depth = start + along * (end - start)
       const portion = clamp((depth - z) / length, 0, 1)
-      const x = bass ? 0 : leadPath(note, portion) * fit
+      const x = ((bass ? 0 : leadPath(note, portion) * lane.span) + lane.x) * lane.out * fit
       const fade = clamp((depth - start) * 1.6, 0, 1)
       const gain = energy * power * fade * (bass ? 0.68 : 0.84)
       // Taper only the very end, in world units independent of note length.

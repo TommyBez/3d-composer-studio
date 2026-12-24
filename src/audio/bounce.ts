@@ -1,6 +1,7 @@
 import {
   audible,
   loopBeats,
+  roleOf,
   secondsPerBeat,
   trackIds,
   type Project,
@@ -12,20 +13,26 @@ import { score } from "../music/score.ts"
 import {
   createCompressor,
   createEcho,
+  createPump,
   createRoom,
   createStrip,
   duckDepth,
+  kickShare,
+  makeRoom,
   sendLevels,
   reverbSeconds,
   voiceDepth,
 } from "./mixer.ts"
-import { compileSynth, lapEvents } from "./instruments.ts"
+import { compileSynth, hasKick, lapEvents } from "./instruments.ts"
 import type { KernelJob } from "./kernel.worker.ts"
+import { places } from "./timbres.ts"
 import { loopVoice, prepareVocal, vocalLevel } from "./vocal.ts"
 
 const rate = 44100
 type Pcm = Float32Array<ArrayBuffer>[]
-type Levels = Record<keyof ReturnType<typeof sendLevels>, AudioNode>
+type Levels = ReturnType<typeof sendLevels>
+type Inputs = Partial<Record<keyof Levels, AudioNode>>
+type Strip = { audio: AudioBuffer; levels: Levels }
 
 // Everything before the bus compressor is linear, so tracks and effects can
 // render on separate cores and only their sum goes through the dynamics.
@@ -74,6 +81,31 @@ function render(length: number, build: (ctx: OfflineAudioContext) => void, chann
   return ctx.startRendering()
 }
 
+// Every track in flight holds about three stereo copies of the song: from the
+// synthesizer, in its buffer and after the strip.
+export const batchSize = (frames: number, cores: number) =>
+  Math.max(1, Math.min(cores, Math.floor(8e8 / (frames * 2 * 4 * 3))))
+
+// Sum the finished tracks into one for each destination, to let go of them.
+async function fold(strips: Strip[], length: number) {
+  const names = ["dry", "echo", "studio", "room"] as const
+  const buses = await Promise.all(
+    names.map(async (name) => {
+      const used = strips.filter(({ levels }) => levels[name])
+      if (!used.length) return
+      const audio = await render(length, (ctx) => {
+        for (const { audio, levels } of used) {
+          const send = ctx.createGain()
+          send.gain.value = levels[name]
+          clip(ctx, audio).connect(send).connect(ctx.destination)
+        }
+      })
+      return { audio, levels: { dry: 0, echo: 0, studio: 0, room: 0, [name]: 1 } }
+    }),
+  )
+  return buses.filter((bus) => !!bus)
+}
+
 export const loopSize = (song: Song) => ({
   frames: Math.round(loopBeats(song) * secondsPerBeat(song) * rate),
   rate,
@@ -90,54 +122,78 @@ async function bounce({ song, take }: Project) {
 
   async function synthesize(id: TrackId) {
     const events = lapEvents(song, id, part[id], 0, 0, rate)
-    if (!events.length) return
+    if (!events.length) return []
     const pcm = await runKernel({
       processor: "composer-instrument",
       options: { module, events, period, step },
       input: [],
-      outputs: id === "drums" ? [2, 1] : [2],
+      outputs: hasKick(id, part[id]) ? [2, 1] : [2],
       length: total,
     })
     return pcm.map(toBuffer)
   }
-  const heard = trackIds.filter((id) => audible(song, id))
-  const stems = new Map(heard.map((id) => [id, synthesize(id)]))
-  const singer = take && heard.includes("vocal") ? prepareVocal(take, song) : undefined
-  const strips = heard.map(async (id) => {
+  const singer = take && audible(song, "vocal") ? prepareVocal(take, song) : undefined
+  // The gate of every kick, needed by the tracks that follow it.
+  const kicks: Promise<{ gate: AudioBuffer; share: number }>[] = []
+  async function synthesizeKick(id: TrackId) {
+    const stems = synthesize(id)
+    const kick = stems.then(([, gate]) => ({ gate, share: kickShare(song, id) }))
+    // The strip of this track reports the failure, once.
+    kick.catch(() => {})
+    kicks.push(kick)
+    return stems
+  }
+  async function strip(id: TrackId): Promise<Strip | undefined> {
+    const stems = hasKick(id, part[id]) ? synthesizeKick(id) : synthesize(id)
     const performance = await singer
     const voice = id === "vocal" && performance
-    const [stem] = (await stems.get(id)) ?? []
-    const [, pump] = (await stems.get("drums")) ?? []
+    const [stem] = await stems
     if (!stem && !voice) return
+    const follows = places[roleOf(id)].kick ? await Promise.all(kicks) : []
     const audio = await render(total, (ctx) => {
-      const sidechain = ctx.createGain()
-      sidechain.gain.value = duckDepth(song)
-      if (pump) clip(ctx, pump).connect(sidechain)
+      const pump = createPump(ctx, duckDepth(song))
+      for (const { gate, share } of follows) {
+        const level = ctx.createGain()
+        level.gain.value = share
+        clip(ctx, gate).connect(level).connect(pump.input)
+      }
       const key = ctx.createGain()
       key.gain.value = voiceDepth(song)
       if (performance) loopVoice(ctx, performance.key, song, 0, 0).connect(key)
-      const { input, output } = createStrip(ctx, id, song, sidechain, key)
+      const { input, output } = createStrip(ctx, id, song, pump.output, key)
       if (voice) input.gain.value = vocalLevel(song)
       const source = voice ? loopVoice(ctx, voice.audio, song, 0, 0) : clip(ctx, stem)
       source.connect(input)
       output.connect(ctx.destination)
     })
     return { audio, levels: sendLevels(song, id) }
-  })
-  const channels = (await Promise.all(strips)).filter((strip) => !!strip)
+  }
+
+  // One track per core at a time, and fewer when the song is so long that they
+  // would not fit in memory. The kicks go first, everything else follows them.
+  const heard = trackIds(song).filter((id) => audible(song, id) && (part[id].length || id === "vocal"))
+  heard.sort((a, b) => Number(hasKick(b, part[b])) - Number(hasKick(a, part[a])))
+  const width = batchSize(total, navigator.hardwareConcurrency)
+  let channels: Strip[] = []
+  for (let i = 0; i < heard.length; i += width) {
+    const strips = await Promise.all(heard.slice(i, i + width).map(strip))
+    channels.push(...strips.filter((strip) => !!strip))
+    if (i + width < heard.length) channels = await fold(channels, total)
+  }
 
   // The effects hear only as much of the previous lap as they can remember.
   // Whole render quanta keep the block-based compressor on the same grid.
   const before = (frame: number, seconds: number) =>
     Math.max(0, Math.floor((frame - seconds * rate) / 128) * 128)
   const start = before(frames, 2)
-  async function effect(memory: number, build: (ctx: OfflineAudioContext) => Partial<Levels>, ear?: number) {
+  async function effect(memory: number, build: (ctx: OfflineAudioContext) => Inputs, ear?: number) {
     const from = before(start, memory)
     const mix = (ctx: OfflineAudioContext) => {
       const inputs = Object.entries(build(ctx)) as [keyof Levels, AudioNode][]
       for (const { audio, levels } of channels) {
         const source = clip(ctx, audio, from)
         for (const [name, input] of inputs) {
+          if (!levels[name]) continue
           const send = ctx.createGain()
           send.gain.value = levels[name]
           source.connect(send).connect(input)
@@ -172,12 +228,14 @@ async function bounce({ song, take }: Project) {
     const master = ctx.createGain()
     master.gain.value = song.volume
     const compressor = createCompressor(ctx)
-    compressor.connect(master).connect(ctx.destination)
+    const sum = ctx.createGain()
+    sum.gain.value = makeRoom(song)
+    sum.connect(compressor).connect(master).connect(ctx.destination)
     const ears = ctx.createChannelMerger(2)
-    ears.connect(compressor)
+    ears.connect(sum)
     for (const { audio, ear, skip } of returns) {
       const source = clip(ctx, audio, skip)
-      if (ear === undefined) source.connect(compressor)
+      if (ear === undefined) source.connect(sum)
       else source.connect(ears, 0, ear)
     }
   })

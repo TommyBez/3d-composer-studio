@@ -1,25 +1,36 @@
 // The small build: same rules and results, without the parts this page never uses.
 import * as z from "zod/mini"
 import {
+  feels,
   instruments,
   styles,
-  trackIds,
+  isTrackId,
+  maxBars,
+  maxTracks,
+  roleOf,
+  roles,
   tracks,
   validFigure,
   type Instrument,
   type Project,
   type Song,
   type Take,
+  type TrackId,
 } from "./session.ts"
+import { maxNotes, maxStrokes } from "./notation.ts"
 import { parseChord } from "./theory.ts"
+
+const maxBeats = 4 * maxBars
+// The longest loop at the slowest tempo is over two minutes of voice.
+export const maxFile = 80_000_000
 
 const pct = z.number().check(z.minimum(0), z.maximum(1))
 const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
-const start = z.number().check(z.minimum(0), z.lt(32))
+const start = z.number().check(z.minimum(0), z.lt(maxBeats))
 const bpm = integer(55, 200)
 const note = z.object({
   at: start,
-  length: z.number().check(z.gt(0), z.maximum(32)),
+  length: z.number().check(z.gt(0), z.maximum(maxBeats)),
   velocity: pct,
   expression: z.optional(
     z.array(z.tuple([integer(-200, 200), integer(0, 140)])).check(z.minLength(2), z.maxLength(64)),
@@ -40,14 +51,15 @@ const channel = z.object({
   touch: z.optional(pct),
   motion: z.optional(pct),
   octave: integer(-2, 2),
-  variant: integer(0, 11),
-  notes: z.optional(z.array(note).check(z.maxLength(768))),
+  // The players of a role start from different variations, one each.
+  variant: integer(0, maxTracks - 1),
+  notes: z.optional(z.array(note).check(z.maxLength(maxNotes))),
   figure: z.optional(z.string().check(z.refine(validFigure))),
   pattern: z.optional(
     z
       .object({
-        period: integer(4, 32).check(z.multipleOf(4)),
-        strokes: z.array(stroke).check(z.minLength(1), z.maxLength(128)),
+        period: integer(4, maxBeats).check(z.multipleOf(4)),
+        strokes: z.array(stroke).check(z.minLength(1), z.maxLength(maxStrokes)),
       })
       .check(z.refine((p) => p.strokes.every((h) => h.at < p.period))),
   ),
@@ -60,27 +72,33 @@ const chord = z.string().check(
 const songSchema = z
   .object({
     bpm,
-    progression: z.array(chord).check(z.minLength(1), z.maxLength(8)),
+    progression: z.array(chord).check(z.minLength(1), z.maxLength(maxBars)),
     style: z.enum(styles),
     swing: pct,
+    swings: z.optional(z.literal([8, 16])),
+    feel: z.optional(z.enum(feels)),
+    duck: z.optional(z.number().check(z.minimum(0), z.maximum(1.2))),
     volume: pct,
     leslie: z.boolean(),
     phaser: z.boolean(),
-    tracks: z.record(z.enum(trackIds), channel),
+    tracks: z.record(z.string().check(z.refine(isTrackId)), channel),
   })
   .check(
-    z.refine((song) =>
-      trackIds.every((id) => {
-        const c = song.tracks[id]
-        return (
-          tracks[id].sounds.includes(c.instrument) &&
-          (!c.pattern || id === "piano" || id === "harmony") &&
-          [c.pattern, c.figure, c.notes].filter(Boolean).length <= 1
-        )
-      }),
+    z.refine(
+      (song) =>
+        roles.every((id) => song.tracks[id]) &&
+        Object.keys(song.tracks).length <= maxTracks &&
+        (Object.keys(song.tracks) as TrackId[]).every((id) => {
+          const c = song.tracks[id]
+          return (
+            tracks[roleOf(id)].sounds.includes(c.instrument) &&
+            (!c.pattern || ["piano", "harmony"].includes(roleOf(id))) &&
+            [c.pattern, c.figure, c.notes].filter(Boolean).length <= 1
+          )
+        }),
     ),
   )
-const header = z.object({ sampleRate: integer(8000, 96000), bpm, beats: integer(1, 32) })
+const header = z.object({ sampleRate: integer(8000, 96000), bpm, beats: integer(1, maxBeats) })
 
 function validateTake(take: Take) {
   header.parse(take)
@@ -108,7 +126,7 @@ export function projectText({ song, take }: Project) {
 }
 
 export function parseProject(text: string): Project {
-  if (text.length > 20_000_000) throw new Error("The file is too large.")
+  if (text.length > maxFile) throw new Error("The file is too large.")
   const data = JSON.parse(text)
   if (data?.format !== "helium-1") throw new Error("Unrecognized project format.")
   const song: Song = songSchema.parse(data.song)

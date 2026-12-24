@@ -74,6 +74,7 @@ impl Board {
         self.mix = match sound {
             Sound::Grand => 0.39,
             Sound::House => 0.16,
+            s if s.within(Sound::Nylon, Sound::Timpani) => crate::plucked::board(s),
             _ => 0.,
         };
     }

@@ -1,5 +1,15 @@
 import { test, expect } from "@playwright/test"
 import { writeFile } from "node:fs/promises"
+import {
+  addTrack,
+  session,
+  setTrack,
+  trackIds,
+  type Instrument,
+  type Note,
+  type PlayedRole,
+  type Song,
+} from "../src/music/session.ts"
 
 test("the full arrangement renders to a stereo loop with signal in each bar", async ({ page }) => {
   await page.goto("/")
@@ -348,69 +358,185 @@ test("una modifica programma solo i parametri cambiati, anche dopo un preascolto
   expect(result.opened).toBeCloseTo(0.5 * 0.969, 5)
 })
 
-test("il bounce parallelo coincide con il grafo dal vivo ed è condiviso solo per lo stesso brano", async ({
-  page,
-}) => {
-  await page.goto("/")
-  const result = await page.evaluate(async () => {
-    const { renderLoop } = await import("/src/audio/engine.ts")
-    const { createMixer } = await import("/src/audio/mixer.ts")
-    const { lapEvents, loadSynth, send } = await import("/src/audio/instruments.ts")
-    const { score } = await import("/src/music/score.ts")
-    const { loopBeats, secondsPerBeat, session, setTrack, trackIds } = await import("/src/music/session.ts")
-    const { loopVoice, prepareVocal, vocalLevel } = await import("/src/audio/vocal.ts")
-    const song = setTrack(session(true), "vocal", { enabled: true })
-    song.style = "House"
-    const step = secondsPerBeat(song)
-    const rate = 44100
-    // Half a lap of singing, so that the backing also has to come back up.
-    const samples = Float32Array.from({ length: Math.round(16 * step * rate) }, (_, i) =>
-      i < 8 * step * rate ? 0.2 * Math.sin((i * 2 * Math.PI * 215) / rate) : 0,
-    )
-    const take = { samples, sampleRate: rate, bpm: song.bpm, beats: 16 }
-    const period = loopBeats(song) * step * rate
-    const frames = Math.round(period)
-    // The whole arrangement in one context, exactly as it plays.
-    const ctx = new OfflineAudioContext(2, frames * 2 + 1000, rate)
-    const module = await loadSynth(ctx)
-    const fail = (message: string) => {
-      throw new Error(message)
-    }
-    const mixer = createMixer(ctx, module, song, fail)
-    const part = score(song)
-    for (const id of trackIds) {
-      if (!part[id].length) continue
-      const input = ctx.createGain()
-      input.connect(mixer.strip(id).input)
-      const control = id === "drums" ? ctx.createGain() : undefined
-      control?.connect(mixer.sidechain)
-      send({ input, control }, module, lapEvents(song, id, part[id], 0, 0, rate), step, period, fail)
-    }
+// Render the whole arrangement in one context, exactly as it plays, and
+// compare its second lap with the bounce. Runs in the page.
+async function bounceAgainstLive({ song, sung }: { song: Song; sung: boolean }) {
+  const { renderLoop } = await import("/src/audio/engine.ts")
+  const { createMixer } = await import("/src/audio/mixer.ts")
+  const { hasKick, lapEvents, loadSynth, send } = await import("/src/audio/instruments.ts")
+  const { score } = await import("/src/music/score.ts")
+  const { loopBeats, secondsPerBeat, setTrack, trackIds } = await import("/src/music/session.ts")
+  const { loopVoice, prepareVocal, vocalLevel } = await import("/src/audio/vocal.ts")
+  const step = secondsPerBeat(song)
+  const rate = 44100
+  const period = loopBeats(song) * step * rate
+  const frames = Math.round(period)
+  // Half a lap of singing, so that the backing also has to come back up.
+  const samples = Float32Array.from({ length: frames }, (_, i) =>
+    i < frames / 2 ? 0.2 * Math.sin((i * 2 * Math.PI * 215) / rate) : 0,
+  )
+  const take = sung ? { samples, sampleRate: rate, bpm: song.bpm, beats: loopBeats(song) } : undefined
+  const ctx = new OfflineAudioContext(2, frames * 2 + 1000, rate)
+  const module = await loadSynth(ctx)
+  const fail = (message: string) => {
+    throw new Error(message)
+  }
+  const mixer = createMixer(ctx, module, song, fail)
+  const part = score(song)
+  for (const id of trackIds(song)) {
+    if (!part[id].length) continue
+    const input = ctx.createGain()
+    input.connect(mixer.strip(id).input)
+    const control = hasKick(id, part[id]) ? ctx.createGain() : undefined
+    control?.connect(mixer.strip(id).kick!)
+    send({ input, control }, module, lapEvents(song, id, part[id], 0, 0, rate), step, period, fail)
+  }
+  if (take) {
     const voice = await prepareVocal(take, song)
     const input = ctx.createGain()
     input.gain.value = vocalLevel(song)
     loopVoice(ctx, voice.audio, song, 0, 0).connect(input).connect(mixer.strip("vocal").input)
     loopVoice(ctx, voice.key, song, 0, 0).connect(mixer.voice)
-    const live = await ctx.startRendering()
-    const first = frames + Math.floor(rate * 0.006) * 2
-    const bounce = await renderLoop({ song, take })
-    let error = 0,
-      energy = 0
-    for (let ear = 0; ear < 2; ear++) {
-      const a = live.getChannelData(ear).subarray(first, first + frames)
-      const b = bounce.getChannelData(ear)
-      for (let i = 0; i < a.length; i++) {
-        error += (a[i] - b[i]) ** 2
-        energy += a[i] ** 2
-      }
+  }
+  const live = await ctx.startRendering()
+  const first = frames + Math.floor(rate * 0.006) * 2
+  const bounce = await renderLoop({ song, take })
+  let error = 0,
+    energy = 0
+  for (let ear = 0; ear < 2; ear++) {
+    const a = live.getChannelData(ear).subarray(first, first + frames)
+    const b = bounce.getChannelData(ear)
+    for (let i = 0; i < a.length; i++) {
+      error += (a[i] - b[i]) ** 2
+      energy += a[i] ** 2
     }
-    const again = (await renderLoop({ song, take })) === bounce
-    const edited = await renderLoop({ song: setTrack(song, "bass", { volume: 0.2 }), take })
-    const changed = edited.getChannelData(0).some((x, i) => Math.abs(x - bounce.getChannelData(0)[i]) > 0.01)
-    return { length: bounce.length === frames, residual: 10 * Math.log10(error / energy), again, changed }
-  })
+  }
+  const again = (await renderLoop({ song, take })) === bounce
+  const edited = await renderLoop({ song: setTrack(song, "bass", { volume: 0.2 }), take })
+  const changed = edited.getChannelData(0).some((x, i) => Math.abs(x - bounce.getChannelData(0)[i]) > 0.01)
+  return {
+    length: bounce.length === frames,
+    level: 10 * Math.log10(energy / frames / 2),
+    residual: 10 * Math.log10(error / energy),
+    again,
+    changed,
+  }
+}
+
+test("il bounce parallelo coincide con il grafo dal vivo ed è condiviso solo per lo stesso brano", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const song: Song = { ...setTrack(session(true), "vocal", { enabled: true }), style: "House" }
+  const result = await page.evaluate(bounceAgainstLive, { song, sung: true })
   expect(result.length && result.again && result.changed).toBe(true)
   expect(result.residual).toBeLessThan(-100)
+})
+
+// A full band and its doubles, with a second kick on the same beats.
+function crowd() {
+  const line = (pitch: number, every: number) =>
+    Array.from({ length: 16 / every }, (_, i) => ({
+      at: i * every,
+      length: every * 0.8,
+      pitch: pitch + ((i * 5) % 7),
+      velocity: 0.8,
+    }))
+  let song = session(true)
+  const add = (role: PlayedRole, instrument: Instrument, notes: Note[]) =>
+    (song = addTrack(song, role, { instrument, notes }).song)
+  add(
+    "drums",
+    "tr909",
+    [0, 4, 8, 12].map((at) => ({ at, length: 0.25, pitch: 36, velocity: 0.9 })),
+  )
+  add("bass", "sub", line(29, 4))
+  for (const [i, sound] of (["strings", "brass", "aahs", "nylon", "church"] as const).entries())
+    add("harmony", sound, line(52 + i * 3, 4))
+  for (const [i, sound] of (["violin", "trumpet", "flute", "sitar", "tenor"] as const).entries())
+    add("lead", sound, line(60 + i * 2, 1))
+  for (const sound of ["marimba", "harp"] as const) add("arp", sound, line(65, 0.5))
+  add(
+    "percussion",
+    "congas",
+    [1, 3, 6, 9.5].map((at) => ({ at, length: 0.25, pitch: 63, velocity: 0.7 })),
+  )
+  add(
+    "percussion",
+    "shaker",
+    [0.5, 1.5, 2.5].map((at) => ({ at, length: 0.2, pitch: 70, velocity: 0.6 })),
+  )
+  return song
+}
+
+test("ventiquattro tracce suonano, entrano ed escono durante la riproduzione, e il bounce coincide", async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  await page.goto("/")
+  const song = crowd()
+  expect(trackIds(song).length).toBe(24)
+  const played = await page.evaluate(async (song) => {
+    const { Engine } = await import("/src/audio/engine.ts")
+    const { removeTrack, session, trackIds } = await import("/src/music/session.ts")
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const small = session(true)
+    const engine = new Engine({ song: small })
+    const errors: string[] = []
+    engine.onError = (message) => errors.push(message)
+    await engine.play()
+    const ctx = engine.context!
+    const analyser = ctx.createAnalyser()
+    engine.output!.connect(analyser)
+    const signal = new Float32Array(analyser.fftSize)
+    // The strongest sample of a stretch long enough to hold a beat.
+    async function peak() {
+      let peak = 0
+      for (let i = 0; i < 20; i++) {
+        await sleep(30)
+        analyser.getFloatTimeDomainData(signal)
+        for (const x of signal) peak = Math.max(peak, Math.abs(x))
+      }
+      return peak
+    }
+    const buses = () => Object.keys(engine["generation"]).length
+    const report = async () => ({ buses: buses(), peak: await peak(), playing: engine.playing })
+    const steps = [await report()]
+    engine.setProject({ song })
+    steps.push(await report())
+    const fewer = trackIds(song)
+      .slice(1)
+      .filter((id) => /[2-9]$/.test(id))
+      .reduce((s, id, i) => (i % 2 ? s : removeTrack(s, id)), song)
+    engine.setProject({ song: fewer })
+    const left = trackIds(fewer).length - 1
+    steps.push(await report())
+    engine.setProject({ song })
+    engine.setProject({ song: small })
+    steps.push(await report())
+    engine.pause(true)
+    await sleep(200)
+    const stopped = buses()
+    engine.dispose()
+    return { steps, left, stopped, errors }
+  }, song)
+  console.log(played)
+  expect(played.errors).toEqual([])
+  expect(played.steps.map((step) => step.buses)).toEqual([7, 23, played.left, 7])
+  for (const step of played.steps) {
+    expect(step.playing).toBe(true)
+    expect(step.peak).toBeGreaterThan(0.05)
+    expect(step.peak).toBeLessThan(1)
+  }
+  expect(played.stopped).toBe(0)
+
+  const result = await page.evaluate(bounceAgainstLive, { song, sung: false })
+  const band = await page.evaluate(bounceAgainstLive, { song: session(true), sung: false })
+  console.log(result, band)
+  expect(result.length && result.again && result.changed).toBe(true)
+  expect(result.residual).toBeLessThan(-100)
+  // Three times the players, and the same loudness within a few decibels.
+  expect(Math.abs(result.level - band.level)).toBeLessThan(4)
 })
 
 test("un bounce fallito segnala l’errore e non resta in memoria", async ({ page }) => {

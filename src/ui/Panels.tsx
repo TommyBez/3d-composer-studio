@@ -19,11 +19,12 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { targets, type CaptureTarget } from "../music/edits.ts"
-import { loopBeats, secondsPerBeat, tracks } from "../music/session.ts"
+import { loopBeats, secondsPerBeat, trackName } from "../music/session.ts"
 import type { LogEntry, Studio } from "../studio.ts"
 import { Item, Sheet, Range, useStudio, type Controls, IconButton } from "./common.tsx"
 import { TransportSheet } from "./Transport.tsx"
 import { Mixer } from "./Mixer.tsx"
+import { trackColor } from "./instruments.ts"
 
 export const Panels = memo(function Panels(props: Controls) {
   const { studio: s, active, show } = props
@@ -221,8 +222,8 @@ export function RecorderSheet({ studio: s, show }: Controls) {
           const Icon = icons[id]
           const contents = (
             <>
-              <Icon size={20} color={tracks[id].color} />
-              <b>{tracks[id].name}</b>
+              <Icon size={20} color={trackColor(id)} />
+              <b>{trackName(id)}</b>
               <small>{detail[id]}</small>
             </>
           )
@@ -234,7 +235,7 @@ export function RecorderSheet({ studio: s, show }: Controls) {
                   className="file"
                   type="file"
                   accept="audio/*"
-                  aria-label={"Import " + tracks[id].name}
+                  aria-label={"Import " + trackName(id)}
                   onChange={(e) => {
                     const file = e.target.files?.[0]
                     if (file) {
@@ -284,6 +285,13 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
         <b>{entry.text || "Voice input"}</b>
         <span>{error || changes.join(" · ") || "No changes"}</span>
       </summary>
+      {!error && changes.length > 3 && (
+        <ol>
+          {changes.map((change, i) => (
+            <li key={i}>{change}</li>
+          ))}
+        </ol>
+      )}
       {transcript && (
         <p>
           Transcription · {transcript.elapsedMs} ms · {entry.audioSeconds?.toFixed(1)} s
@@ -300,11 +308,11 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
             </p>
           )}
           <h3>Model response</h3>
-          <pre>{JSON.stringify(inference.edits, null, 2)}</pre>
+          <pre tabIndex={0}>{inference.edits.join("\n")}</pre>
           {!!entry.rejected?.length && (
             <>
               <h3>Rejected changes</h3>
-              <pre>{entry.rejected.join("\n")}</pre>
+              <pre tabIndex={0}>{entry.rejected.join("\n")}</pre>
             </>
           )}
         </>
@@ -312,7 +320,7 @@ function HistoryRow({ entry }: { entry: LogEntry }) {
       {entry.state && (
         <>
           <h3>Context sent</h3>
-          <pre>{entry.state}</pre>
+          <pre tabIndex={0}>{entry.state}</pre>
         </>
       )}
     </details>
@@ -344,9 +352,10 @@ function History({ studio: s, show }: Controls) {
 
 function Help({ studio: s, show }: Controls) {
   const hints = [
-    "A funk groove with electric piano and syncopated bass at 110 BPM",
-    "Give the chords an organ sound with a Leslie effect",
-    "Write a five-note melody that rises and then stops",
+    "Two cellos in slow counterpoint over a marimba that repeats five notes",
+    "Add a second melody: a muted trumpet that answers the first one",
+    "Dark and sparse, 84 BPM: an 808 bass, a music box and hand claps",
+    "Let the drums drop out in the last two bars while the choir swells",
   ]
   return (
     <Sheet title="Quick guide" show={show} className="guide">

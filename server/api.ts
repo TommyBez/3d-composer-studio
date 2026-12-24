@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Connect, Plugin } from "vite"
 import { listen, speechModel } from "./speech.ts"
 import { cloudCompose, GatewayError } from "./cloud.ts"
+import { limits } from "../src/music/edits.ts"
 
 function json(response: ServerResponse, status: number, value: unknown) {
   if (response.destroyed) return
@@ -11,13 +12,15 @@ function json(response: ServerResponse, status: number, value: unknown) {
 
 // 20 seconds of 16-bit mono PCM at 16 kHz.
 const audioLimit = 32000 * 20
+// A long piece takes the composer over a minute to write.
+const composeTime = 90000
 
 async function body(req: IncomingMessage, limit: number) {
   const buffers: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     total += chunk.length
-    if (total > limit) throw new RangeError("Request too large")
+    if (total > limit) throw new GatewayError(413, "The request is too large.")
     buffers.push(chunk)
   }
   return Buffer.concat(buffers)
@@ -100,7 +103,15 @@ function routes(key: string): Connect.NextHandleFunction {
       return json(res, 400, { error: "Invalid request." })
     const signal = new AbortController()
     res.on("close", () => signal.abort())
-    const timeout = setTimeout(() => signal.abort(), 25000)
+    const composing = path === "/studio-api/compose"
+    let late = false
+    const timeout = setTimeout(
+      () => {
+        late = true
+        signal.abort()
+      },
+      composing ? composeTime : 25000,
+    )
     try {
       if (path === "/studio-api/transcribe") {
         const options = new URLSearchParams(query)
@@ -126,15 +137,16 @@ function routes(key: string): Connect.NextHandleFunction {
           hangUp(id)
         }
       }
-      if (path === "/studio-api/compose") {
-        const input = JSON.parse((await body(req, 8000)).toString())
+      if (composing) {
+        const input = JSON.parse((await body(req, 256 * 1024)).toString())
         if (
           typeof input?.prompt !== "string" ||
-          input.prompt.length > 500 ||
           typeof input.state !== "string" ||
-          input.state.length > 4000
+          input.state.length > limits.state
         )
           return json(res, 400, { error: "Invalid command." })
+        if (input.prompt.length > limits.prompt)
+          return json(res, 400, { error: `Keep the request under ${limits.prompt} characters.` })
         return json(
           res,
           200,
@@ -144,6 +156,10 @@ function routes(key: string): Connect.NextHandleFunction {
       json(res, 404, { error: "Unknown request." })
     } catch (error) {
       if (error instanceof GatewayError) return json(res, error.code, { error: error.message })
+      if (late && composing)
+        return json(res, 504, {
+          error: "The composer took too long. Ask for fewer bars or instruments, then add the rest.",
+        })
       if (!signal.signal.aborted)
         console.warn("[Studio]", error instanceof Error ? error.name : "Model error")
       json(res, error instanceof RangeError ? 429 : 500, {

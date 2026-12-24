@@ -8,7 +8,7 @@ import { lightTrails, trailFragment, trailVertex } from "./trails.ts"
 import { ball, box, type Mould } from "./shapes.ts"
 import { loopBeats } from "../music/session.ts"
 import { mod } from "../music/theory.ts"
-import { drawField, type Place } from "./field.ts"
+import { drawField, hasBass, room, type Place } from "./field.ts"
 import type { Frame, Renderer } from "./view.ts"
 
 const header = "#version 300 es\nprecision highp float;\n"
@@ -124,11 +124,11 @@ export function webgl(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sof
   // extend past the last column by less than a pixel.
   let view = [1, 1]
   const trails = lightTrails()
-  const keys = batch(1200, 15)
-  const discs = batch(1250, 15)
-  const halos = batch(140, 7)
-  const distantKeys = software ? batch(1200, 15) : undefined
-  const distantDiscs = software ? batch(1250, 15) : undefined
+  const keys = batch(room, 15)
+  const discs = batch(room, 15)
+  const halos = batch(320, 7)
+  const distantKeys = software ? batch(room, 15) : undefined
+  const distantDiscs = software ? batch(room, 15) : undefined
 
   // Everything that lives on the GPU, so that it can be made again
   // when the browser restores a lost context.
@@ -295,7 +295,7 @@ export function webgl(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sof
   let angle = 0,
     cos = 1,
     sin = 0
-  const place: Place = (shape, id, x, y, distance, w, h, depth, turn, hex, shine, tilt = 0) => {
+  const place: Place = (shape, role, x, y, distance, w, h, depth, turn, hex, shine, tilt = 0) => {
     const items =
       shape === "key"
         ? distantKeys && distance > 15
@@ -316,7 +316,7 @@ export function webgl(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sof
     const r = (hex >> 16) / 255,
       g = ((hex >> 8) & 255) / 255,
       b = (hex & 255) / 255
-    const arp = id === "arp"
+    const arp = role === "arp"
     const data = items.data
     let o = items.count++ * 15
     data[o++] = x
@@ -336,8 +336,8 @@ export function webgl(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sof
     data[o++] = cosTilt * depth
     if (halos.count >= halos.capacity || distance > 22 || (shine < 0.07 && distance > 9)) return
     const hot =
-      flash * (id === "drums" ? 0.4 : id === "lead" ? 0.28 : id === "percussion" ? 0.39 : 0.49) + 0.013
-    const wide = id === "bass" || id === "lead"
+      flash * (role === "drums" ? 0.4 : role === "lead" ? 0.28 : role === "percussion" ? 0.39 : 0.49) + 0.013
+    const wide = role === "bass" || role === "lead"
     const light = halos.data
     let p = halos.count++ * 7
     light[p++] = x
@@ -379,7 +379,7 @@ export function webgl(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sof
     uniforms.beat = beat
     uniforms.pulse = pulse
     uniforms.power = power
-    uniforms.bass = performance.bass.length || frame.preview?.target === "bass" ? 1 : 0
+    uniforms.bass = hasBass(frame) ? 1 : 0
     uniforms.mic = mic
     keys.count = discs.count = halos.count = 0
     if (distantKeys && distantDiscs) distantKeys.count = distantDiscs.count = 0

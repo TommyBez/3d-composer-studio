@@ -1,12 +1,13 @@
 import { Engine, renderLoop } from "./audio/engine.ts"
 import { asWave } from "./audio/encoding.ts"
 import { encodeMidi } from "./audio/midi.ts"
-import { parseProject, projectText, saveProject } from "./music/project.ts"
+import { maxFile, parseProject, projectText, saveProject } from "./music/project.ts"
 import { exampleSong, type ExampleName } from "./music/examples.ts"
 import {
+  addTrack,
   session,
   setTrack,
-  tracks,
+  trackName,
   audible,
   trackIds,
   loopBeats,
@@ -14,12 +15,25 @@ import {
   type Project,
   type TrackId,
   type Channel,
+  type Instrument,
   type PianoPattern,
+  type PlayedRole,
   type Song,
+  type Style,
   type Note,
   type Take,
 } from "./music/session.ts"
-import { applyEdits, describe, scoreError, type Control, type CaptureTarget } from "./music/edits.ts"
+import {
+  applyEdits,
+  applyStyle,
+  changeSound,
+  describe,
+  dropTrack,
+  limits,
+  scoreError,
+  type Control,
+  type CaptureTarget,
+} from "./music/edits.ts"
 import { Recorder } from "./voice/recorder.ts"
 import {
   generate,
@@ -127,7 +141,7 @@ export class Studio {
     return isNewProject(this.project)
   }
   get hasSound() {
-    return trackIds.some((id) =>
+    return trackIds(this.song).some((id) =>
       id === "vocal" ? this.project.take && audible(this.song, id) : this.engine.performance[id].length > 0,
     )
   }
@@ -194,8 +208,30 @@ export class Studio {
       void this.recorder.begin("vocal")
       return
     }
+    // A panel may still show a track that has just been removed.
+    if (!Object.hasOwn(this.song.tracks, id)) return
     this.last = id
+    if (patch.instrument) patch = { ...changeSound(this.song, id, patch.instrument), ...patch }
     this.commit({ ...this.project, song: setTrack(this.song, id, patch) }, mergeKey)
+  }
+  addTrack(role: PlayedRole, sound?: Instrument): TrackId | undefined {
+    try {
+      const { song, id } = addTrack(this.song, role, sound && { instrument: sound })
+      this.commit({ ...this.project, song })
+      if (this.locked) return
+      this.last = id
+      return id
+    } catch (e) {
+      this.error(message(e))
+    }
+  }
+  removeTrack(id: TrackId) {
+    if (!Object.hasOwn(this.song.tracks, id)) return
+    if (this.last === id) this.last = undefined
+    this.commit({ ...this.project, song: dropTrack(this.song, id) })
+  }
+  applyStyle(style: Style) {
+    this.commit({ ...this.project, song: applyStyle(this.song, style) })
   }
   removeTake() {
     this.commit({ song: setTrack(this.song, "vocal", { enabled: false }) })
@@ -348,7 +384,10 @@ export class Studio {
         "\n" +
         (evidence(sung.notes, sung.strikes) ??
           "Microphone audio available. If just sung syllables, use hum. Ignore silence.")
-    return { text: raw.slice(0, 500) || (sung ? "[Pitched microphone phrase without words]" : ""), state }
+    return {
+      text: raw.slice(0, limits.prompt) || (sung ? "[Pitched microphone phrase without words]" : ""),
+      state,
+    }
   }
 
   private async spoken(
@@ -411,10 +450,11 @@ export class Studio {
     }
     if (labels.length) {
       this.last = result.last ?? this.last
+      if (this.last && !Object.hasOwn(result.song.tracks, this.last)) this.last = undefined
       this.commit({ ...this.project, song: result.song })
     }
     if (control) labels.push(control)
-    if (capture) labels.push("Recording · " + tracks[capture].name)
+    if (capture) labels.push("Recording · " + trackName(capture))
     if (phrase && hum) {
       const detected = phrase.notes
       const start = detected[0]?.start ?? 0
@@ -428,7 +468,7 @@ export class Studio {
         labels.push("Piano · " + plural(pattern.strokes.length, "chord"))
         this.insertPiano(pattern)
       } else if (notes.length) {
-        labels.push(tracks[hum].name + " · " + plural(notes.length, "note"))
+        labels.push(trackName(hum) + " · " + plural(notes.length, "note"))
         this.insertMelody(hum, notes)
       } else result.rejected.push("hum " + hum)
     }
@@ -436,7 +476,9 @@ export class Studio {
     if (labels.length) {
       const count = result.rejected.length
       const detail = count
-        ? (count === 1 ? "One change rejected" : count + " changes rejected") + " · See activity"
+        ? (count === 1 ? "One change rejected" : count + " changes rejected") +
+          " · " +
+          (result.problem ?? "See activity")
         : undefined
       this.notify(labels.slice(0, 4).join(" · "), detail)
     }
@@ -494,8 +536,8 @@ export class Studio {
   private insertMelody = (target: MelodyTrack, notes: Note[]) => {
     this.track(target, { enabled: true, notes, octave: 0 })
     const labels = notes.map((n) => noteName(n.pitch))
-    this.log({ text: "Singing · " + tracks[target].name, changes: labels, source: "record" })
-    this.notify(tracks[target].name + " · " + plural(notes.length, "note"), labels.slice(0, 12).join("  "))
+    this.log({ text: "Singing · " + trackName(target), changes: labels, source: "record" })
+    this.notify(trackName(target) + " · " + plural(notes.length, "note"), labels.slice(0, 12).join("  "))
     if (!this.playing) void this.play()
   }
   private insertTake = (take: Take) => {
@@ -522,7 +564,7 @@ export class Studio {
         }
         await this.recorder.insert(mono, audio.sampleRate, target)
       } else {
-        if (file.size > 20_000_000) throw new Error()
+        if (file.size > maxFile) throw new Error()
         const project = parseProject(await file.text())
         this.replaceProject(project)
         this.notify("Project opened", file.name)
