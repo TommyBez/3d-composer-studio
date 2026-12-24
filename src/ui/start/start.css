@@ -232,6 +232,10 @@
     display: none;
   }
 }
+/* Below everything that can be pressed: there is no request bar down here. */
+.app.starting .notices {
+  bottom: calc(6px + env(safe-area-inset-bottom));
+}
 /* The button of the small picture, which is nowhere to be seen here. */
 .starting .monitor .icon-button {
   display: none;

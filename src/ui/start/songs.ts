@@ -1,23 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { deleteSong, loadProject, savedSongs, type Saved } from "../../music/library.ts"
 import { projectText } from "../../music/project.ts"
-import { loopBeats, type Project, type Song } from "../../music/session.ts"
-import { keyName, plural } from "../../music/theory.ts"
+import { loopBeats, type Song } from "../../music/session.ts"
+import { plural } from "../../music/theory.ts"
+import { kindOf, titleOf } from "../../music/title.ts"
 import type { Studio } from "../../studio.ts"
 import { useApp, useStore, type Workspace } from "../workspace.ts"
-
-export function keyOf({ progression }: Song) {
-  const key = keyName(progression[0])
-  return key.endsWith("m") ? key.slice(0, -1) + " minor" : key + " major"
-}
-
-// "House in A minor": what a song is, whatever its name.
-export const kindOf = (song: Song) =>
-  song.style === "Free" ? keyOf(song) : song.style + " in " + keyOf(song)
-
-// A song without a name is called after its style and key.
-export const titleOf = ({ name, song }: Pick<Project, "name" | "song">) =>
-  name ?? (song.style === "Free" ? "Song in " : "") + kindOf(song)
 
 const time = (song: Song) => {
   const seconds = Math.round((loopBeats(song) * 60) / song.bpm)

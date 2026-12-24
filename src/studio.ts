@@ -62,6 +62,7 @@ import { pianoPattern } from "./voice/rhythm.ts"
 import { quantize, type MelodyTrack } from "./voice/melody.ts"
 import { analysePhrase, evidence, type Articulation } from "./voice/analysis.ts"
 import { noteName, plural } from "./music/theory.ts"
+import { titleOf } from "./music/title.ts"
 import type { Picture } from "./scene/picture.ts"
 
 export type LogEntry = {
@@ -76,7 +77,8 @@ export type LogEntry = {
   error?: string
   audioSeconds?: number
 }
-type Notice = { message: string; error?: boolean; detail?: string }
+type Action = { label: string; run: () => void }
+type Notice = { message: string; error?: boolean; detail?: string; action?: Action }
 export type Download = "wav" | "stems" | "video" | "midi" | "project"
 export type ExportSettings = { delivery?: Delivery; depth?: Depth; picture?: Picture }
 
@@ -123,6 +125,7 @@ function unsaved(error: unknown) {
 }
 
 const stepped = (redo: boolean) => (redo ? "Change restored" : "Change undone")
+const kept = "Your last song is saved"
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "The operation failed."
@@ -151,6 +154,8 @@ export class Studio {
   history: LogEntry[] = []
   previous: Project[] = []
   future: Project[] = []
+  // The steps of the other songs that have been open in this page.
+  private steps = new Map<string, Pick<Studio, "previous" | "future">>()
   projection = false
   // The track in front of the user, which "it" means in a request.
   selected?: TrackId
@@ -238,15 +243,15 @@ export class Studio {
     }
   }
 
-  notify = (message: string, detail?: string, error = false) => {
+  notify = (message: string, detail?: string, error = false, action?: Action) => {
     clearTimeout(this.hide)
-    this.notice = { message, detail, error }
+    this.notice = { message, detail, error, action }
     this.hide = window.setTimeout(
       () => {
         this.notice = undefined
         this.changed()
       },
-      error ? 5800 : 2900,
+      action ? 8000 : error ? 5800 : 2900,
     )
     this.changed()
   }
@@ -475,25 +480,48 @@ export class Studio {
     this.update(target)
     this.notify(stepped(redo))
   }
-  // Whatever was still under way was about the song that goes away.
-  private replaceProject(project: Project) {
+  // Whatever was still under way was about the song that goes away, and so are
+  // its steps, which wait for it to come back. Returns the way back to a song
+  // that is kept among the others.
+  private replaceProject(project: Project): Action | undefined {
+    const { project: left, isNew, previous, future } = this
     this.abortCommands()
     this.recorder.reset()
     this.history = []
     this.engine.pause(true)
     this.selected = undefined
-    this.commit(identified(project), undefined, [])
+    this.lastEdit = undefined
+    this.notice = undefined
+    const next = identified(project)
+    this.steps.set(left.id!, { previous, future })
+    Object.assign(this, this.steps.get(next.id!) ?? { previous: [], future: [] })
+    onPage.set(next, tracksOnPage(next))
+    this.update(next)
+    if (isNew || left === this.untouched) return
+    return { label: "Back to " + titleOf(left), run: () => void this.open(left.id!) }
   }
   // Another song takes the place of the open one, which stays among the others.
   newSession = () => {
-    this.replaceProject({ song: session() })
+    const back = this.replaceProject({ song: session() })
     this.untouched = this.project
+    return back
+  }
+  newSong = () => {
+    const back = this.newSession()
+    if (back) this.notify("New song", kept, false, back)
   }
   example = (name: ExampleName = "Disco") => {
-    this.replaceProject({ song: exampleSong(name), name })
+    const back = this.replaceProject({ song: exampleSong(name), name })
     this.untouched = this.project
-    this.notify(name + " · " + this.song.bpm + " BPM", this.song.progression.join(" · "))
+    const { bpm, progression } = this.song
+    this.notify(name + " · " + bpm + " BPM", back ? kept : progression.join(" · "), false, back)
     void this.play()
+  }
+  // The empty song gets its first music: nothing comes before it.
+  begin(song: Song) {
+    this.commit({ ...this.project, song })
+    this.previous = []
+    this.changed()
   }
   open = async (id: string) => {
     if (id === this.project.id) return

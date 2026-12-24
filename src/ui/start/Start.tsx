@@ -2,13 +2,14 @@ import { memo, useRef, type CSSProperties, type ReactNode } from "react"
 import { ArrowRight, AudioLines, FolderOpen } from "lucide-react"
 import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
+import { titleOf } from "../../music/title.ts"
 import { Button } from "../controls.tsx"
 import { bandNames } from "../instruments.ts"
 import { CommandBar } from "../shell/CommandBar.tsx"
 import { useApp, useLayout, useStore } from "../workspace.ts"
 import { bands, examples, requests } from "./beginnings.ts"
 import { singlePress } from "./press.ts"
-import { ago, describe, openSong, titleOf, useSongs } from "./songs.ts"
+import { ago, describe, openSong, useSongs } from "./songs.ts"
 import { Tile } from "./Tile.tsx"
 import "./start.css"
 
@@ -68,7 +69,7 @@ function Shelf({ title, more, children }: { title: string; more?: ReactNode; chi
 function Styles() {
   const { studio: s, ui } = useApp()
   function begin({ style, bpm, progression, join }: (typeof bands)[number]) {
-    s.commit({ ...s.project, song: join(s.song) })
+    s.begin(join(s.song))
     s.notify(style + " · " + bpm + " BPM", progression.join(" · "))
     void s.play()
   }

@@ -3,7 +3,7 @@ import { CircleAlert, CircleStop, LoaderCircle, Mic, X } from "lucide-react"
 import { trackName, type TrackId } from "../../music/session.ts"
 import type { Download } from "../../studio.ts"
 import { trackColor } from "../instruments.ts"
-import { IconButton } from "../controls.tsx"
+import { Button, IconButton } from "../controls.tsx"
 import { useFrames, write } from "../frames.ts"
 import { useApp, useStore } from "../workspace.ts"
 import { MicLevel } from "./MicLevel.tsx"
@@ -49,7 +49,18 @@ export const Notices = memo(function Notices() {
           <MicLevel count={8} />
         </button>
       )}
-      {!target && notice && (!projection || notice.error) && (
+      {!target && notice?.action && (
+        <div className="notice">
+          <span role="status">
+            {notice.message}
+            {notice.detail && <small>{notice.detail}</small>}
+          </span>
+          <Button onClick={notice.action.run}>
+            <span className="cut">{notice.action.label}</span>
+          </Button>
+        </div>
+      )}
+      {!target && notice && !notice.action && (!projection || notice.error) && (
         <button
           className={"notice" + (notice.error ? " problem" : "")}
           aria-label={notice.message + ". Open activity"}

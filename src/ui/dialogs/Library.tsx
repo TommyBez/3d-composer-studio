@@ -12,6 +12,7 @@ import { Download, FilePlus2, FolderOpen, Trash2 } from "lucide-react"
 import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
 import { audible, instruments, trackIds } from "../../music/session.ts"
+import { kindOf, titleOf } from "../../music/title.ts"
 import { useKeys } from "../browser/keys.ts"
 import { plain } from "../browser/plain.ts"
 import { SearchField } from "../browser/SearchField.tsx"
@@ -19,18 +20,7 @@ import { Button, Dialog, IconButton } from "../controls.tsx"
 import { examples } from "../start/beginnings.ts"
 import { singlePress } from "../start/press.ts"
 import { Sketch } from "../start/Sketch.tsx"
-import {
-  ago,
-  describe,
-  kindOf,
-  openSong,
-  putAside,
-  putBack,
-  saveCopy,
-  throwAway,
-  titleOf,
-  useSongs,
-} from "../start/songs.ts"
+import { ago, describe, openSong, putAside, putBack, saveCopy, throwAway, useSongs } from "../start/songs.ts"
 import { Tile } from "../start/Tile.tsx"
 import { useApp, useStore } from "../workspace.ts"
 import "./library.css"
@@ -218,7 +208,7 @@ export default function Library() {
             onClick={(e) => {
               singlePress(e)
               ui.set({ begun: false })
-              s.newSession()
+              s.newSong()
               ui.close()
             }}
           >

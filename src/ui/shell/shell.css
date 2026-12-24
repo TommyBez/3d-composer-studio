@@ -542,6 +542,16 @@
   font-size: 12px;
   font-weight: 520;
 }
+/* A long name on the button gives way to the words beside it. */
+.notice:has(.button) > span {
+  flex: none;
+}
+.notice .button {
+  min-width: 0;
+  max-width: 280px;
+  margin-right: -8px;
+  background: var(--pressed);
+}
 .notice.progress b {
   display: inline-block;
   min-width: 5ch;
