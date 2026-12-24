@@ -1,0 +1,456 @@
+.mixer {
+  --strip: 94px;
+  --cap: 14px;
+  display: flex;
+  flex: 1;
+  min-height: 134px;
+  container: desk / size;
+}
+.console {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+
+/* A channel */
+.strip {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  width: var(--strip);
+  padding: 11px 7px 7px;
+  border-right: 1px solid var(--line);
+}
+.strip::before {
+  position: absolute;
+  top: 0;
+  right: 7px;
+  left: 7px;
+  height: 3px;
+  border-radius: 0 0 2px 2px;
+  background: var(--accent);
+  content: "";
+}
+.strip.selected {
+  --ground: var(--raised);
+  background: var(--raised);
+}
+.strip.selected::before {
+  right: 0;
+  left: 0;
+  border-radius: 0;
+}
+/* Asleep, but still easy to read and to wake. */
+.strip.asleep {
+  --text: var(--text-3);
+  --text-2: #6d6c77;
+}
+.strip > header {
+  position: relative;
+  display: flex;
+  flex: none;
+  height: 31px;
+}
+.strip-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  text-align: left;
+}
+.strip-name b,
+.master-strip > header b {
+  display: flex;
+  gap: 0.3em;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 17px;
+}
+.strip-name small,
+.master-strip > header small {
+  display: block;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 14px;
+}
+.strip .strip-menu.track-menu {
+  top: -3px;
+  right: -4px;
+  display: inline-grid;
+  background: var(--surface);
+}
+.strip.selected .strip-menu.track-menu {
+  background: var(--raised);
+}
+.strip .strip-menu:disabled {
+  opacity: 0;
+}
+.strip > header:hover .strip-menu:enabled,
+.strip-menu:focus-visible,
+.strip-menu[aria-expanded="true"] {
+  opacity: 1;
+}
+.strip .knob {
+  min-width: 0;
+}
+.strip-knobs {
+  display: grid;
+  flex: none;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+.strip-tone {
+  display: grid;
+  flex: none;
+  gap: 8px;
+}
+.tone-curve {
+  width: 100%;
+  height: 30px;
+  border-radius: var(--radius-s);
+  background: var(--void);
+}
+.tone-curve .line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.tone-curve .area {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+/* Nothing is set: a line at rest, not one more empty box. */
+.tone-curve.flat {
+  background: none;
+}
+.tone-curve.flat .line {
+  stroke: var(--edge);
+}
+
+/* What there is room for. */
+@container desk (max-height: 235px) {
+  .strip-knobs {
+    display: none;
+  }
+}
+@container desk (max-height: 199px) {
+  .strip > header {
+    height: 17px;
+  }
+  .master-strip > header small,
+  .master-readings small,
+  .strip-name small,
+  .strip-side .under,
+  .scale i:nth-child(2) {
+    display: none;
+  }
+}
+@container desk (min-height: 500px) {
+  .tone-curve {
+    height: 48px;
+  }
+}
+
+.meter-bank {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+}
+
+/* Place, volume and level */
+.strip-level {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  column-gap: 1px;
+  min-height: 0;
+}
+.strip-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+}
+.strip-side .knob {
+  margin-bottom: 2px;
+}
+.strip-side .lamp {
+  width: 24px;
+  height: 19px;
+}
+.strip.asleep .lamp[aria-pressed="true"] {
+  color: var(--on-accent);
+}
+.strip-level > footer,
+.master-level > footer {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  padding-top: 5px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.strip-level > footer button {
+  color: var(--text-3);
+}
+.strip-level > footer button:hover {
+  color: var(--text);
+}
+
+.fader {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px 12px;
+  justify-content: space-between;
+  min-height: 0;
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* The travel of the cap: its middle goes from one end to the other. */
+.rail,
+.scale,
+.groove {
+  position: relative;
+  margin: calc(var(--cap) / 2) 0;
+  min-height: 0;
+}
+.rail::before {
+  position: absolute;
+  top: calc(var(--cap) / -2 + 2px);
+  bottom: calc(var(--cap) / -2 + 2px);
+  left: 50%;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--void);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  content: "";
+  translate: -50% 0;
+}
+.cap {
+  position: absolute;
+  right: 1px;
+  bottom: calc(var(--at) * 100% - var(--cap) / 2);
+  left: 1px;
+  height: var(--cap);
+  border-radius: 3px;
+  background: var(--text);
+  transition: background var(--quick);
+}
+.cap::before {
+  position: absolute;
+  top: calc(50% - 1px);
+  right: 4px;
+  left: 4px;
+  height: 2px;
+  background: var(--surface);
+  content: "";
+}
+.fader:hover .cap,
+.fader.held .cap {
+  background: #fff;
+}
+.fader.disabled .cap {
+  background: var(--text-3);
+}
+.fader:has(:focus-visible) .cap {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.scale {
+  color: var(--text-3);
+  font-size: 9px;
+}
+.scale i {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--at) * 100% - 5px);
+  font-style: normal;
+  line-height: 10px;
+}
+/* The marks are on the rail, where the cap meets them. */
+.rail u {
+  position: absolute;
+  bottom: calc(var(--at) * 100%);
+  left: 50%;
+  width: 14px;
+  height: 1px;
+  background: var(--edge);
+  translate: -50% 0;
+}
+/* What a meter moves in. */
+.groove {
+  width: 10px;
+  height: calc(100% - var(--cap));
+  margin-left: 3px;
+  background: linear-gradient(to right, var(--control) 5px, transparent 5px 7px, var(--control) 7px);
+}
+.groove.stereo {
+  width: 17px;
+  background: linear-gradient(
+    to right,
+    var(--control) 5px,
+    transparent 5px 7px,
+    var(--control) 7px 12px,
+    transparent 12px 14px,
+    var(--control) 14px
+  );
+}
+
+.strip-add {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: var(--strip);
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition:
+    background var(--quick),
+    color var(--quick);
+}
+.strip-add:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text);
+}
+.mixer-empty {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 5px;
+  padding: 12px 20px;
+  text-align: center;
+}
+.mixer-empty h2 {
+  font-size: 15px;
+}
+.mixer-empty p {
+  color: var(--text-2);
+}
+.mixer-empty .button {
+  margin-top: 10px;
+}
+
+/* The end of the console */
+.master-strip {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  width: 152px;
+  padding: 11px 12px 7px;
+  border-left: 1px solid var(--edge);
+}
+.master-strip > header button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  color: var(--text);
+  text-align: left;
+}
+.master-strip > header svg {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: center;
+  color: var(--text-3);
+  transition: translate var(--quick);
+}
+.master-strip > header button:hover svg {
+  color: var(--text);
+  translate: 2px 0;
+}
+.master-body {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-height: 0;
+}
+.master-level {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: 44px auto;
+  min-height: 0;
+}
+.master-readings {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+.master-readings dd {
+  line-height: 1.25;
+}
+.master-readings b {
+  display: block;
+  font-size: 15px;
+}
+.master-readings small {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.awaken {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+/* Fingers */
+@media (pointer: coarse) {
+  .mixer {
+    --strip: 118px;
+    --cap: 22px;
+  }
+  .strip-level {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+  }
+  .fader {
+    grid-template-columns: 38px 12px;
+  }
+  .master-strip {
+    width: 168px;
+  }
+  .master-level {
+    grid-template-columns: 50px auto;
+  }
+  .strip-side {
+    gap: 6px;
+  }
+  .strip-side .lamp {
+    width: 34px;
+    height: 34px;
+  }
+  .awaken {
+    height: 34px;
+  }
+  .strip-menu:enabled {
+    opacity: 1;
+  }
+  .strip-level > footer button {
+    min-width: 34px;
+    text-align: right;
+  }
+}
+
+/* Beside a phone's worth of strips, the master keeps only what one moves. */
+@container desk (max-width: 560px) {
+  .master-strip {
+    width: 88px;
+    padding-inline: 7px;
+  }
+  .master-strip > header small,
+  .master-readings {
+    display: none;
+  }
+}
