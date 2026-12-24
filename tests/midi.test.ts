@@ -168,13 +168,13 @@ test("tiene il tempo prevalente e riporta i tempi estremi al passo dello studio"
   assert.equal(fast.bars, 4)
 })
 
-test("di un file lungo restano le prime 32 battute e al massimo 32 tracce", () => {
+test("di un file lungo restano le prime 128 battute e al massimo 32 tracce", () => {
   const tracks = Array.from({ length: 40 }, (_, i) =>
-    trackOf([[0, [0xc0, i]], ...Array.from({ length: 200 }, (_, n) => note(n, 0.5, 60 + (i % 12))).flat()]),
+    trackOf([[0, [0xc0, i]], ...Array.from({ length: 600 }, (_, n) => note(n, 0.5, 60 + (i % 12))).flat()]),
   )
   const { song, bars, parts, left } = readMidi(file(tracks))
-  assert.equal(bars, 50)
-  assert.equal(song.progression.length, 32)
+  assert.equal(bars, 150)
+  assert.equal(song.progression.length, 128)
   assert.equal(parts, 40)
   assert.equal(trackIds(song).length, 32)
   assert.equal(heard(song).length + left, 40)

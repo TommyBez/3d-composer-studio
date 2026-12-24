@@ -173,7 +173,7 @@ test("il validatore blocca istruzioni malformate e limita l’estensione della p
     "notes lead 1:55:1:4",
     "notes lead 64:12:8",
     "bpm NaN",
-    "chords" + " C".repeat(33),
+    "chords" + " C".repeat(129),
     "figure arp ................",
     "tempo 400",
     "on drums extra",

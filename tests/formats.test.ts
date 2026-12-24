@@ -51,7 +51,7 @@ test("nessun progetto incompatibile può raggiungere il sequenziatore", () => {
       },
     },
     { ...json, vocal: { base64: "not a take", sampleRate: 16000, bpm: 90, beats: 8 } },
-    ...[[-1], [32], [1.5], [2, 1], [1, 1], ["1"], [null], "1", 3].map((rests) => ({
+    ...[[-1], [maxBars], [1.5], [2, 1], [1, 1], ["1"], [null], "1", 3].map((rests) => ({
       ...json,
       song: {
         ...json.song,
@@ -94,7 +94,8 @@ test("le pause passano per il file e per il MIDI, e i progetti di prima si apron
 test("ripetere una battuta non crea mai un file che poi non si riapre", () => {
   const note = (at: number) => ({ at, length: 1, pitch: 60, velocity: 0.8 })
   const long = { ...session(), progression: Array(maxBars).fill("C") as string[] }
-  const written = setTrack(long, "lead", { enabled: true, notes: [0, 100, 127].map(note), rests: [31] })
+  const end = maxBars * 4 - 1
+  const written = setTrack(long, "lead", { enabled: true, notes: [0, 100, end].map(note), rests: [31] })
   // It keeps what comes after its end, for when it is long again.
   const shorter = changeChords(written, ["C", "F"])
   assert.deepEqual(
@@ -105,7 +106,7 @@ test("ripetere una battuta non crea mai un file che poi non si riapre", () => {
   assert.deepEqual(parseProject(projectText({ song: longer })).song.tracks.lead.notes, [0, 4, 104].map(note))
   // A part with no more room says so.
   const full = setTrack(long, "lead", { notes: Array.from({ length: maxNotes }, (_, i) => note(i % 8)) })
-  assert.throws(() => repeatBar(changeChords(full, ["C", "F"]), 1), /up to 4096 notes/)
+  assert.throws(() => repeatBar(changeChords(full, ["C", "F"]), 1), new RegExp(`up to ${maxNotes} notes`))
 })
 
 test("il cambio di timbro e il salvataggio conservano le note e le curve del canto", () => {

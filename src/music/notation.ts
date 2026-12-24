@@ -8,7 +8,7 @@ import type { Instrument, Note, PianoPattern } from "./session.ts"
 //   5=1      bar 5 equals 1     5-8=1-2  bars 5 to 8 repeat bars 1 and 2
 // Without bar numbers a phrase repeats up to the end of the loop.
 
-export const maxNotes = 4096
+export const maxNotes = 8192
 export const maxStrokes = 1024
 const round = (n: number) => Math.round(n * 1000) / 1000
 const decimal = (text: string) => (/^\d{1,3}(?:\.\d+)?$/.test(text) ? round(Number(text)) : NaN)

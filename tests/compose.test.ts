@@ -7,7 +7,7 @@ import { isResting, restBars } from "../src/music/bars.ts"
 import { entry, kitHits, synthSounds } from "../src/music/catalog.ts"
 import { applyEdits, applyStyle, describe, limits, playBand, scoreError } from "../src/music/edits.ts"
 import { exampleSong } from "../src/music/examples.ts"
-import { drumLanes, lanesOf } from "../src/music/notation.ts"
+import { drumLanes, lanesOf, maxNotes } from "../src/music/notation.ts"
 import { maxFile, parseProject, projectText } from "../src/music/project.ts"
 import { arrangeTrack, score } from "../src/music/score.ts"
 import {
@@ -834,13 +834,13 @@ test("gli esempi delle istruzioni sono esatti e le istruzioni nominano ogni suon
 })
 
 test("limiti di una risposta e del numero di note", () => {
-  const events = Array.from({ length: 512 }, (_, i) => `${(i % 32) / 2}:${40 + (i % 60)}:1`)
+  const events = Array.from({ length: maxNotes / 16 }, (_, i) => `${(i % 32) / 2}:${40 + (i % 60)}:1`)
   const line = "notes lead 1| " + events.join(" ")
   assert.ok(line.length <= limits.edit)
-  const song = play([bars(8), line, "add lead 2-8=1"])
-  assert.equal(song.tracks.lead.notes!.length, 4096)
+  const song = play([bars(16), line, "add lead 2-16=1"])
+  assert.equal(song.tracks.lead.notes!.length, maxNotes)
   const over = applyEdits(song, ["add lead 0:60:1"])
-  assert.match(scoreError(over)!, /up to 4096 notes/)
+  assert.match(scoreError(over)!, new RegExp(`up to ${maxNotes} notes`))
   assert.equal(over.song, song)
   assert.equal(applyEdits(session(), [line + " ".repeat(6000)]).accepted.length, 0)
   assert.equal(applyEdits(session(), Array(161).fill("bpm 90")).rejected.length, 1)

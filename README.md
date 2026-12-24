@@ -84,9 +84,9 @@ One audio engine written in Rust plays, mixes and finishes the song, live and in
 
 Mix, stems and video can repeat without a seam or have an ending, for as many laps as you like. The studio saves your songs in the browser (IndexedDB) as you work. Export a project to keep a copy elsewhere.
 
-**To bring something in**, drop a file anywhere on the window. A project opens as it was. A MIDI file becomes a song, up to 32 bars of it: its tracks take the closest instruments, and its chords are read from the markers or from the notes, so that you can add automatic parts around them. A WAV or an MP3 becomes the voice.
+**To bring something in**, drop a file anywhere on the window. A project opens as it was. A MIDI file becomes a song, up to 128 bars of it: its tracks take the closest instruments, and its chords are read from the markers or from the notes, so that you can add automatic parts around them. A WAV or an MP3 becomes the voice.
 
-The current music format covers 1 to 32 bars in 4/4, one chord per bar and 55–200 BPM. The stage uses WebGL 2 and has a 2D fallback view. Video encoding requires WebCodecs with H.264/AAC or VP9/Opus.
+The current music format covers 1 to 128 bars in 4/4, one chord per bar and 55–200 BPM. The stage uses WebGL 2 and has a 2D fallback view. Video encoding requires WebCodecs with H.264/AAC or VP9/Opus.
 
 ## Keyboard
 

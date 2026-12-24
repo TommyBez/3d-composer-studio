@@ -29,7 +29,7 @@ export function prepareVocal(take: Take, song: Song, rate = take.sampleRate): Pr
     rate === take.sampleRate
       ? renderTake(take, song)
       : prepareVocal(take, song).then((voice) => resample(voice, rate))
-  // A take of thirty-two bars weighs fifty megabytes in each version.
+  // Four minutes of voice weigh a hundred megabytes in each version.
   const kept = take.beats > 32 ? 2 : 4
   if (voices.size >= kept) voices.delete(voices.keys().next().value!)
   voices.set(key, voice)

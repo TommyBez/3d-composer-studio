@@ -91,7 +91,9 @@ export function keyboardVoicings(
   let voicing = known.get(key)
   if (!voicing) {
     if (known.size >= 64) known.clear()
-    known.set(key, (voicing = search(chords.map((c) => candidates(c, center, open, bass)))))
+    const hands = new Map<string, Hand[]>()
+    for (const c of chords) if (!hands.has(c.name)) hands.set(c.name, candidates(c, center, open, bass))
+    known.set(key, (voicing = search(chords.map((c) => hands.get(c.name)!))))
   }
   return voicing
 }
@@ -164,30 +166,49 @@ export function voicings(
 
 // Choose the whole sequence of inversions including the seam of the loop.
 // Judging pairs greedily can leave a jarring leap from bar four back to one.
-function search(hands: Hand[][]) {
+function search(bars: Hand[][]) {
+  // A song returns to the same few changes of chord: each is weighed once.
+  const weighed = new Map<Hand[], Map<Hand[], number[][]>>()
+  function moves(from: Hand[], to: Hand[]) {
+    const known = weighed.get(from) ?? new Map<Hand[], number[][]>()
+    weighed.set(from, known)
+    let costs = known.get(to)
+    if (!costs) known.set(to, (costs = to.map((hand) => from.map((last) => travel(last, hand)))))
+    return costs
+  }
+  const [first, last] = [bars[0], bars.at(-1)!]
   let best = Infinity,
     answer: number[][] = []
-  for (const start of hands[0]) {
-    let paths = [{ cost: start.cost, path: [start] }]
-    for (const bar of hands.slice(1)) {
-      paths = bar.map((hand) => {
-        let winner = paths[0],
+  for (const [s, start] of first.entries()) {
+    let costs = first.map((hand) => (hand === start ? start.cost : Infinity))
+    // The best hand before each one, bar by bar.
+    const before = bars.slice(1).map((bar, i) => {
+      const steps = moves(bars[i], bar)
+      const winners: number[] = []
+      costs = bar.map((hand, to) => {
+        let winner = 0,
           lowest = Infinity
-        for (const candidate of paths) {
-          const cost = candidate.cost + travel(candidate.path.at(-1)!, hand)
+        for (let from = 0; from < costs.length; from++) {
+          const cost = costs[from] + steps[to][from]
           if (cost < lowest) {
             lowest = cost
-            winner = candidate
+            winner = from
           }
         }
-        return { cost: lowest + hand.cost, path: [...winner.path, hand] }
+        winners.push(winner)
+        return lowest + hand.cost
       })
-    }
-    for (const { path, cost } of paths) {
-      const total = cost + travel(path.at(-1)!, start)
-      if (total < best) {
-        best = total
-        answer = path.map((hand) => hand.pitches)
+      return winners
+    })
+    const home = moves(last, first)[s]
+    for (const [end, cost] of costs.entries()) {
+      if (cost + home[end] >= best) continue
+      best = cost + home[end]
+      let at = end
+      answer = bars.map(() => [])
+      for (let bar = bars.length - 1; bar >= 0; bar--) {
+        answer[bar] = bars[bar][at].pitches
+        if (bar) at = before[bar - 1][at]
       }
     }
   }

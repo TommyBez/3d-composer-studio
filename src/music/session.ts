@@ -157,7 +157,7 @@ export type Take = { samples: Float32Array; sampleRate: number; bpm: number; bea
 // The identifier belongs to this browser: files do not have one.
 export type Project = { song: Song; take?: Take; name?: string; id?: string }
 
-export const maxBars = 32
+export const maxBars = 128
 export const swingsOf = (s: Song) => s.swings ?? styleInfo[s.style].swings
 export const feelOf = (s: Song) => s.feel ?? styleInfo[s.style].feel
 export const duckOf = (s: Song) => s.duck ?? styleInfo[s.style].duck

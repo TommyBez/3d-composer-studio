@@ -23,8 +23,8 @@ import { maxNotes, maxStrokes } from "./notation.ts"
 import { parseChord } from "./theory.ts"
 
 const maxBeats = 4 * maxBars
-// The longest loop at the slowest tempo is over two minutes of voice.
-export const maxFile = 80_000_000
+// The longest song at the slowest tempo is over nine minutes of voice.
+export const maxFile = 150_000_000
 
 const pct = z.number().check(z.minimum(0), z.maximum(1))
 const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))

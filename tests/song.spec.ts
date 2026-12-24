@@ -6,6 +6,7 @@ import { parseProject, validateSong, validateTake } from "../src/music/project.t
 import { barOf, wholePart } from "../src/music/score.ts"
 import {
   addTrack,
+  maxBars,
   roleOf,
   session,
   setTrack,
@@ -217,15 +218,15 @@ test("gli accordi si scrivono uno per battuta e un errore si spiega sul posto", 
         new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
       )
     },
-    "| Dm7 | G7 % Nope | " + "Cmaj7 ".repeat(40),
+    "| Dm7 | G7 % Nope | " + "Cmaj7 ".repeat(140),
   )
-  await expect(panel.getByLabel(/^Chord of bar/)).toHaveCount(32)
+  await expect(panel.getByLabel(/^Chord of bar/)).toHaveCount(maxBars)
   await expect(panel.getByRole("alert")).toContainText("Nope")
-  await expect(panel.getByText("13 chords left out")).toBeVisible()
+  await expect(panel.getByText("17 chords left out")).toBeVisible()
   await expect(panel.getByLabel("Add a bar")).toHaveCount(0)
   const long = (await song()).progression
   expect(long.slice(0, 6)).toEqual(["Am7", "Dm7", "G7", "G7", "F#m7b5", "Cmaj7"])
-  expect(long).toHaveLength(32)
+  expect(long).toHaveLength(maxBars)
   await panel.getByRole("button", { name: "Undo" }).click()
   await expect.poll(() => sheet(page)).toBe("Am7 D7 G6 G6 F#m7b5 B7")
   await expect(panel.getByText("chords left out")).toHaveCount(0)
@@ -260,11 +261,11 @@ test("le idee della tonalità, le battute ripetute e tolte, e un'altra tonalità
     "aria-pressed",
     "true",
   )
-  await panel.getByRole("button", { name: /^Repeat all/ }).click()
-  await panel.getByRole("button", { name: /^Repeat all/ }).click()
+  for (let bars = 8; bars < maxBars; bars *= 2)
+    await panel.getByRole("button", { name: /^Repeat all/ }).click()
   await expect(panel.getByRole("button", { name: /^Repeat all/ })).toBeDisabled()
   await expect(panel.getByRole("button", { name: "Repeat", exact: true })).toBeDisabled()
-  expect((await song()).progression).toHaveLength(32)
+  expect((await song()).progression).toHaveLength(maxBars)
   expect(errors).toEqual([])
 })
 
@@ -310,7 +311,7 @@ test("la canzone ripetuta per intero suona due volte uguale, anche con ritmi e v
   expect(levels(validateTake(playTwice({ song, take: sung(4) }).take!))).toEqual([1, 2, 3])
   const own = sung(3)
   expect(playTwice({ song, take: own }).take).toBe(own)
-  expect(() => playTwice({ song: { ...song, progression: Array(17).fill("C") } })).toThrow("up to 32 bars")
+  expect(() => playTwice({ song: { ...song, progression: Array(65).fill("C") } })).toThrow("up to 128 bars")
 })
 
 test("la finestra segue la canzone che cambia, come se si aprisse in quel momento", async ({ page }) => {
