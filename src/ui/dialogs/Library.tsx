@@ -9,6 +9,7 @@ import {
   type CSSProperties,
 } from "react"
 import { Download, FilePlus2, FolderOpen, Trash2 } from "lucide-react"
+import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
 import { audible, instruments, trackIds } from "../../music/session.ts"
 import { useKeys } from "../browser/keys.ts"
@@ -16,6 +17,7 @@ import { plain } from "../browser/plain.ts"
 import { SearchField } from "../browser/SearchField.tsx"
 import { Button, Dialog, IconButton } from "../controls.tsx"
 import { examples } from "../start/beginnings.ts"
+import { singlePress } from "../start/press.ts"
 import { Sketch } from "../start/Sketch.tsx"
 import {
   ago,
@@ -80,7 +82,6 @@ export default function Library() {
   // As high as it was with the most songs: nothing moves while they are deleted.
   const [most, setMost] = useState(0)
   if (songs && songs.length > most) setMost(songs.length)
-  const rows = songs ? Math.min(most, many) : many
   const nothing = text
     ? ["No song matches.", "Try a style, a key or an instrument."]
     : failed
@@ -215,7 +216,8 @@ export default function Library() {
           </Button>
           <Button
             icon={FilePlus2}
-            onClick={() => {
+            onClick={(e) => {
+              singlePress(e)
               ui.set({ begun: false })
               s.newSession()
               ui.close()
@@ -226,7 +228,11 @@ export default function Library() {
         </>
       }
     >
-      <div className="library-page" style={{ "--rows": rows } as CSSProperties} onPointerDown={touch}>
+      <div
+        className="library-page"
+        style={{ "--rows": songs ? most : many } as CSSProperties}
+        onPointerDown={touch}
+      >
         {searching && (
           <div className="library-search">
             <SearchField
@@ -284,7 +290,7 @@ export default function Library() {
         className="unseen"
         tabIndex={-1}
         aria-label="Open a song file"
-        accept=".composer,.helium,.json"
+        accept={openable}
         onChange={(e) => {
           const chosen = e.target.files?.[0]
           if (!chosen) return
@@ -317,7 +323,10 @@ const Row = memo(function Row({
         data-id={saved.id}
         data-tip={title.length > 48 ? title : undefined}
         aria-current={current || undefined}
-        onClick={() => show(saved.id)}
+        onClick={(e) => {
+          singlePress(e)
+          show(saved.id)
+        }}
       >
         <Sketch song={saved.song} />
         <span>

@@ -1,11 +1,13 @@
 import { memo, useRef, type CSSProperties, type ReactNode } from "react"
 import { ArrowRight, AudioLines, FolderOpen } from "lucide-react"
+import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
 import { Button } from "../controls.tsx"
 import { bandNames } from "../instruments.ts"
 import { CommandBar } from "../shell/CommandBar.tsx"
 import { useApp, useLayout, useStore } from "../workspace.ts"
 import { bands, examples, requests } from "./beginnings.ts"
+import { singlePress } from "./press.ts"
 import { ago, describe, keyOf, openSong, titleOf, useSongs } from "./songs.ts"
 import { Tile } from "./Tile.tsx"
 import "./start.css"
@@ -155,7 +157,14 @@ function Others() {
       <Button kind="plain" icon={FolderOpen} onClick={() => file.current?.click()}>
         Open a file
       </Button>
-      <Button kind="plain" className="start-empty" onClick={() => ui.set({ begun: true })}>
+      <Button
+        kind="plain"
+        className="start-empty"
+        onClick={(e) => {
+          singlePress(e)
+          ui.set({ begun: true })
+        }}
+      >
         Empty studio
         <ArrowRight size={15} />
       </Button>
@@ -165,7 +174,7 @@ function Others() {
         className="unseen"
         tabIndex={-1}
         aria-label="Open a song file"
-        accept=".composer,.helium,.json"
+        accept={openable}
         onChange={(e) => {
           const chosen = e.target.files?.[0]
           e.target.value = ""

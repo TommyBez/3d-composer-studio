@@ -18,12 +18,13 @@
 /* In the line of the title, over the sounds. */
 .browser-search {
   position: absolute;
-  top: 10px;
+  top: 0;
   right: 52px;
   left: 212px;
   display: flex;
   align-items: center;
   gap: 6px;
+  height: 52px;
 }
 .browser-side {
   display: flex;
@@ -283,6 +284,17 @@
   .dialog.browser {
     --keys: 76px;
   }
+  .browser footer {
+    gap: 8px;
+    padding: 0 16px;
+  }
+  .browser footer .browser-reach,
+  .browser-plays .caption {
+    display: none;
+  }
+}
+/* Too narrow for two columns: the families become a line over the sounds. */
+@media (max-width: 559px) {
   .browser-page {
     grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
   }
@@ -291,6 +303,7 @@
   }
   .browser-search {
     position: static;
+    height: auto;
     padding: 0 16px;
   }
   .browser-side {
@@ -320,14 +333,6 @@
   }
   .browser-list {
     padding: 2px 6px 10px;
-  }
-  .browser footer {
-    gap: 8px;
-    padding: 0 16px;
-  }
-  .browser footer .browser-reach,
-  .browser-plays .caption {
-    display: none;
   }
 }
 /* Fingers need more room than a pointer. */

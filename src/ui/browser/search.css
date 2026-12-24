@@ -13,12 +13,13 @@
 .search-field .field {
   width: 100%;
   padding: 0 34px;
+  text-overflow: ellipsis;
 }
 .search-field .icon-button {
   position: absolute;
   right: 3px;
 }
-@media (max-width: 759px) {
+@media (max-width: 759px), (pointer: coarse) {
   .search-field .field {
     height: 40px;
     /* Anything smaller makes a phone zoom in on the field. */

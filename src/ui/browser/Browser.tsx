@@ -25,6 +25,7 @@ import {
 import { clamp, plural } from "../../music/theory.ts"
 import { Button, Dialog, IconButton, Select } from "../controls.tsx"
 import { canPlay, trackColor, usualRole } from "../instruments.ts"
+import { singlePress } from "../start/press.ts"
 import { useApp, useLayout, useStore } from "../workspace.ts"
 import { useKeys } from "./keys.ts"
 import { Preview } from "./preview.ts"
@@ -209,7 +210,10 @@ export default function Browser() {
             keys="Enter"
             tip={replace ? undefined : "Shift adds it and stays here"}
             disabled={!at || (!replace && !hasRoom(song, at.role))}
-            onClick={(e) => choose(at!, e.shiftKey)}
+            onClick={(e) => {
+              singlePress(e)
+              choose(at!, e.shiftKey)
+            }}
           >
             {replace ? "Replace" : "Add"}
           </Button>

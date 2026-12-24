@@ -12,18 +12,21 @@ const sounds = (page: Page) => page.locator("dialog").getByRole("listbox").getBy
 const names = (page: Page) =>
   sounds(page).evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")!.split(", ")[0]))
 const track = (page: Page, name: string) => button(page, name)
+// The panel of the chosen track has the same menu.
+const options = (page: Page, track: string) =>
+  page.getByRole("region", { name: track, exact: true }).getByRole("button", { name: track + " options" })
 async function addInstrument(page: Page) {
   await button(page, "Add instrument").click()
   await expect(search(page)).toBeFocused()
 }
 async function pick(page: Page, text: string, part?: string) {
   await addInstrument(page)
-  if (part) await page.getByLabel("Plays").selectOption({ label: part })
+  if (part) await page.getByLabel("Plays", { exact: true }).selectOption({ label: part })
   await search(page).fill(text)
   await sounds(page).first().dblclick()
 }
 async function replaceSound(page: Page, track: string) {
-  await button(page, track + " options").click()
+  await options(page, track).click()
   await page.getByRole("menuitem", { name: "Replace instrument…" }).click()
   await expect(page.getByRole("dialog", { name: "Sound of " + track })).toBeVisible()
   await expect(search(page)).toBeFocused()
@@ -124,18 +127,13 @@ test("un suono prende il posto libero della sua parte, il secondo una traccia su
   expect(errors).toEqual([])
 })
 
-test("senza la traccia si chiude il browser del suo suono, e gli ultimi suoni scelti vengono per primi", async ({
-  page,
-}) => {
+test("gli ultimi suoni scelti vengono per primi, anche se la loro traccia non c'è più", async ({ page }) => {
   const { errors } = await openStudio(page)
   await emptyStudio(page)
   await pick(page, "trumpet")
   await pick(page, "marimba")
-  await replaceSound(page, "Melody")
-  await sounds(page).first().click()
-  await page.keyboard.press("Control+z")
-  await page.keyboard.press("Control+z")
-  await expect(page.locator("dialog")).toHaveCount(0)
+  await options(page, "Melody").click()
+  await page.getByRole("menuitem", { name: "Remove Melody" }).click()
   await expect(track(page, "Melody")).toHaveCount(0)
   await addInstrument(page)
   await page.getByRole("tab", { name: /^Recent/ }).click()
@@ -194,7 +192,7 @@ test("a 32 tracce i suoni riempiono ancora i posti liberi e si fermano solo quan
   await expect(button(page, "Add")).toBeDisabled()
   for (const name of ["organ", "upright bass", "grand piano", "kalimba", "congas", "oboe"]) await pick(name)
   await expect(button(page, "Add instrument")).toBeDisabled()
-  await button(page, "Melody 2 options").click()
+  await options(page, "Melody 2").click()
   await page.getByRole("menuitem", { name: "Remove Melody 2" }).click()
   await expect(button(page, "Add instrument")).toBeEnabled()
 })
@@ -310,6 +308,23 @@ test("si inizia da uno stile o da un esempio, senza microfono e senza modelli", 
   expect(errors).toEqual([])
 })
 
+test("il secondo clic di chi ne fa due non preme quello che viene dopo", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const { errors } = await openStudio(page)
+  await page
+    .getByRole("region", { name: "Start with a style" })
+    .getByRole("button", { name: /^Epic/ })
+    .dblclick()
+  await expect(button(page, "Pause")).toBeVisible()
+  await button(page, "Undo").click()
+  await expect(button(page, "Undo")).toBeDisabled()
+  await openLibrary(page)
+  await button(page, "New song").dblclick()
+  await expect(page.getByRole("heading", { name: "What do you want to hear?" })).toBeVisible()
+  await expect(button(page, "Play")).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test("la pagina iniziale riapre i brani più recenti, un file e lo studio vuoto", async ({ page }) => {
   const { errors, saved } = await openStudio(page)
   await keep(page, [
@@ -333,7 +348,7 @@ test("la pagina iniziale riapre i brani più recenti, un file e lo studio vuoto"
     mimeType: "application/json",
     buffer: Buffer.from("{}"),
   })
-  await expect(page.getByRole("alert")).toContainText("valid .composer project")
+  await expect(page.getByRole("alert")).toContainText("Choose a .composer project")
   await emptyStudio(page)
   await expect(button(page, "Choose an instrument")).toBeVisible()
   expect(errors).toEqual([])

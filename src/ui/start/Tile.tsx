@@ -1,4 +1,5 @@
 import type { Song } from "../../music/session.ts"
+import { singlePress } from "./press.ts"
 import { Sketch } from "./Sketch.tsx"
 import "./tile.css"
 
@@ -19,7 +20,15 @@ export const Tile = ({
   play: () => void
 }) => (
   <li>
-    <button type="button" className="song-tile" data-tip={tip} onClick={play}>
+    <button
+      type="button"
+      className="song-tile"
+      data-tip={tip}
+      onClick={(e) => {
+        singlePress(e)
+        play()
+      }}
+    >
       <Sketch song={song} groove={groove} />
       <b className="cut">{title}</b>
       <small className="cut">{detail}</small>

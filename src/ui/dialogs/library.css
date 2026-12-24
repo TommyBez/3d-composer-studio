@@ -16,10 +16,11 @@
 /* On the line of the title, above the names. */
 .library-search {
   position: absolute;
-  top: 10px;
+  top: 0;
   right: 52px;
   left: 186px;
   display: flex;
+  height: 52px;
 }
 
 /* The examples follow the songs, and stay in view when these need to scroll. */
@@ -156,12 +157,13 @@
     box-shadow: none;
   }
 }
-@media (max-width: 759px) {
+@media (max-width: 559px) {
   .library .dialog-page > header {
     padding-left: 16px;
   }
   .library-search {
     position: static;
+    height: auto;
     padding: 0 16px 8px;
   }
   .library-songs {
