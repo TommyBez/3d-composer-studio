@@ -150,6 +150,11 @@ export function weigh(notes: Note[], selected: Selection, factor: number): Edit 
   if (Math.abs(factor - 1) < near) return unchanged(notes, selected)
   return changed(notes, selected, (n) => ({ ...n, velocity: clamp(n.velocity * factor, softest, 1) }))
 }
+// Louder or softer, all by the same amount.
+export function raise(notes: Note[], selected: Selection, by: number): Edit {
+  if (Math.abs(by) < near) return unchanged(notes, selected)
+  return changed(notes, selected, (n) => ({ ...n, velocity: clamp(n.velocity + by, softest, 1) }))
+}
 // The small differences between the strokes of a hand.
 export function humanize(notes: Note[], selected: Selection, random = Math.random): Edit {
   return changed(notes, selected, (n) => ({

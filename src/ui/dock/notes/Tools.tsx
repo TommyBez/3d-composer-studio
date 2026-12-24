@@ -19,7 +19,16 @@ import {
   ZoomOut,
 } from "lucide-react"
 import { instruments, isPitched, roleOf, trackName, type TrackId } from "../../../music/session.ts"
-import { Button, IconButton, Menu, MenuItem, Popover, Segmented, Select } from "../../controls.tsx"
+import {
+  Button,
+  IconButton,
+  Menu,
+  MenuItem,
+  NumberField,
+  Popover,
+  Segmented,
+  Select,
+} from "../../controls.tsx"
 import { trackColor } from "../../instruments.ts"
 import { useApp, useStore } from "../../workspace.ts"
 import { DockTools } from "../DockTools.tsx"
@@ -73,7 +82,7 @@ export const Tools = memo(function Tools({
       locked: s.locked,
     }
   })
-  const { tool, grid, allPieces, some, any, loose, clip } = useStore(editor, (editor) => ({
+  const { tool, grid, allPieces, some, any, loose, clip, level } = useStore(editor, (editor) => ({
     tool: editor.tool,
     grid: editor.grid,
     allPieces: editor.allPieces,
@@ -81,6 +90,7 @@ export const Tools = memo(function Tools({
     any: editor.notes.length > 0,
     loose: editor.canQuantize,
     clip: !!editor.clip,
+    level: editor.selected.size ? Math.round(editor.level) : 0,
   }))
   const pitched = isPitched(id)
   const kit = roleOf(id) === "drums"
@@ -228,6 +238,19 @@ export const Tools = memo(function Tools({
             )
           }}
         </Popover>
+        {some && (
+          <span className="notes-velocity" data-tip="How hard the selected notes are played">
+            <span className="caption">Velocity</span>
+            <NumberField
+              label="Velocity"
+              value={level}
+              min={1}
+              max={127}
+              disabled={locked}
+              change={editor.setLevel}
+            />
+          </span>
+        )}
         <span className="notes-state">
           <span>
             {written ? "Written by hand" : figure ? "Follows the chords" : "Follows chords and style"}

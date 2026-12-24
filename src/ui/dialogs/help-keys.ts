@@ -72,6 +72,7 @@ export const noteKeys: Shortcuts[] = [
       ["Add to the selection", "⇧ click"],
       ["Copy", apple ? "⌥ drag" : "⌘ drag"],
       ["Ignore the grid", apple ? "⌘ drag" : "⌥ drag"],
+      ["Velocity in fine steps", "⇧ drag a stem"],
       ["Zoom", "⌘ wheel"],
       ["Taller rows", "⌥ wheel"],
     ],

@@ -99,6 +99,26 @@
 .notes-grid select {
   padding-left: 27px;
 }
+.notes-velocity {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+.notes-velocity .number-field {
+  height: var(--tool);
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  line-height: var(--tool);
+}
+.notes-velocity input {
+  text-align: left;
+}
+@media (pointer: fine) {
+  .notes-velocity input {
+    font-size: 12px;
+  }
+}
 /* The words that do not fit next to the button go to a second line, which is
    out of sight. The empty first item is what they need to be sent there. */
 .notes-state {
@@ -128,6 +148,9 @@
 }
 .notes-state:has(.button) {
   min-width: 108px;
+}
+.notes-velocity + .notes-state {
+  min-width: 0;
 }
 .notes-zoom {
   display: flex;
@@ -476,6 +499,17 @@
 @container notes-tools (width < 480px) {
   .notes-state {
     display: none;
+  }
+}
+@container notes-tools (width < 400px) {
+  .notes-track {
+    min-width: 62px;
+  }
+  .notes-velocity .caption {
+    display: none;
+  }
+  .notes-velocity .number-field {
+    padding: 0 3px;
   }
 }
 @container notes-tools (width < 370px) {

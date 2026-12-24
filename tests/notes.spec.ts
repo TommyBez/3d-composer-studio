@@ -638,6 +638,23 @@ test("Nella corsia si disegna un crescendo e un accordo si muove insieme", async
   await undo(page)
   await undo(page)
   expect(await notes()).toEqual(start)
+  // Con Maiusc tre pixel sono un gradino, e il numero delle note scelte si può scrivere.
+  const loudness = async () => (await notes())!.map((n) => Math.round(n.velocity * 127))
+  await page.mouse.move(await x(3), level(0.8))
+  await page.keyboard.down("Shift")
+  await page.mouse.down()
+  await page.mouse.move((await x(3)) + 12, level(0.8) - 15, { steps: 5 })
+  await page.mouse.up()
+  await page.keyboard.up("Shift")
+  expect(await loudness()).toEqual([64, 64, 64, 53, 107])
+  await roll.focus()
+  await page.keyboard.press("Control+a")
+  const field = page.getByRole("spinbutton", { name: "Velocity" })
+  await expect(field).toHaveValue("70")
+  await field.fill("80")
+  await field.press("Enter")
+  await field.press("ArrowDown")
+  await expect.poll(loudness).toEqual([72, 72, 72, 62, 116])
 })
 
 test("Mentre si registra le note si guardano e basta", async ({ page }) => {

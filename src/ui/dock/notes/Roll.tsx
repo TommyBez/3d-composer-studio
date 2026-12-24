@@ -28,12 +28,15 @@ import { Tools } from "./Tools.tsx"
 const closest = 2400
 const coarse = matchMedia("(pointer: coarse)")
 
+// The velocities take a fifth of the page, or nothing when it is very low.
+const laneOf = (height: number, finger: boolean) =>
+  height < 188 ? 0 : clamp(Math.round(height / 5), finger ? 60 : 48, 120)
 // So high that the part fits the page, as long as its notes can still be taken.
 function usualRow({ notes }: Editor, height: number, finger: boolean) {
   if (finger) return 26
   const pitches = notes.map((n) => n.pitch)
   const span = notes.length ? Math.max(...pitches) - Math.min(...pitches) : 12
-  return clamp(Math.floor((height - 48) / (span + 4)), 11, 15)
+  return clamp(Math.floor((height - laneOf(height, finger)) / (span + 4)), 11, 15)
 }
 
 // The notes of a track as a drawing that one edits: a canvas for what is many,
@@ -69,7 +72,7 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
   const names = list.join()
   const rows = useMemo(() => list, [names])
   const [size, setSize] = useState({ width: 0, height: 0, row: 12 })
-  const usual = size.height >= 188 ? (finger ? 60 : 48) : 0
+  const usual = laneOf(size.height, finger)
   const row = pitched
     ? set.row || size.row
     : clamp(Math.floor((size.height - usual) / rows.length), finger ? 36 : 18, finger ? 60 : 56)

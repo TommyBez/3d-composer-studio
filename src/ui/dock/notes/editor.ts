@@ -17,6 +17,7 @@ import {
   move,
   paste,
   quantize,
+  raise,
   remove,
   rowOf,
   soundingLength,
@@ -206,6 +207,16 @@ export class Editor {
     this.change(edit, by > 0 ? "One octave up" : "One octave down", "octave-" + this.id)
   }
   humanize = () => this.change(humanize(this.part, this.group), "Velocities humanized")
+  // From 1 to 127, as everybody counts them. Of several notes it is the average.
+  get level() {
+    let sum = 0
+    for (const { velocity } of this.selected) sum += velocity
+    return (sum / this.selected.size) * 127
+  }
+  setLevel = (level: number) => {
+    const edit = raise(this.part, this.selected, (level - this.level) / 127)
+    if (this.apply(edit, "velocity-" + this.id)) this.velocity = level / 127
+  }
   selectAll = () => {
     this.select(this.notes)
     this.say(this.notes.length ? plural(this.notes.length, "note") + " selected" : "No notes")

@@ -64,7 +64,8 @@ export function press(page: Page, e: Press<HTMLElement>) {
   page.over()
   if (editor.refuse()) return
 
-  if (point.y >= view.height) return rubbing ? undefined : run(page, e, () => weighing(page, point))
+  if (point.y >= view.height)
+    return rubbing ? undefined : run(page, e, () => weighing(page, point, e.shiftKey))
   if (rubbing) return run(page, e, () => erasing(page, point))
 
   const more = adds(e)
@@ -428,13 +429,21 @@ function erasing(page: Page, from: Point): Gesture {
 
 // In the lane the pencil sets the velocity at its height, and goes on over the
 // stems beside it to draw a crescendo. A selection keeps its proportions, and
-// with the tool that selects only what was taken moves.
-function weighing(page: Page, from: Point): Gesture {
+// with the tool that selects only what was taken moves. With Shift only what was
+// taken moves, a step every three pixels.
+function weighing(page: Page, from: Point, fine: boolean): Gesture {
   const { editor, look, view } = page
   const grabbed = page.stem(from)
   const { part, notes } = editor
   const key = step()
   const heightOf = ({ y }: Point) => velocityAt(view, look.lane, y)
+  let last = from
+  // How far from the pointer the velocity is.
+  let apart = grabbed ? grabbed.velocity - heightOf(from) : 0
+  const levelAt = (point: Point) => clamp(heightOf(point) + apart, softest, 1)
+  const slowly = (point: Point) => {
+    apart = levelAt(last) + (last.y - point.y) / 3 / 127 - heightOf(point)
+  }
   const finish = (note?: Note, velocity?: number) => {
     if (!note || velocity === undefined) return
     editor.velocity = velocity
@@ -453,8 +462,10 @@ function weighing(page: Page, from: Point): Gesture {
     return {
       cursor: "level",
       flat: true,
-      move(point) {
-        level = clamp(grabbed.velocity + heightOf(point) - heightOf(from), softest, 1)
+      move(point, { shiftKey }) {
+        if (shiftKey) slowly(point)
+        last = point
+        level = levelAt(point)
         page.show(level)
         editor.apply(weigh(part, chosen, level / grabbed.velocity), key)
       },
@@ -473,28 +484,29 @@ function weighing(page: Page, from: Point): Gesture {
     })
     editor.apply({ notes: next, selected }, key)
   }
-  // Close to the head of a stem the first press does not make it jump.
-  const offset = grabbed && Math.abs(grabbed.velocity - heightOf(from)) * look.lane < 7
-  const apart = offset ? grabbed.velocity - heightOf(from) : 0
+  // Far from the head of a stem the first press makes it jump there.
+  const jumps = grabbed && !fine && Math.abs(apart) * look.lane >= 7
+  if (jumps) apart = 0
   const placeOf = (n: Note) => n.at * view.beat - view.left + 3
-  let last = from
   let touched = grabbed
   // The stem that was taken goes up and down until the pointer leaves it.
   let held = grabbed
-  function paint(point: Point) {
+  function paint(point: Point, slow = false) {
+    if (slow) slowly(point)
     const [a, b] = [last, point]
-    if (held && Math.abs(b.x - placeOf(held)) > (page.finger ? 18 : 8)) held = undefined
+    if (held && !slow && Math.abs(b.x - placeOf(held)) > (page.finger ? 18 : 8)) held = undefined
     const seen = new Set<number>()
     for (const n of notes) {
       const x = placeOf(n)
       const under = n === held
-      if (!under && (x < Math.min(a.x, b.x) - 1 || x > Math.max(a.x, b.x) + 1)) continue
+      const passed = x >= Math.min(a.x, b.x) - 1 && x <= Math.max(a.x, b.x) + 1
+      if (!under && (!passed || (held && slow))) continue
       if (grabbed && !editor.pitched && n.pitch !== grabbed.pitch) continue
       if (seen.has(n.at)) continue
       seen.add(n.at)
       const part = a.x === b.x ? 1 : clamp((x - a.x) / (b.x - a.x), 0, 1)
       const y = under ? b.y : a.y + (b.y - a.y) * part
-      const level = clamp(velocityAt(view, look.lane, y) + apart, softest, 1)
+      const level = levelAt({ ...b, y })
       const group = beside(n)
       const loudest = Math.max(...group.map((other) => other.velocity))
       for (const other of group) levels.set(other, clamp((other.velocity * level) / loudest, softest, 1))
@@ -504,11 +516,11 @@ function weighing(page: Page, from: Point): Gesture {
     last = point
     if (levels.size) write()
   }
-  if (grabbed && !apart) paint(from)
+  if (jumps) paint(from)
   return {
     cursor: "level",
     flat: true,
-    move: paint,
+    move: (point, { shiftKey }) => paint(point, shiftKey),
     end: () => finish(touched, touched && levels.get(touched)),
   }
 }
