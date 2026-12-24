@@ -669,12 +669,14 @@
 .narrow .readout {
   padding-right: 4px;
 }
+/* The playhead says where one is: the name of the style is worth more. */
 @media (max-width: 429px) {
-  .narrow .readout b {
-    font-size: 15.5px;
-  }
+  .narrow .readout,
   .narrow .display .caption {
     display: none;
+  }
+  .narrow .display {
+    padding-left: 4px;
   }
 }
 /* A phone on its side has the width for a single row, not the height for two. */
