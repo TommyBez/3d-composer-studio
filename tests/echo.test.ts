@@ -1,7 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { connectMic, intensity, musicalInput, SpeechGate, type Chunk } from "../src/voice/input.ts"
-import { blockSize, EchoCanceller } from "../src/voice/echo.ts"
+import { Cleaner, receiver } from "../src/voice/cleaning.ts"
+import { blockSize, EchoCanceller, type Heard } from "../src/voice/echo.ts"
 import { Recorder } from "../src/voice/recorder.ts"
 import type { Engine } from "../src/audio/engine.ts"
 import { drySynth } from "../scripts/dry-synth.ts"
@@ -486,6 +487,32 @@ test("senza musica il microfono passa intatto e senza ritardo", () => {
   }
 })
 
+test("le correzioni raggiungono i blocchi già consegnati anche dal worker", () => {
+  const seconds = 6
+  const played = music(seconds)
+  const echo = speakers(played, 0.09)
+  const voice = voiceAt(seconds, 1, 3, 0.4)
+  const size = blockSize(rate)
+  const direct = new EchoCanceller(rate)
+  const worker = new Cleaner(rate)
+  const expected: Heard[] = []
+  const received: Chunk[] = []
+  const receive = receiver((chunk) => received.push(chunk))
+  let corrections = 0
+  for (let k = 0; k + size <= echo.length; k += size) {
+    const mic = echo.slice(k, k + size).map((x, i) => x + voice[k + i])
+    const [left, right] = played.map((side) => side.slice(k, k + size))
+    expected.push(direct.process(mic, left, right))
+    if (expected.at(-1)!.corrected) corrections++
+    receive(structuredClone(worker.clean({ at: k / rate, samples: mic, left, right })))
+  }
+  assert.ok(corrections)
+  assert.deepEqual(
+    received.map(({ at: _, ...heard }) => heard),
+    expected,
+  )
+})
+
 test("il microfono si apre senza elaborazioni da telefonata e mai su una cuffia Bluetooth se ce n’è un altro", async () => {
   const input = (deviceId: string, label: string) =>
     ({ kind: "audioinput", deviceId, label }) as MediaDeviceInfo
@@ -561,7 +588,13 @@ test("il microfono si apre senza elaborazioni da telefonata e mai su una cuffia 
     disconnect() {},
   })
   const capture = node()
+  const asides: unknown[] = []
   Object.assign(globalThis, {
+    Worker: class {
+      postMessage(message: unknown) {
+        asides.push(message)
+      }
+    },
     AudioWorkletNode: function (_ctx: unknown, _name: string, { processorOptions }: AudioWorkletNodeOptions) {
       assert.equal(processorOptions?.size, blockSize(rate))
       return capture
@@ -587,6 +620,7 @@ test("il microfono si apre senza elaborazioni da telefonata e mai su una cuffia 
       assert.equal(audio.noiseSuppression, false)
       assert.equal(audio.autoGainControl, false)
     }
+    assert.deepEqual(asides, [{ rate, device: "mac" }])
     assert.deepEqual(stopped, ["pods"])
     assert.ok(wires.some(([to, from, into]) => to === capture && from === 0 && into === 1))
     close()

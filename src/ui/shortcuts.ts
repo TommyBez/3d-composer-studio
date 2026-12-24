@@ -1,7 +1,7 @@
 import { useEffect } from "react"
 import { useApp } from "./workspace.ts"
 
-// Where the keys write or choose something. A slider only needs the arrows.
+// Where the keys write or choose something.
 const fields =
   "textarea, select, input:not([type=range], [type=checkbox], [type=radio], [type=file]), [contenteditable]"
 export const takesLetters = (target: EventTarget | null) =>
@@ -69,6 +69,8 @@ export function useShortcuts() {
       }
       if (e.altKey || takesLetters(target)) return
       if (key === " ") return pressable(target) ? undefined : s.toggle
+      // To those who came with the keyboard it is the least of a slider.
+      if (key === "home" && !pointing && target.matches("input[type=range]")) return
       return openLayer() ? undefined : plain[key]
     }
     function pressed(e: KeyboardEvent) {

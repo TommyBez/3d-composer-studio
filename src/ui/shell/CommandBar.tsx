@@ -2,7 +2,7 @@ import { memo, useRef, useState, type FormEvent } from "react"
 import { ArrowUp, LoaderCircle, Mic, Piano, Square, X } from "lucide-react"
 import { limits } from "../../music/edits.ts"
 import { IconButton, Keys, shortcut } from "../controls.tsx"
-import { useApp, useStore } from "../workspace.ts"
+import { useApp, useLayout, useStore } from "../workspace.ts"
 import { MicLevel } from "./MicLevel.tsx"
 
 // Where one asks for music, speaking, playing or typing, from anywhere in the
@@ -17,6 +17,7 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
     working: s.working || (s.recorder.analysing ? "Finding the notes…" : ""),
     locked: s.locked,
   }))
+  const narrow = useLayout() === "narrow"
   const [text, setText] = useState("")
   const field = useRef<HTMLTextAreaElement>(null)
   function submit(e?: FormEvent) {
@@ -85,7 +86,7 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
             listening || working
               ? ""
               : hasSound
-                ? "Ask for any change, like a muted trumpet that answers the melody"
+                ? "Ask for any change" + (narrow ? "" : ", like a muted trumpet that answers the melody")
                 : "Describe any music, like two cellos over a slow marimba"
           }
         />

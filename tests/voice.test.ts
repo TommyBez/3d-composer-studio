@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { Cleaner, type Block, type Cleaned } from "../src/voice/cleaning.ts"
 import { detectNotes, quantize } from "../src/voice/melody.ts"
 import { captureWindow, prepareRecording, resampleSpeech, SpeechGate } from "../src/voice/input.ts"
 import { evidence } from "../src/voice/analysis.ts"
@@ -154,6 +155,15 @@ test("una pausa breve non invia mezza frase e una frase confermata è riconosciu
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
   })
   Object.assign(globalThis, {
+    // It removes the music, here at once and beside everything else.
+    Worker: class {
+      onmessage?: (event: { data: Cleaned }) => void
+      private cleaner!: Cleaner
+      postMessage(message: Block | { rate: number }) {
+        if ("rate" in message) this.cleaner = new Cleaner(message.rate)
+        else this.onmessage?.({ data: this.cleaner.clean(message) })
+      }
+    },
     AudioWorkletNode: function () {
       return node()
     },
