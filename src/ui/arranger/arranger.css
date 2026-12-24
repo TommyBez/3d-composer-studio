@@ -6,6 +6,8 @@
   min-width: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  /* What comes into view is not under the heads of rows and columns. */
+  scroll-padding: 63px 0 0 var(--heads);
 }
 .arranger-page {
   position: relative;
@@ -50,10 +52,16 @@
   padding: 0 12px 0 14px;
 }
 .link {
+  position: relative;
   color: var(--text-3);
   font-size: 11px;
   font-weight: 620;
   transition: color var(--quick);
+}
+.link::after {
+  position: absolute;
+  inset: -7px -8px;
+  content: "";
 }
 .link:hover {
   color: var(--text);
@@ -242,7 +250,7 @@
   grid-column: 3;
   height: 100%;
 }
-.track-menu {
+.track-head .track-menu {
   position: absolute;
   z-index: 1;
   top: 5px;
@@ -251,8 +259,8 @@
   opacity: 0;
 }
 .track-head:hover .track-menu,
-.track-menu:focus-visible,
-.track-menu[aria-expanded="true"] {
+.track-head .track-menu:focus-visible,
+.track-head .track-menu[aria-expanded="true"] {
   opacity: 1;
 }
 .track.selected .track-head {
@@ -264,8 +272,8 @@
   left: 0;
   border-radius: 0;
 }
-.track.silent .track-name {
-  opacity: 0.5;
+.track.silent .track-name b {
+  color: var(--text-3);
 }
 .track.silent .track-head::before {
   background: var(--pressed);
@@ -345,8 +353,23 @@
   width: 28px;
   height: 19px;
 }
-.narrow .track-menu {
+/* On a phone its place is next to the sound of the track. */
+.narrow .track-head .track-menu {
   display: none;
+}
+@media (hover: none) {
+  .track-head .track-menu {
+    opacity: 1;
+  }
+  .track-head {
+    padding-right: 6px;
+  }
+  .track-name {
+    padding-right: 34px;
+  }
+  .narrow .track-name {
+    padding-right: 0;
+  }
 }
 @media (pointer: coarse) {
   .track {
@@ -356,6 +379,14 @@
     padding: 10px 1px 10px 0;
   }
   .track-head .lamp {
-    height: 24px;
+    width: 36px;
+    height: 25px;
+  }
+  .narrow .track-head .lamp {
+    width: 34px;
+    height: 25px;
+  }
+  .link::after {
+    inset: -13px -12px;
   }
 }

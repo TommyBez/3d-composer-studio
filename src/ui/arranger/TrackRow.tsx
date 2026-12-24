@@ -28,7 +28,9 @@ export const TrackRow = memo(function TrackRow({ id, ...span }: RowProps) {
       {/* The name in the head selects the track for everybody else. */}
       <div
         className="lane"
-        onPointerDown={() => s.select(id)}
+        // A finger may only want to scroll: it selects when it is lifted.
+        onPointerDown={(e) => e.pointerType === "mouse" && s.select(id)}
+        onClick={() => s.select(id)}
         onDoubleClick={() => ui.set({ dock: "notes", view: "studio" })}
       >
         <Clip id={id} heard={heard} {...span} />
@@ -98,6 +100,7 @@ export function TrackMenu({ id, className = "" }: { id: TrackId; className?: str
   const name = trackName(id)
   return (
     <Popover
+      menu
       label={name + " options"}
       button={(props) => (
         <IconButton
@@ -145,7 +148,17 @@ export function TrackMenu({ id, className = "" }: { id: TrackId; className?: str
               </>
             )}
             <hr />
-            <MenuItem icon={Trash2} danger onClick={run(() => s.removeTrack(id))}>
+            <MenuItem
+              icon={Trash2}
+              danger
+              onClick={(e) => {
+                close()
+                const at = s.tracks.indexOf(id)
+                s.removeTrack(id)
+                // The keyboard goes on from the track that takes its place.
+                if (!e.detail) focusTrack(s.tracks[at] ?? s.tracks.at(-1))
+              }}
+            >
               Remove {name}
             </MenuItem>
           </Menu>
@@ -154,6 +167,13 @@ export function TrackMenu({ id, className = "" }: { id: TrackId; className?: str
     </Popover>
   )
 }
+
+const focusTrack = (id?: TrackId) =>
+  requestAnimationFrame(() => {
+    const row = document.getElementById("track-" + id)
+    const next = row?.querySelector(".track-name") ?? document.querySelector(".add-instrument")
+    ;(next as HTMLElement | null)?.focus()
+  })
 
 function Clip({ id, heard, bar, bars, width, left }: RowProps & { heard: boolean }) {
   const { studio: s } = useApp()

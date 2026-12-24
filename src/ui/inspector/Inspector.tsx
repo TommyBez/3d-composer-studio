@@ -28,6 +28,7 @@ import {
   type TrackId,
 } from "../../music/session.ts"
 import { mod } from "../../music/theory.ts"
+import { TrackMenu } from "../arranger/TrackRow.tsx"
 import { Button, IconButton, Knob, Toggle } from "../controls.tsx"
 import { soundGroups, trackColor } from "../instruments.ts"
 import { showPan } from "../levels.ts"
@@ -112,6 +113,7 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
       <header>
         <i className="dot" />
         <h2 className="cut">{name}</h2>
+        <TrackMenu id={id} />
         {!voice && (
           <IconButton
             icon={previewing ? Square : Play}

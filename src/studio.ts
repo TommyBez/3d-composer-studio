@@ -181,7 +181,6 @@ export class Studio {
     this.unwatch = watchSongs(this.follow)
     window.addEventListener("pagehide", this.pageHidden)
     window.addEventListener("beforeunload", this.leaving)
-    window.addEventListener("keydown", this.shortcuts)
     window.addEventListener("pointerdown", this.press, true)
     window.addEventListener("pointerup", this.press, true)
     window.addEventListener("pointercancel", this.press, true)
@@ -502,38 +501,6 @@ export class Studio {
     if (this.projection) void document.documentElement.requestFullscreen?.().catch(() => {})
     else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
     this.changed()
-  }
-
-  private shortcuts = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.repeat || event.isComposing) return
-    const el = event.target as HTMLElement
-    if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable) return
-    const key = event.key.toLowerCase()
-    if (event.metaKey || event.ctrlKey) {
-      if (key === "z") {
-        event.preventDefault()
-        this.undo(event.shiftKey)
-      }
-      return
-    }
-    if (event.altKey) return
-    if (key === "escape") {
-      if (this.recorder.listening || this.locked || this.recorder.opening) this.recorder.cancel()
-      else if (this.working) this.abortCommands()
-      else if (this.projection) this.toggleProjection()
-      return
-    }
-    if (key === " " && el.tagName === "BUTTON") return
-    if (key === " ") this.toggle()
-    else if (key === "m") void this.listen()
-    else if (key === "h" || key === "v") {
-      if (this.locked) this.recorder.finish()
-      else void this.recorder.begin(key === "h" ? "lead" : "vocal")
-    } else if (key === "f") this.toggleProjection()
-    else if (key === "c") this.setMetronome(!this.engine.metronome)
-    else if (key === "home" && !this.locked) this.engine.seek()
-    else return
-    event.preventDefault()
   }
 
   listen = async () => {
@@ -873,7 +840,6 @@ export class Studio {
     this.unwatch()
     window.removeEventListener("pagehide", this.pageHidden)
     window.removeEventListener("beforeunload", this.leaving)
-    window.removeEventListener("keydown", this.shortcuts)
     window.removeEventListener("pointerdown", this.press, true)
     window.removeEventListener("pointerup", this.press, true)
     window.removeEventListener("pointercancel", this.press, true)

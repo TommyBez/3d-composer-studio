@@ -16,8 +16,9 @@ import { arrangeTrack } from "../../music/score.ts"
 import { instruments, isPitched, loopBeats, trackName, type TrackId } from "../../music/session.ts"
 import { chordAt, clamp, mod, noteName } from "../../music/theory.ts"
 import { IconButton, Popover, Segmented, Select } from "../controls.tsx"
-import { useFrames } from "../frames.ts"
+import { useFrames, write } from "../frames.ts"
 import { trackColor } from "../instruments.ts"
+import { openLayer, takesLetters } from "../shortcuts.ts"
 import { useApp, useLayout, useStore, type Layout } from "../workspace.ts"
 import "./keys.css"
 
@@ -118,8 +119,7 @@ const Record = memo(function Record() {
   // The beats left before the first bar.
   useFrames(() => {
     const left = writing ? Math.ceil(-hands.now) : 0
-    const text = left > 0 ? String(Math.min(4, left)) : writing ? "Stop" : "Record"
-    if (label.current && label.current.textContent !== text) label.current.textContent = text
+    write(label.current, left > 0 ? String(Math.min(4, left)) : writing ? "Stop" : "Record")
   }, writing && playing)
   return (
     <button
@@ -388,14 +388,15 @@ function useTouch(id: TrackId) {
   }
 }
 
-const writesText = "textarea, select, input:not([type=range]):not([type=checkbox]), [contenteditable]"
-// While the bar is open the letters are notes, before any shortcut.
+const playing = new Set([...pianoKeys, ...padKeys])
+// While the bar is open the letters are notes, before any shortcut. Those that
+// an instrument with few pieces does not use do nothing at all.
 function useComputerKeys() {
   const { studio: s, ui, hands } = useApp()
   useEffect(() => {
     function down(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || ui.dialog || s.locked) return
-      if (e.target instanceof Element && e.target.matches(writesText)) return
+      if (takesLetters(e.target)) return
       const { track, base, velocity } = hands
       const pitch = track && noteUnder(e.code, s.song, track, base)
       if (pitch !== undefined) {
@@ -406,9 +407,9 @@ function useComputerKeys() {
         hands.set({ velocity: velocity + (e.code === "KeyC" ? -0.1 : 0.1) })
         s.notify("Strength " + Math.round(hands.velocity * 100) + "%")
       } else if (e.key === "Escape" && !s.recorder.listening && !s.working && !s.projection) {
-        if (document.querySelector(":popover-open")) return
+        if (openLayer()) return
         ui.set({ keys: false })
-      } else return
+      } else if (!playing.has(e.code)) return
       e.preventDefault()
       e.stopImmediatePropagation()
     }

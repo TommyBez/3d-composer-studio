@@ -42,7 +42,9 @@
   min-width: 0;
 }
 .bottom {
+  display: grid;
   grid-area: bottom;
+  gap: var(--gap);
   min-width: 0;
 }
 .arranger {
@@ -150,7 +152,8 @@
 /* Top bar */
 .topbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+  /* A long name gives way to everything else. */
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(max-content, 1fr);
   align-items: center;
   gap: 14px;
   height: 50px;
@@ -595,22 +598,55 @@
 
 /* Small screens */
 .narrow .topbar {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  height: auto;
+  grid-template: "song song end" auto "transport display display" auto / auto minmax(0, 1fr) auto;
   gap: 4px 6px;
+  height: auto;
   padding: 6px 0 2px;
 }
-.narrow .display {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  justify-content: space-between;
+.narrow .topbar-side {
+  grid-area: song;
 }
-.narrow .topbar .pair,
+.narrow .topbar-side.end {
+  grid-area: end;
+}
+.narrow .transport {
+  grid-area: transport;
+  gap: 0;
+}
+.narrow .display {
+  grid-area: display;
+  justify-content: space-between;
+  min-width: 0;
+  padding-left: 10px;
+}
+.narrow .style-button {
+  min-width: 0;
+  padding: 0 6px;
+}
+.narrow .display .select,
 .narrow .topbar .segmented,
 .narrow .topbar .master-meter {
   display: none;
 }
+.narrow .readout {
+  padding-right: 4px;
+}
+@media (max-width: 429px) {
+  .narrow .readout b {
+    font-size: 15.5px;
+  }
+  .narrow .display .caption {
+    display: none;
+  }
+}
+/* A phone on its side has the width for a single row, not the height for two. */
+@media (min-width: 700px) {
+  .narrow .topbar {
+    grid-template: "song transport display end" auto / minmax(0, 1fr) auto auto auto;
+  }
+}
 .narrow .export {
+  gap: 0;
   width: 38px;
   padding: 0;
   font-size: 0;
@@ -619,7 +655,6 @@
   max-width: none;
 }
 .narrow .bottom {
-  display: grid;
   gap: 4px;
 }
 .narrow.stage .command {

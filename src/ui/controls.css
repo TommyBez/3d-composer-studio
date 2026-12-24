@@ -101,19 +101,19 @@
   background: var(--hover);
   color: var(--text);
 }
-.lamp[aria-pressed="true"] {
-  background: var(--accent);
+.lamp[aria-pressed="true"],
+.lamp[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--lit, var(--accent));
   color: var(--on-accent);
 }
-.lamp.solo[aria-pressed="true"] {
-  background: var(--warm);
+.lamp.solo {
+  --lit: var(--warm);
 }
-.lamp.mute[aria-pressed="true"] {
-  background: #6f8cff;
+.lamp.mute {
+  --lit: #7d97ff;
 }
-.lamp.record[aria-pressed="true"] {
-  background: var(--record);
-  color: #fff;
+.lamp.record {
+  --lit: #ff6b72;
 }
 
 .toggle {
@@ -249,7 +249,7 @@ optgroup {
   align-items: center;
   gap: 1px;
   min-width: calc(var(--size) + 12px);
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -508,6 +508,9 @@ optgroup {
   opacity: 1;
   translate: 0 0;
 }
+.popover:not(:popover-open) {
+  pointer-events: none;
+}
 @starting-style {
   .popover:popover-open {
     opacity: 0;
@@ -523,16 +526,16 @@ optgroup {
       flip-inline,
       flip-block flip-inline;
   }
-  .popover.bottom-end {
+  .popover[data-side="bottom-end"] {
     position-area: bottom span-left;
   }
-  .popover.top {
+  .popover[data-side="top"] {
     position-area: top span-right;
   }
-  .popover.top-end {
+  .popover[data-side="top-end"] {
     position-area: top span-left;
   }
-  .popover.right {
+  .popover[data-side="right"] {
     margin: 0 6px;
     position-area: right span-bottom;
   }
@@ -676,6 +679,34 @@ optgroup {
     from {
       opacity: 0;
     }
+  }
+}
+
+/* Where the system chooses the colours, what is on is marked with its own. */
+@media (forced-colors: active) {
+  [aria-pressed="true"],
+  [aria-checked="true"],
+  [aria-selected="true"],
+  [aria-current] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  .tile,
+  .popover,
+  .dialog,
+  .lamp,
+  .button,
+  .toggle,
+  .segmented,
+  .field {
+    outline: 1px solid ButtonBorder;
+    outline-offset: -1px;
+  }
+  .knob,
+  .level,
+  .slider {
+    forced-color-adjust: none;
   }
 }
 

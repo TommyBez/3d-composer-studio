@@ -3,7 +3,7 @@ import { Copy, Plus, Trash2 } from "lucide-react"
 import { changeChord, chordIdeas } from "../../music/bars.ts"
 import { maxBars } from "../../music/session.ts"
 import { parseChord } from "../../music/theory.ts"
-import { Button, IconButton, Popover } from "../controls.tsx"
+import { beginsHere, Button, IconButton, Popover } from "../controls.tsx"
 import { useApp, useStore } from "../workspace.ts"
 import type { Span } from "./clip.ts"
 
@@ -77,7 +77,7 @@ function ChordEditor({ at, close }: { at: number; close: () => void }) {
       <input
         id="chord"
         className="field digits"
-        autoFocus
+        ref={beginsHere}
         spellCheck="false"
         autoComplete="off"
         maxLength={18}

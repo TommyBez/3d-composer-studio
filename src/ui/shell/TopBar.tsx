@@ -34,7 +34,7 @@ import {
   Segmented,
   Select,
 } from "../controls.tsx"
-import { useFrames } from "../frames.ts"
+import { useFrames, write } from "../frames.ts"
 import { showDb, toDb } from "../levels.ts"
 import { useApp, useStore } from "../workspace.ts"
 import { useMeters } from "./meters.ts"
@@ -67,6 +67,7 @@ function ProjectMenu() {
   return (
     <>
       <Popover
+        menu
         label="Project"
         button={(props) => (
           <button className="brand" aria-label="Project menu" data-tip="Project" {...props}>
@@ -291,10 +292,6 @@ function Display() {
       </button>
     </div>
   )
-}
-// Rewriting the same text would lay the bar out again on every frame.
-function write(element: HTMLElement | null, text: string) {
-  if (element && element.textContent !== text) element.textContent = text
 }
 
 function MasterMeter() {

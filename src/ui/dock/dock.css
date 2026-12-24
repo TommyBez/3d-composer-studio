@@ -1,6 +1,13 @@
 .dock {
   display: flex;
   flex-direction: column;
+  max-height: max(120px, 100dvh - 304px);
+}
+.with-keys .dock {
+  max-height: max(120px, 100dvh - 422px);
+}
+.narrow .dock {
+  max-height: none;
 }
 .dock > header {
   display: flex;
@@ -92,4 +99,7 @@
 }
 .dock-resize:focus-visible {
   outline: none;
+}
+.dock-resize:focus-visible::after {
+  background: var(--text);
 }

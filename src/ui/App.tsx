@@ -15,6 +15,7 @@ import { Notices } from "./shell/Notices.tsx"
 import { PaneBar } from "./shell/PaneBar.tsx"
 import { TopBar } from "./shell/TopBar.tsx"
 import { Start } from "./start/Start.tsx"
+import { takesLetters, useShortcuts } from "./shortcuts.ts"
 import { AppContext, useApp, useLayout, useStore, type DialogName, type Workspace } from "./workspace.ts"
 import "./shell/shell.css"
 
@@ -63,34 +64,14 @@ function Page() {
   }, [isNew, begun, ui])
   const starting = isNew && !begun && !locked
   const stage = view === "stage" || starting || projection
-  const quiet = useQuiet(stage && !starting && !dialog && !busy && (playing || listening || projection))
+  const idle = stage && !starting && !dialog && !busy && !keys
+  const quiet = useQuiet(idle && (playing || listening || projection))
   const hidden = stage && !starting && quiet
 
   useEffect(() => {
     if (projection || locked) ui.close()
   }, [projection, locked, ui])
-  useEffect(() => {
-    function shortcut(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.isComposing) return
-      const command = e.metaKey || e.ctrlKey
-      if (command && e.key.toLowerCase() === "k") {
-        e.preventDefault()
-        document.querySelector<HTMLElement>("#request")?.focus()
-        return
-      }
-      const target = e.target as HTMLElement
-      if (command || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName) || target.isContentEditable)
-        return
-      if (e.key === "?") ui.open("help")
-      else if (e.key.toLowerCase() === "k") ui.set({ keys: !ui.keys })
-      else if (e.key === "Escape" && !ui.dialog && ui.view === "stage" && !s.projection && !s.locked)
-        ui.set({ view: "studio" })
-      else return
-      e.preventDefault()
-    }
-    window.addEventListener("keydown", shortcut)
-    return () => window.removeEventListener("keydown", shortcut)
-  }, [s, ui])
+  useShortcuts()
 
   const Shown = dialog && dialogs[dialog]
   return (
@@ -102,6 +83,7 @@ function Page() {
         hidden && "clean",
         projection && "projection",
         locked && "armed",
+        keys && !locked && !starting && "with-keys",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -179,6 +161,10 @@ const pane = (name: string, content: ReactNode) => (
   </Boundary>
 )
 
+// Somebody who looks for a word leaves the keyboard alone for longer than that.
+const writing = () =>
+  takesLetters(document.activeElement) || !!document.querySelector<HTMLTextAreaElement>("#request")?.value
+
 // True once nobody has touched the page for a while.
 function useQuiet(watching: boolean) {
   const [quiet, setQuiet] = useState(false)
@@ -186,7 +172,7 @@ function useQuiet(watching: boolean) {
   const wake = useCallback(() => {
     setQuiet(false)
     clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setQuiet(true), 3200)
+    timer.current = window.setTimeout(() => (writing() ? wake() : setQuiet(true)), 3200)
   }, [])
   useEffect(() => {
     if (!watching) return

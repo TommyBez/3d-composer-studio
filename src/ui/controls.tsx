@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -166,11 +167,23 @@ export function Select({
   label,
   className = "",
   children,
+  onChange,
   ...props
 }: SelectHTMLAttributes<HTMLSelectElement> & { label: string }) {
+  const keyboard = useRef(false)
   return (
     <span className={"select " + className}>
-      <select aria-label={label} {...props}>
+      <select
+        aria-label={label}
+        {...props}
+        onPointerDown={() => (keyboard.current = false)}
+        onKeyDown={() => (keyboard.current = true)}
+        onChange={(e) => {
+          onChange?.(e)
+          // The next letter is a shortcut again, not another choice.
+          if (!keyboard.current) e.currentTarget.blur()
+        }}
+      >
         {children}
       </select>
       <ChevronDown size={13} aria-hidden="true" />
@@ -247,14 +260,24 @@ export function Knob({
   function press(e: PointerEvent) {
     if (disabled || e.button) return
     e.currentTarget.querySelector("input")?.focus({ preventScroll: true })
+    // A finger that goes up or down scrolls the page: it turns a knob sideways.
+    const finger = e.pointerType !== "mouse"
     let from = latest.current
-    let lastY = 0
-    setTurning(true)
+    let last = 0
+    let turned = !finger
+    setTurning(!finger)
     drag(e, {
       // Each step adds to the last, so that Shift slows down what follows.
-      move(_, dy, { shiftKey }) {
-        from = clamp(from + ((lastY - dy) * (max - min) * (shiftKey ? 0.2 : 1)) / 150, min, max)
-        lastY = dy
+      move(dx, dy, { shiftKey }) {
+        const way = finger ? dx : -dy
+        if (!turned) {
+          if (Math.abs(way) < 6) return
+          turned = true
+          last = way
+          setTurning(true)
+        }
+        from = clamp(from + ((way - last) * (max - min) * (shiftKey ? 0.2 : 1)) / 150, min, max)
+        last = way
         set(from)
       },
       end: () => setTurning(false),
@@ -265,6 +288,8 @@ export function Knob({
       className={"knob " + className + (turning ? " turning" : "") + (disabled ? " disabled" : "")}
       style={{ "--size": size + "px" } as CSSProperties}
       onPointerDown={press}
+      // The press would move the focus from the input to the page.
+      onMouseDown={(e) => e.preventDefault()}
       onDoubleClick={reset}
       onClick={(e) => e.preventDefault()}
     >
@@ -341,19 +366,23 @@ export function NumberField({
   className?: string
   disabled?: boolean
 }) {
-  const [text, setText] = useState(String(value))
-  const typing = useRef(false)
-  useEffect(() => {
-    if (!typing.current) setText(String(value))
-  }, [value])
+  // What is being typed, until it is confirmed.
+  const [text, setText] = useState<string>()
+  const latest = useRef(value)
+  useLayoutEffect(() => {
+    latest.current = value
+  })
   const set = (n: number) => {
-    const next = Number.isFinite(n) ? clamp(Math.round(n), min, max) : value
-    setText(String(next))
-    if (next !== value) change(next)
+    const next = clamp(Math.round(n), min, max)
+    if (next === latest.current) return
+    latest.current = next
+    change(next)
   }
   return (
     <label
       className={"number-field " + className}
+      // It would select nothing and send the next digits after the old ones.
+      onClick={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         const input = e.currentTarget.querySelector("input")!
         if (disabled || e.button || document.activeElement === input) return
@@ -384,24 +413,23 @@ export function NumberField({
         autoComplete="off"
         className="digits"
         disabled={disabled}
-        value={text}
+        value={text ?? value}
         size={Math.max(2, String(max).length)}
-        onFocus={() => (typing.current = true)}
         onBlur={() => {
-          typing.current = false
-          set(text.trim() ? +text : value)
+          if (text) set(+text)
+          setText(undefined)
         }}
         onChange={(e) => setText(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
         onKeyDown={(e) => {
           const step = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[e.key]
           if (step) {
             e.preventDefault()
-            set(value + step)
+            set((text ? +text : value) + step)
+            setText(undefined)
           } else if (e.key === "Enter") e.currentTarget.blur()
           else if (e.key === "Escape") {
             e.stopPropagation()
-            setText(String(value))
-            typing.current = false
+            setText(undefined)
             requestAnimationFrame(() => (document.activeElement as HTMLElement | null)?.blur())
           }
         }}
@@ -453,29 +481,44 @@ export function LevelMeter({
 const Anchor = (name: string) => ({ anchorName: name }) as CSSProperties
 const Anchored = (name: string) => ({ positionAnchor: name }) as CSSProperties
 
+// Where the keyboard goes when the panel or window around it opens. It is a ref:
+// the browser looks for the attribute, which React leaves out.
+export const beginsHere = (element: Element | null) => element?.setAttribute("autofocus", "")
+
 // A panel next to the button that opens it. Escape, or a press elsewhere,
-// closes it; `children` exists only while it is open.
+// closes it. `children` exists only while it is open and until it has faded: if
+// it left sooner, the focus would have no way back to the button.
 export function Popover({
   button,
   label,
   children,
   side = "bottom",
+  menu,
   className = "",
 }: {
   button: (props: {
     popoverTarget: string
     style: CSSProperties
     "aria-expanded": boolean
-    "aria-haspopup": "dialog"
+    "aria-haspopup": "dialog" | "menu"
   }) => ReactNode
   label: string
   children: ReactNode | ((close: () => void) => ReactNode)
   side?: "bottom" | "bottom-end" | "top" | "top-end" | "right"
+  // Whether all it contains is a Menu.
+  menu?: boolean
   className?: string
 }) {
   const id = "p" + useId().replace(/[^\w]/g, "")
   const panel = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  // Counts the openings: each one begins afresh. Zero has nothing inside.
+  const [turn, setTurn] = useState(0)
+  useEffect(() => {
+    if (open || !turn) return
+    const timer = setTimeout(() => setTurn(0), 200)
+    return () => clearTimeout(timer)
+  }, [open, turn])
   const close = () => panel.current?.hidePopover()
   return (
     <>
@@ -483,19 +526,27 @@ export function Popover({
         popoverTarget: id,
         style: Anchor("--" + id),
         "aria-expanded": open,
-        "aria-haspopup": "dialog",
+        "aria-haspopup": menu ? "menu" : "dialog",
       })}
       <div
         ref={panel}
         id={id}
         popover="auto"
-        role="dialog"
-        aria-label={label}
-        className={"popover " + side + " " + className}
+        role={menu ? undefined : "dialog"}
+        aria-label={menu ? undefined : label}
+        className={"popover " + className}
+        data-side={side}
         style={Anchored("--" + id)}
-        onBeforeToggle={(e) => setOpen(e.newState === "open")}
+        onBeforeToggle={(e) => {
+          if (e.newState !== "open") return
+          setOpen(true)
+          setTurn((turn) => turn + 1)
+        }}
+        onToggle={(e) => setOpen(e.newState === "open")}
       >
-        {open && (typeof children === "function" ? children(close) : children)}
+        {!!turn && (
+          <Fragment key={turn}>{typeof children === "function" ? children(close) : children}</Fragment>
+        )}
       </div>
     </>
   )
@@ -503,10 +554,10 @@ export function Popover({
 
 export function Menu({ children, label }: { children: ReactNode; label: string }) {
   const element = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    element.current?.querySelector<HTMLElement>("[role^=menuitem]:not(:disabled)")?.focus()
-  }, [])
+  useLayoutEffect(() => beginsHere(element.current!.querySelector("[role^=menuitem]:not(:disabled)")), [])
   function walk(e: KeyboardEvent) {
+    // The focus goes back to the button, and on from there.
+    if (e.key === "Tab") element.current!.closest<HTMLElement>("[popover]")?.hidePopover()
     const items = [...element.current!.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)")]
     const at = items.indexOf(document.activeElement as HTMLElement)
     const next = {
@@ -575,14 +626,19 @@ export function Dialog({
 }) {
   const element = useRef<HTMLDialogElement>(null)
   const pressed = useRef(false)
-  useEffect(() => {
+  // It must close while it is still on the page to give the focus back.
+  useLayoutEffect(() => {
     const dialog = element.current!
     dialog.showModal()
+    // Unless it says where to begin, nothing is chosen yet: the first button in
+    // it only closes it.
+    if (!dialog.querySelector("[autofocus]")) dialog.focus()
     return () => dialog.close()
   }, [])
   return (
     <dialog
       ref={element}
+      tabIndex={-1}
       aria-label={title}
       className={"dialog " + className}
       onCancel={(e) => {

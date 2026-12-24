@@ -1,0 +1,77 @@
+import { useEffect } from "react"
+import { useApp } from "./workspace.ts"
+
+// Where the keys write or choose something. A slider only needs the arrows.
+const fields =
+  "textarea, select, input:not([type=range], [type=checkbox], [type=radio], [type=file]), [contenteditable]"
+export const takesLetters = (target: EventTarget | null) =>
+  target instanceof Element && target.matches(fields)
+// What the space bar presses.
+const buttons = "button, summary, a, input[type=checkbox], input[type=radio], input[type=file]"
+
+// What is open over the studio, and closes with Escape by itself. A tip is not.
+export const openLayer = () => document.querySelector("dialog[open], [popover=auto]:popover-open")
+
+// The keys that work anywhere in the studio. A panel that has a use of its own
+// for one of them prevents its default action.
+export function useShortcuts() {
+  const { studio: s, ui } = useApp()
+  useEffect(() => {
+    const command: Record<string, (e: KeyboardEvent) => void> = {
+      k: () => document.querySelector<HTMLElement>("#request")?.focus(),
+      z: (e) => s.undo(e.shiftKey),
+      y: () => s.undo(true),
+    }
+    const record = (target: "lead" | "vocal") => () =>
+      s.locked ? s.recorder.finish() : void s.recorder.begin(target)
+    const plain: Record<string, () => void> = {
+      m: () => !s.locked && void s.listen(),
+      h: record("lead"),
+      v: record("vocal"),
+      f: () => s.toggleProjection(),
+      c: () => s.setMetronome(!s.engine.metronome),
+      // On the start page there is nothing to play yet.
+      k: () => !s.locked && (ui.begun || !s.isNew) && ui.set({ keys: !ui.keys }),
+      home: () => !s.locked && s.engine.seek(),
+      "?": () => ui.open("help"),
+    }
+    // One step back at a time. Returns whether there was one.
+    function escape() {
+      const { recorder } = s
+      if (recorder.listening || recorder.opening || s.locked) recorder.cancel()
+      else if (s.working) s.abortCommands()
+      else if (s.projection) s.toggleProjection()
+      else if (ui.view === "stage") ui.set({ view: "studio" })
+      else return false
+      return true
+    }
+    function choose(e: KeyboardEvent, target: Element) {
+      const key = e.key.toLowerCase()
+      if (e.metaKey || e.ctrlKey) {
+        const run = command[key]
+        if (!run || e.altKey) return
+        // Text has its own undo, a list has none.
+        if (key !== "k" && takesLetters(target) && !target.matches("select")) return
+        // Behind a window one would change what cannot be seen.
+        if (ui.dialog && !(key !== "k" && ui.dialog === "song")) return
+        return () => run(e)
+      }
+      if (e.altKey || takesLetters(target)) return
+      if (key === " ") return target.closest(buttons) ? undefined : s.toggle
+      return openLayer() ? undefined : plain[key]
+    }
+    function pressed(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || !(e.target instanceof Element)) return
+      if (e.key === "Escape") {
+        if (!e.repeat && !takesLetters(e.target) && !openLayer() && escape()) e.preventDefault()
+        return
+      }
+      const run = choose(e, e.target)
+      if (!run) return
+      e.preventDefault()
+      if (!e.repeat) run()
+    }
+    window.addEventListener("keydown", pressed)
+    return () => window.removeEventListener("keydown", pressed)
+  }, [s, ui])
+}

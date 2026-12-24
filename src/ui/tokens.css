@@ -14,7 +14,7 @@
 
   --text: #f3f2ef;
   --text-2: #b4b3bc;
-  --text-3: #8b8a95;
+  --text-3: #9897a2;
 
   /* Inside a track these two are its colour. */
   --accent: #e9e8e4;
@@ -89,6 +89,18 @@ h3 {
 ol,
 ul {
   list-style: none;
+}
+/* The names of the controls are not text to copy. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+input,
+textarea,
+.dialog p,
+.dialog li {
+  -webkit-user-select: text;
+  user-select: text;
 }
 button,
 input,

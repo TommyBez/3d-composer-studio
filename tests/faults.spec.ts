@@ -5,7 +5,7 @@ import { openStudio } from "./page.ts"
 
 // Al posto di una parte della pagina, una che si rompe quando appare.
 const breaks = (page: Page, file: string, name: string) =>
-  page.route("**/src/ui/" + file, (route) =>
+  page.route("**/src/ui/" + file + "*", (route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: `export function ${name}() { if (!window.repaired) throw new Error("Broken on purpose"); return "Repaired" }
@@ -16,7 +16,7 @@ export default ${name}`,
 const project = { song: exampleSong("Disco"), name: "Prova" }
 
 test("una finestra che non arriva dalla rete lo dice, e la volta dopo si apre", async ({ page }) => {
-  const help = "**/src/ui/dialogs/Help.tsx"
+  const help = "**/src/ui/dialogs/Help.tsx*"
   await page.route(help, (route) => route.abort())
   await openStudio(page, { project })
   await page.keyboard.press("?")

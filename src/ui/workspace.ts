@@ -22,6 +22,8 @@ export class Workspace {
   inspector = true
   // Width of a bar in the arrangement. Zero fits the whole loop.
   zoom = 0
+  // How far the arrangement of a song is scrolled. Nothing is drawn from here.
+  place: { project?: string; left: number; top: number } = { left: 0, top: 0 }
   // The keys to play the selected track by hand.
   keys = false
   dialog?: DialogName

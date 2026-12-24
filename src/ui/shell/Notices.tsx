@@ -3,7 +3,7 @@ import { CircleAlert, CircleStop, LoaderCircle, Mic, X } from "lucide-react"
 import { trackName, type TrackId } from "../../music/session.ts"
 import { trackColor } from "../instruments.ts"
 import { IconButton } from "../controls.tsx"
-import { useFrames } from "../frames.ts"
+import { useFrames, write } from "../frames.ts"
 import { useApp, useStore } from "../workspace.ts"
 import { MicLevel } from "./MicLevel.tsx"
 
@@ -63,9 +63,9 @@ function Recording({ target }: { target: TrackId }) {
   const line = useRef<HTMLElement>(null)
   useFrames(() => {
     const state = r.status
-    if (!state || !count.current || !line.current) return
-    const text = state.count ? "In " + state.count : (r.pitch ? r.pitch + "  " : "") + state.remaining + " s"
-    if (count.current.textContent !== text) count.current.textContent = text
+    if (!state || !line.current) return
+    const pitch = r.pitch ? r.pitch + "  " : ""
+    write(count.current, state.count ? "In " + state.count : pitch + state.remaining + " s")
     line.current.style.scale = state.progress + " 1"
   }, true)
   return (

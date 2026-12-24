@@ -1,8 +1,4 @@
 /* The keys to play by hand, above the request bar. */
-.bottom {
-  display: grid;
-  gap: var(--gap);
-}
 .keys-bar {
   display: grid;
   grid-template-columns: 148px minmax(0, 1fr) auto;
@@ -192,7 +188,7 @@
 .keys-options .select {
   flex: 1;
 }
-.app:has(.keys-bar) .notices {
+.with-keys .notices {
   bottom: calc(184px + env(safe-area-inset-bottom));
 }
 
@@ -235,7 +231,7 @@
 .narrow .keys-none {
   grid-area: surface;
 }
-.narrow:has(.keys-bar) .notices {
+.narrow.with-keys .notices {
   bottom: calc(294px + env(safe-area-inset-bottom));
 }
 .popover .keys-options {

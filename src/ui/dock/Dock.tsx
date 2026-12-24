@@ -97,8 +97,9 @@ export type { DockTab }
 
 function Resize({ size }: { size: number }) {
   const { ui } = useApp()
+  // The arrangement keeps its room, here and in dock.css.
   const set = (dockSize: number) =>
-    ui.set({ dockSize: Math.round(clamp(dockSize, 180, Math.max(200, innerHeight - 300))) })
+    ui.set({ dockSize: Math.round(clamp(dockSize, 180, clamp(innerHeight - 304, 180, 640))) })
   return (
     <div
       className="dock-resize"

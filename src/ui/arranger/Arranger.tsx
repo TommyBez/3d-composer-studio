@@ -30,6 +30,7 @@ export const Arranger = memo(function Arranger() {
   const layout = useLayout()
   const scroller = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState(0)
+  const { project } = useStore(s, (s) => ({ project: s.project.id }))
   const [left, setLeft] = useState(0)
   useMeters(playing)
 
@@ -48,6 +49,13 @@ export const Arranger = memo(function Arranger() {
     setRoom(element.clientWidth)
     return () => observer.disconnect()
   }, [])
+  // Where one was before looking at something else, unless the song is another.
+  const measured = room > 0
+  useLayoutEffect(() => {
+    if (!measured) return
+    if (ui.place.project !== project) ui.place = { project, left: 0, top: 0 }
+    scroller.current!.scrollTo(ui.place)
+  }, [measured, project, ui])
   // Zooming keeps the same music under the pointer, or in the middle.
   const anchor = useRef<{ bars: number; x: number }>(undefined)
   function zoomBy(factor: number, x = lanes / 2) {
@@ -92,7 +100,14 @@ export const Arranger = memo(function Arranger() {
       aria-label="Arrangement"
       style={{ "--bar": bar + "px", "--heads": head + "px", "--lanes": bars * bar + "px" } as CSSProperties}
     >
-      <div ref={scroller} className="arranger-scroll" onScroll={(e) => setLeft(e.currentTarget.scrollLeft)}>
+      <div
+        ref={scroller}
+        className="arranger-scroll"
+        onScroll={({ currentTarget: { scrollLeft: left, scrollTop: top } }) => {
+          setLeft(left)
+          ui.place = { project, left, top }
+        }}
+      >
         <div className="arranger-page">
           <div className="arranger-top">
             <div className="corner">
@@ -228,14 +243,23 @@ function Playhead({
     total: loopBeats(s.song),
   }))
   const line = useRef<HTMLDivElement>(null)
+  // Whoever scrolls away from the music stays there until it comes by again.
+  const page = useRef({ follow: true, left: 0 })
+  useEffect(() => {
+    page.current.follow = true
+  }, [playing])
   useFrames(() => {
     const x = (mod(playing ? s.engine.audiblePosition : at, total) / 4) * bar
     line.current!.style.transform = "translateX(" + x.toFixed(1) + "px)"
     // Turn the page when the music leaves it.
     const view = scroller.current
     if (!playing || !view || view.scrollWidth <= view.clientWidth + 1) return
-    const seen = x - view.scrollLeft
-    if (seen < 0 || seen > lanes - 24) view.scrollLeft = Math.max(0, x - 24)
+    const own = page.current
+    const left = view.scrollLeft
+    if (x >= left && x <= left + lanes - 24) own.follow = true
+    else if (Math.abs(left - own.left) > 1) own.follow = false
+    else if (own.follow) view.scrollLeft = Math.max(0, x - 24)
+    own.left = view.scrollLeft
   }, playing)
   return <div ref={line} className="playhead" aria-hidden="true" />
 }
