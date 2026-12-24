@@ -45,6 +45,12 @@ export function useShortcuts() {
       else return false
       return true
     }
+    // Whoever clicks a button leaves the focus there, and with the space bar
+    // means to play. It presses the button for those who came with the keyboard.
+    let pointing = false
+    const pointed = () => (pointing = true)
+    const walked = ({ key }: KeyboardEvent) => /^(Tab|Arrow|Enter)/.test(key) && (pointing = false)
+    const pressable = (target: Element) => target.closest(pointing ? "[role=menu] :is(button, a)" : buttons)
     function choose(e: KeyboardEvent, target: Element) {
       const key = e.key.toLowerCase()
       if (e.metaKey || e.ctrlKey) {
@@ -57,7 +63,7 @@ export function useShortcuts() {
         return () => run(e)
       }
       if (e.altKey || takesLetters(target)) return
-      if (key === " ") return target.closest(buttons) ? undefined : s.toggle
+      if (key === " ") return pressable(target) ? undefined : s.toggle
       return openLayer() ? undefined : plain[key]
     }
     function pressed(e: KeyboardEvent) {
@@ -71,7 +77,13 @@ export function useShortcuts() {
       e.preventDefault()
       if (!e.repeat) run()
     }
+    window.addEventListener("pointerdown", pointed, true)
+    window.addEventListener("keydown", walked, true)
     window.addEventListener("keydown", pressed)
-    return () => window.removeEventListener("keydown", pressed)
+    return () => {
+      window.removeEventListener("pointerdown", pointed, true)
+      window.removeEventListener("keydown", walked, true)
+      window.removeEventListener("keydown", pressed)
+    }
   }, [s, ui])
 }

@@ -1,6 +1,14 @@
 import { entry, kitAlias, kitHits, type SynthSound } from "../music/catalog.ts"
 import { swung } from "../music/score.ts"
-import { isPitched, loopBeats, roleOf, type Note, type Song, type TrackId } from "../music/session.ts"
+import {
+  isPitched,
+  loopBeats,
+  roleOf,
+  secondsPerBeat,
+  type Note,
+  type Song,
+  type TrackId,
+} from "../music/session.ts"
 import { clamp, mod } from "../music/theory.ts"
 
 // The white keys of a piano from A, the black ones in the row above, as in the
@@ -53,17 +61,17 @@ export const grids = [
   { value: 0, name: "As played" },
 ]
 
+// When a line of the grid is heard, with the swing of the song.
+const heard = (song: Song, at: number) =>
+  Math.abs(at * 4 - Math.round(at * 4)) < 0.01 ? swung(song, at) : at
+
 // The line that was meant. A player follows what is heard, so a line counts from
 // where the swing of the song puts it.
 export function nearestLine(song: Song, beat: number, grid: number) {
   if (!grid) return Math.max(0, beat)
   const around = Math.round(beat / grid)
-  const heard = (line: number) => {
-    const at = line * grid
-    return Math.abs(at * 4 - Math.round(at * 4)) < 0.01 ? swung(song, at) : at
-  }
   const [line] = [around - 1, around, around + 1].sort(
-    (a, b) => Math.abs(heard(a) - beat) - Math.abs(heard(b) - beat),
+    (a, b) => Math.abs(heard(song, a * grid) - beat) - Math.abs(heard(song, b * grid) - beat),
   )
   return Math.max(0, line) * grid
 }
@@ -71,23 +79,47 @@ export function nearestLine(song: Song, beat: number, grid: number) {
 // A key held while the song played, in beats since it started.
 export type Played = { pitch: number; from: number; to: number; velocity: number }
 
-// The part with what was played on top. A note played twice on the same line, on
-// two laps of the loop, is the last one.
-export function withPlayed(song: Song, id: TrackId, part: Note[], played: Played[], grid: number): Note[] {
+const shortest = 0.06
+const round = (n: number) => +n.toFixed(4)
+
+// How a key becomes a note of the song, and the beat at which the song will have
+// finished playing it, on the same lap.
+export function noteOf(
+  song: Song,
+  id: TrackId,
+  { pitch, from, to, velocity }: Played,
+  grid: number,
+): { note: Note; over: number } {
   const loop = loopBeats(song)
   const pitched = isPitched(id)
-  const round = (n: number) => +n.toFixed(4)
-  const fresh = new Map<string, Note>()
-  for (const { pitch, from, to, velocity } of played) {
-    const start = nearestLine(song, from, grid)
-    const at = round(mod(start, loop))
-    // Long notes end on a line as well. A short one stays as short as it was.
-    const end = grid && to - from >= grid * 0.75 ? Math.max(start + grid, nearestLine(song, to, grid)) : 0
-    const length = pitched ? round(clamp((end || start + to - from) - start, 0.06, loop - at)) : 0.24
-    fresh.set(pitch + "@" + at, { pitch, at, length, velocity: +clamp(velocity, 0.01, 1).toFixed(3) })
+  let start = nearestLine(song, from, grid)
+  // Whoever anticipates the first beat by an instant, and holds the key over it,
+  // means that beat: at the end of the loop the note would last that instant.
+  const first = Math.ceil(from / loop) * loop
+  const early = first - from
+  const near = pitched && to - first > early ? 0.15 : 0.08
+  if (first > 0 && early < near && early * secondsPerBeat(song) < 0.08) start = first
+  let at = round(mod(start, loop))
+  if (loop - at < shortest) {
+    at = 0
+    start = Math.ceil(start / loop) * loop
   }
-  const replaced = (n: Note) => fresh.has(n.pitch + "@" + round(n.at))
-  return [...part.filter((n) => !replaced(n)), ...fresh.values()].sort(
+  // Long notes end on a line as well. A short one stays as short as it was.
+  const end = grid && to - from >= grid * 0.75 ? Math.max(start + grid, nearestLine(song, to, grid)) : 0
+  const lasts = end ? end - start : grid ? to - from : to - start
+  const length = pitched ? round(clamp(lasts, shortest, loop - at)) : 0.24
+  return {
+    note: { pitch, at, length, velocity: +clamp(velocity, 0.01, 1).toFixed(3) },
+    over: Math.max(heard(song, start) + length, heard(song, start + length)),
+  }
+}
+
+// The part with new notes on top. A note played twice on the same line, on two
+// laps of the loop, is the last one.
+export function withNotes(part: Note[], notes: Note[]): Note[] {
+  const place = (n: Note) => n.pitch + "@" + round(n.at)
+  const fresh = new Map(notes.map((note) => [place(note), note]))
+  return [...part.filter((n) => !fresh.has(place(n))), ...fresh.values()].sort(
     (a, b) => a.at - b.at || a.pitch - b.pitch,
   )
 }

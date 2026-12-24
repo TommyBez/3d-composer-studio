@@ -80,6 +80,22 @@ test("lo spazio e l’annullamento valgono anche mentre si regola qualcosa, non 
   await page.keyboard.press("ControlOrMeta+z")
   await expect(volume).toHaveValue(before)
 
+  // Whoever clicks a button and then plays does not press it twice.
+  const mute = page.getByRole("button", { name: "Mute Bass" })
+  await mute.click()
+  await expect(mute).toHaveAttribute("aria-pressed", "true")
+  await page.keyboard.press(" ")
+  await expect(playing(page)).toBeVisible()
+  await expect(mute).toHaveAttribute("aria-pressed", "true")
+  // Who gets there with the keyboard does.
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Shift+Tab")
+  await expect(mute).toBeFocused()
+  await page.keyboard.press(" ")
+  await expect(mute).toHaveAttribute("aria-pressed", "false")
+  await expect(playing(page)).toBeVisible()
+  await page.getByRole("button", { name: "Pause", exact: true }).click()
+
   // A knob that has been touched listens to the arrows.
   const pan = page.getByRole("slider", { name: / pan$/ })
   const place = await pan.inputValue()

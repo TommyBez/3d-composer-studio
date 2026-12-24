@@ -1,26 +1,13 @@
-import { arrangeTrack } from "../music/score.ts"
-import { isPitched, secondsPerBeat, type Note, type TrackId } from "../music/session.ts"
-import { clamp } from "../music/theory.ts"
-import { maxNotes } from "../music/notation.ts"
+import { isPitched, loopBeats, secondsPerBeat, type Note, type TrackId } from "../music/session.ts"
+import { clamp, mod } from "../music/theory.ts"
 import type { Studio } from "../studio.ts"
 import { shownTrack } from "../ui/workspace.ts"
-import { highest, lowest, nearestLine, noteFrom, withPlayed, type Played } from "./keys.ts"
+import { highest, lowest, noteFrom } from "./keys.ts"
+import { Take } from "./take.ts"
 
-type Held = { id: TrackId; pitch: number; velocity: number; from: number }
-type Waiting = Played & { id: TrackId; due: number }
-type Taking = {
-  key: string
-  // Notes played whose written end has not been reached yet. Written earlier,
-  // the song would play them once more on top of the hand.
-  waiting: Waiting[]
-  // Tracks whose former part has made way for what is being played.
-  fresh: Set<TrackId>
-  clicks: OscillatorNode[]
-  timer?: number
-}
+// A key that is down: the beat it was struck on, and the time.
+type Held = { id: TrackId; pitch: number; velocity: number; from: number; since: number }
 export type Midi = "missing" | "off" | "asking" | "refused" | "on"
-
-let takes = 0
 
 // Plays the selected track by hand, from the keys of the computer, those on the
 // screen or a MIDI keyboard, and writes into the song what is played.
@@ -34,7 +21,10 @@ export class Hands {
   held: ReadonlyMap<string, Held> = new Map()
   midi: Midi = typeof navigator.requestMIDIAccess === "function" ? "off" : "missing"
   devices: string[] = []
-  private taking?: Taking
+  private taking?: Take
+  // The song is about to play for the take that has begun.
+  private starting = false
+  private clicks: OscillatorNode[] = []
   private access?: MIDIAccess
   // Keys let go while the pedal is down.
   private pedal = false
@@ -52,8 +42,11 @@ export class Hands {
         .catch(() => {})
     window.addEventListener("blur", this.rest)
     studio.subscribe(() => {
-      if (this.taking && !this.starting && !studio.playing) this.stop()
-      if (studio.locked && this.held.size) this.rest()
+      if (studio.locked) this.rest()
+      const { taking } = this
+      if (!taking) return
+      const alive = taking.part && (studio.playing || this.starting)
+      if (studio.locked || taking.over || !alive) this.stop()
     })
   }
   private changed() {
@@ -74,6 +67,7 @@ export class Hands {
 
   // The track under the hands. The voice is not played but sung.
   get track(): TrackId | undefined {
+    if (this.taking) return this.taking.id
     const { song, selected } = this.studio
     const id = shownTrack(song, selected)
     return id === "vocal" ? undefined : id
@@ -96,9 +90,12 @@ export class Hands {
     if (!id || this.studio.locked) return
     this.end(source, when)
     this.studio.engine.press(id, pitch, velocity)
-    this.held = new Map(this.held).set(source, { id, pitch, velocity, from: this.beat(when) })
+    // A place in the song of now, should a bar be added before the key is lifted.
+    const beat = this.starting ? -Infinity : this.beat(when)
+    const from = beat < 0 ? beat : mod(beat, loopBeats(this.studio.song))
+    this.held = new Map(this.held).set(source, { id, pitch, velocity, from, since: when })
     this.changed()
-    if (this.taking && !this.adding) this.startOver(id)
+    if (Take.counts(from)) this.taking?.begin()
   }
   lift(source: string, when = performance.now()) {
     if (this.pedal && source.startsWith("midi")) this.kept.add(source)
@@ -114,7 +111,7 @@ export class Hands {
     // The same note may be under a finger of the other hand.
     if (![...held.values()].some(({ id, pitch }) => id === key.id && pitch === key.pitch))
       this.studio.engine.lift(key.id, key.pitch)
-    this.note(key, when)
+    if (this.taking) this.write(this.taking, key, when)
     this.changed()
   }
   // Nothing goes on sounding when the page no longer hears the keys.
@@ -134,90 +131,61 @@ export class Hands {
   get writing() {
     return !!this.taking
   }
-  private starting = false
   // With the song stopped, four beats come before its first bar.
   async record() {
-    const { studio: s } = this
-    if (this.taking || !this.track || s.locked) return
-    const taking: Taking = { key: "take-" + ++takes, waiting: [], fresh: new Set(), clicks: [] }
-    this.taking = taking
-    if (!s.playing) {
+    const { studio: s, track } = this
+    if (this.taking || !track || s.locked) return
+    this.taking = new Take(s, track, this)
+    // Stopped and started again before the song has begun, it begins once.
+    if (!s.playing && !this.starting) {
       this.starting = true
       this.changed()
       try {
         s.engine.seek()
         await s.engine.play(4)
-        for (let i = 0; i < 4; i++) taking.clicks.push(s.engine.countIn(s.engine.beatTime(i - 4), !i))
       } catch {
         this.taking = undefined
         s.error("Audio is unavailable. Check the output and try again.")
-      } finally {
-        this.starting = false
       }
+      this.starting = false
+      // Somebody may have changed their mind meanwhile.
+      if (!this.taking || !s.playing) {
+        this.taking = undefined
+        s.engine.pause(true)
+      } else this.clicks = [0, 1, 2, 3].map((i) => s.engine.countIn(s.engine.beatTime(i - 4), !i))
     }
     this.changed()
   }
   stop() {
-    const { taking } = this
+    const { taking, starting, studio: s } = this
     if (!taking) return
-    for (const source of [...this.held.keys()]) this.note(this.held.get(source)!, performance.now())
-    this.write(Infinity)
-    for (const click of taking.clicks) {
+    // Nothing can be written while a voice is recorded: it ends after that.
+    if (s.locked) {
+      taking.over = true
+      return
+    }
+    // Every note tells the studio, and the studio tells the hands.
+    this.taking = undefined
+    const now = performance.now()
+    for (const key of this.held.values()) this.write(taking, key, now)
+    taking.end()
+    for (const click of this.clicks) {
       try {
         click.stop()
       } catch {
         // It may have ended already.
       }
     }
-    this.taking = undefined
+    this.clicks = []
+    // Given up during the count-in, the song does not start by itself.
+    if (!starting && s.playing && this.now < 0) s.engine.pause(true)
     this.changed()
   }
-
-  private startOver(id: TrackId) {
-    const { taking, studio: s } = this
-    if (!taking || taking.fresh.has(id)) return
-    taking.fresh.add(id)
-    s.track(id, { enabled: true, notes: this.beyond(id) }, taking.key)
-  }
-  // Bars left out of a shorter progression keep their notes.
-  private beyond(id: TrackId): Note[] {
-    const { song } = this.studio
-    return (song.tracks[id].notes ?? []).filter((n) => n.at >= song.progression.length * 4)
-  }
-  private note({ id, pitch, velocity, from }: Held, when: number) {
-    const { taking, studio: s } = this
-    const to = this.beat(when)
-    // Trying a note during the count-in is not part of the take, but the first
-    // one may come a little early. After a seek the end may precede the start.
-    if (!taking || !s.playing || from < -0.3 || to <= from) return
-    const step = secondsPerBeat(s.song)
-    const end = this.grid ? nearestLine(s.song, from, this.grid) + Math.max(this.grid, to - from) : to
-    const due = when + Math.max(0, end + this.grid / 2 - to) * step * 1000 + 40
-    taking.waiting.push({ id, pitch, velocity, from, to, due })
-    this.plan()
-  }
-  private plan() {
-    const { taking } = this
-    if (!taking) return
-    window.clearTimeout(taking.timer)
-    if (!taking.waiting.length) return
-    const next = Math.min(...taking.waiting.map(({ due }) => due))
-    taking.timer = window.setTimeout(() => this.write(performance.now() + 5), next - performance.now())
-  }
-  private write(until: number) {
-    const { taking, studio: s } = this
-    if (!taking) return
-    const ready = taking.waiting.filter(({ due }) => due <= until)
-    taking.waiting = taking.waiting.filter(({ due }) => due > until)
-    for (const id of new Set(ready.map((played) => played.id))) {
-      if (!Object.hasOwn(s.song.tracks, id)) continue
-      const played = ready.filter((one) => one.id === id)
-      const part = s.song.tracks[id].notes ?? (taking.fresh.has(id) ? [] : arrangeTrack(s.song, id))
-      const notes = withPlayed(s.song, id, part, played, this.grid)
-      if (notes.length > maxNotes) s.error(`A track can hold up to ${maxNotes} notes.`)
-      else s.track(id, { enabled: true, notes }, taking.key)
-    }
-    this.plan()
+  private write(take: Take, { id, pitch, velocity, from, since }: Held, when: number) {
+    if (id !== take.id || since < take.since || !Take.counts(from)) return
+    // By the clock on the wall: the song may have been moved or stopped.
+    const to = from + Math.max(0, when - since) / 1000 / secondsPerBeat(this.studio.song)
+    take.add({ pitch, velocity, from, to }, when)
   }
 
   /* MIDI keyboards */
@@ -247,13 +215,13 @@ export class Hands {
     this.changed()
   }
   private message(device: string, { data, timeStamp }: MIDIMessageEvent) {
+    if (!data) return
     const id = this.track
-    if (!data || !id) return
     const [status, number, value] = data
     const source = "midi " + device + " " + number
     const kind = status & 0xf0
     if (kind === 0x90 && value) {
-      const pitch = noteFrom(number, this.studio.song, id)
+      const pitch = id && noteFrom(number, this.studio.song, id)
       if (pitch !== undefined) this.press(source, pitch, value / 127, timeStamp)
     } else if (kind === 0x80 || kind === 0x90) this.lift(source, timeStamp)
     else if (kind === 0xb0 && number === 64) {

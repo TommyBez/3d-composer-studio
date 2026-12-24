@@ -2,20 +2,27 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { kitHits } from "../src/music/catalog.ts"
 import { arrangeTrack, score, swung } from "../src/music/score.ts"
-import { loopBeats, session, setTrack, type Song } from "../src/music/session.ts"
+import { loopBeats, session, setTrack, type Note, type Song, type TrackId } from "../src/music/session.ts"
 import {
   grids,
   nearestLine,
   noteFrom,
+  noteOf,
   noteUnder,
   padKeys,
   pianoKeys,
   piecesOf,
-  withPlayed,
+  withNotes,
+  type Played,
 } from "../src/hands/keys.ts"
 
 const straight: Song = { ...session(), swing: 0 }
 const key = (pitch: number, from: number, to = from + 0.2, velocity = 0.8) => ({ pitch, from, to, velocity })
+const written = (song: Song, id: TrackId, part: Note[], played: Played[], grid: number) =>
+  withNotes(
+    part,
+    played.map((key) => noteOf(song, id, key, grid).note),
+  )
 
 test("i tasti del computer sono quelli di un pianoforte, e i tasti neri stanno nella fila sopra", () => {
   assert.equal(new Set(pianoKeys).size, 18)
@@ -75,7 +82,7 @@ test("una nota va alla riga che si voleva colpire, contando lo swing che si sent
 
 test("ciò che si suona diventa note della parte, nel giro e senza doppioni", () => {
   const loop = loopBeats(straight)
-  const notes = withPlayed(
+  const notes = written(
     straight,
     "lead",
     [{ pitch: 60, at: 1, length: 0.5, velocity: 0.5 }],
@@ -102,8 +109,8 @@ test("ciò che si suona diventa note della parte, nel giro e senza doppioni", ()
 
 test("le note che il giro non mostra restano, e i colpi hanno la durata di un colpo", () => {
   const beyond = { pitch: 60, at: loopBeats(straight) + 2, length: 1, velocity: 0.5 }
-  assert.ok(withPlayed(straight, "lead", [beyond], [key(62, 0)], 0.25).includes(beyond))
-  const [hit] = withPlayed(straight, "drums", [], [key(36, 0.98, 3)], 0.25)
+  assert.ok(written(straight, "lead", [beyond], [key(62, 0)], 0.25).includes(beyond))
+  const [hit] = written(straight, "drums", [], [key(36, 0.98, 3)], 0.25)
   assert.deepEqual([hit.at, hit.length], [1, 0.24])
 })
 
@@ -112,7 +119,7 @@ test("una parte suonata a mano esce dal motore dove la si è sentita", () => {
   const wanted = [0, 0.5, 1, 1.5, 2.5, 3]
   const played = wanted.map((at) => key(60, swung(groove, at) + 0.02, swung(groove, at) + 0.3))
   const song = setTrack(groove, "lead", {
-    notes: withPlayed(groove, "lead", [], played, 0.25),
+    notes: written(groove, "lead", [], played, 0.25),
     enabled: true,
   })
   assert.deepEqual(
@@ -120,4 +127,47 @@ test("una parte suonata a mano esce dal motore dove la si è sentita", () => {
     wanted,
   )
   score(song).lead.forEach((n, i) => assert.ok(Math.abs(n.at - swung(groove, wanted[i])) < 0.02))
+})
+
+test("chi anticipa di un soffio il primo tempo intende il primo tempo", () => {
+  const loop = loopBeats(straight)
+  const tempo = (bpm: number): Song => ({ ...straight, bpm })
+  const start = (song: Song, id: TrackId, from: number, to: number, grid = 0) =>
+    noteOf(song, id, key(60, from, to), grid).note
+  // 45 ms early at 120 BPM, and held: at the end it would last a tenth of a beat.
+  const early = start(tempo(120), "lead", loop - 0.09, loop + 0.9)
+  assert.deepEqual([early.at, early.length], [0, 0.9], "senza griglia finisce dove si è lasciato il tasto")
+  assert.equal(start(tempo(120), "lead", loop - 0.13, loop + 0.9, 0.25).at, 0)
+  // A sixteenth before the bar is not a mistake, not even in a fast song.
+  for (const bpm of [55, 120, 200])
+    assert.equal(start(tempo(bpm), "lead", loop - 0.25, loop + 1, 0.25).at, loop - 0.25)
+  assert.equal(start(tempo(120), "lead", loop - 0.12, loop - 0.02).at, loop - 0.12, "una nota breve resta lì")
+  assert.equal(start(tempo(120), "drums", loop - 0.06, loop).at, 0)
+  assert.equal(start(tempo(120), "drums", loop - 0.12, loop).at, loop - 0.12)
+  // Nothing is ever written on the very end, where a song has no notes.
+  for (const from of [loop - 1e-5, loop - 0.00004, loop - 0.03]) {
+    const { at, length } = start(straight, "lead", from, from + 0.01)
+    assert.ok(at === 0 && length >= 0.06, String([from, at, length]))
+  }
+  // Before the song begins there is only its first beat.
+  assert.deepEqual(
+    [start(straight, "lead", -0.2, 0.8).at, start(straight, "lead", -0.2, 0.8).length],
+    [0, 0.8],
+  )
+})
+
+test("si sa quando il brano avrà finito di suonare la nota appena scritta", () => {
+  const shuffle: Song = { ...straight, swing: 1, swings: 8 }
+  // The offbeat eighth is heard late, and the note is over later than written.
+  const heard = swung(shuffle, 2.5)
+  const { note, over } = noteOf(shuffle, "lead", key(60, heard, heard + 0.1), 0.5)
+  assert.equal(note.at, 2.5)
+  assert.ok(over >= heard + 0.1 - 1e-9)
+  // Moved later by the grid: the song has yet to reach it when the key is let go.
+  const late = noteOf(straight, "lead", key(60, 0.9, 0.95), 0.5)
+  assert.ok(late.note.at === 1 && late.over > 0.95 + 0.05)
+  // A key held over the end of the loop: the note stops there.
+  const loop = loopBeats(straight)
+  const last = noteOf(straight, "lead", key(60, loop - 1, loop + 3), 0.25)
+  assert.deepEqual([last.note.at, last.note.length, last.over], [loop - 1, 1, loop])
 })

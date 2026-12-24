@@ -40,7 +40,7 @@ test("si registra una melodia suonata sui tasti del computer, e un solo annulla 
   await expect(bar.getByText("Melody")).toBeVisible()
   const record = bar.getByRole("button", { name: /Record what I play|Stop recording notes/ })
   await record.click()
-  await expect(record).toHaveText("4")
+  await expect(record).toHaveText(/^[1-4]$/)
   await expect(record).toHaveText("Stop", { timeout: 8000 })
   const lowest = +(await bar.locator("[data-pitch]:has(kbd)").first().getAttribute("data-pitch"))!
   const times = await play(page, [
@@ -124,6 +124,79 @@ test("una tastiera MIDI aggiunge colpi alla batteria senza toccare quelli che c'
   await expect(c4).toHaveClass(/down/)
   await midi(0xb0, 64, 0)
   await expect(c4).not.toHaveClass(/down/)
+  expect(errors).toEqual([])
+})
+
+test("chi ci ripensa durante il conteggio ritrova tutto com’era", async ({ page }) => {
+  const { errors, saved } = await openStudio(page, { project: { song } })
+  await choose(page, "Melody")
+  await page.keyboard.press("k")
+  const bar = page.getByRole("region", { name: "Play by hand" })
+  const record = bar.getByRole("button", { name: /Record what I play|Stop recording notes/ })
+  for (const giveUp of [() => record.click(), () => page.keyboard.press("Escape")]) {
+    await record.click()
+    await expect(record).toHaveText(/^[1-4]$/)
+    // A note tried before the first bar is not part of the take.
+    await play(page, [["KeyA", 0, 100]])
+    await giveUp()
+    await page.waitForTimeout(2300)
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeHidden()
+  }
+  await expect(bar).toBeHidden()
+  expect((await saved()).song).toEqual(song)
+  expect(errors).toEqual([])
+})
+
+test("una registrazione resta sulla sua traccia, qualunque cosa accada intorno", async ({ page }) => {
+  const { errors, saved } = await openStudio(page, { project: { song } })
+  const notesOf = async (id: "lead" | "piano") => (await saved()).song.tracks[id].notes
+  const selected = page.locator(".track.selected")
+  await choose(page, "Melody")
+  await page.keyboard.press("k")
+  const bar = page.getByRole("region", { name: "Play by hand" })
+  const record = bar.getByRole("button", { name: /Record what I play|Stop recording notes/ })
+  const lowest = +(await bar.locator("[data-pitch]:has(kbd)").first().getAttribute("data-pitch"))!
+  await page.keyboard.press(" ")
+  // The song is already playing: there is nothing to count.
+  await record.click()
+  await expect(record).toHaveText("Stop")
+  await play(page, [["KeyA", 0, 200]])
+  await page.getByRole("button", { name: "Mute Piano" }).click()
+  await choose(page, "Bass")
+  await expect(bar.getByText("Melody")).toBeVisible()
+  await play(page, [["KeyD", 0, 200]])
+  // A key still down when the song is stopped counts as well.
+  await page.keyboard.down("g")
+  await page.waitForTimeout(300)
+  await page.keyboard.press(" ")
+  await expect(record).toHaveText("Record")
+  await page.keyboard.up("g")
+  const { song: after } = await saved()
+  expect(after.tracks.lead.notes!.map((n) => n.pitch).sort()).toEqual([lowest, lowest + 4, lowest + 7])
+  expect(after.tracks.bass).toEqual(song.tracks.bass)
+  expect(after.tracks.piano.enabled).toBe(false)
+  await expect(selected).toHaveAttribute("aria-label", /Bass/)
+
+  // Undone halfway, a take that replaces the part starts it over again.
+  await choose(page, "Melody")
+  await page.keyboard.press(" ")
+  await record.click()
+  await play(page, [["KeyA", 0, 150]])
+  await expect.poll(async () => (await notesOf("lead"))!.length).toBe(1)
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(async () => (await notesOf("lead"))!.length).toBe(3)
+  await play(page, [["KeyD", 0, 150]])
+  await expect.poll(async () => (await notesOf("lead"))!.map((n) => n.pitch)).toEqual([lowest + 4])
+  await record.click()
+
+  // Added to a track that was off, there is only what has been played.
+  await choose(page, "Piano")
+  await bar.getByRole("radio", { name: "Add to the part" }).click()
+  await record.click()
+  await play(page, [["KeyA", 0, 150]])
+  await expect.poll(async () => (await notesOf("piano"))?.length).toBe(1)
+  await record.click()
+  expect((await saved()).song.tracks.piano.enabled).toBe(true)
   expect(errors).toEqual([])
 })
 

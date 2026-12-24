@@ -31,7 +31,8 @@ export const KeysBar = memo(function KeysBar() {
     track: hands.track,
     sound: hands.track && instruments[s.song.tracks[hands.track].instrument],
   }))
-  const { base } = useStore(hands, ({ base }) => ({ base }))
+  // A take keeps its track, whatever is selected meanwhile.
+  const { base } = useStore(hands, ({ base, track }) => ({ base, track }))
   useComputerKeys()
   // Every track is played where its notes are.
   useEffect(() => {
@@ -128,7 +129,7 @@ const Record = memo(function Record() {
       aria-label={writing ? "Stop recording notes" : "Record what I play"}
       aria-pressed={writing}
       data-tip={writing ? "Stop recording. The song goes on" : "Write what you play into the track"}
-      disabled={!playable}
+      disabled={!playable && !writing}
       onClick={() => (writing ? hands.stop() : void hands.record())}
     >
       {writing ? (
