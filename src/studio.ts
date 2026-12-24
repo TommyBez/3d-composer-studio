@@ -1,5 +1,5 @@
 import { Engine } from "./audio/engine.ts"
-import { renderMix, renderStems } from "./audio/bounce.ts"
+import { renderMix, renderStems, warm } from "./audio/bounce.ts"
 import { asWave, zip } from "./audio/encoding.ts"
 import { loopDelivery, type Delivery, type Depth } from "./audio/delivery.ts"
 import { encodeMidi } from "./audio/midi.ts"
@@ -306,6 +306,7 @@ export class Studio {
     if (this.toSave && next.id !== this.project.id) this.save()
     this.project = next
     this.engine.setProject(next)
+    warm(next)
     window.clearTimeout(this.toSave)
     this.saved = "saving"
     this.toSave = window.setTimeout(this.save, 250)

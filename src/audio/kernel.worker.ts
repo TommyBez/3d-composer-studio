@@ -6,10 +6,21 @@ import type { Report } from "./delivery.ts"
 import type { Command } from "./desk.ts"
 
 export type Pcm = Float32Array<ArrayBuffer>[]
+// Tracks added up, bus by bus, in whole numbers: which worker adds what, and
+// when, makes no difference, and the same song always gives the same file.
+export type Sum = Int32Array<ArrayBuffer>[]
 // What to render, in frames. A loop begins with the tails of its own end. A
 // song begins from silence, and goes on after its last lap until it has faded.
-// The file has as many laps, and more that are copies.
-export type Span = { rate: number; lap: number; laps: number; copies: number; loop: boolean }
+// The file has as many laps, and more that are copies. Nothing rings for longer
+// than so many seconds.
+export type Span = {
+  rate: number
+  lap: number
+  laps: number
+  copies: number
+  loop: boolean
+  longest: number
+}
 // A track as it leaves its strip, before the fader.
 export type Strip = {
   key: string
@@ -51,20 +62,24 @@ const buses = 5
 const busChannels = 10
 
 // A sound is over, or one lap is like the one before, once they stay within
-// -120 dB for a while. Something may never settle, like an echo that feeds
-// itself: be content after so many seconds.
+// -120 dB for a while.
 const tolerance = 1e-6
-const longest = 20
 // How long that has to last, in seconds: a compressor lets go so slowly that
 // what it remembers shows only at the end of a note.
 const calm = 2
+// What has not ended by itself, like an echo without end, fades out in seconds.
+const farewell = 4
+// What a sum counts as one. Its steps are at -156 dB, and it has room for 30 dB
+// above full scale.
+const unit = 2 ** 26
+const top = 2 ** 31 - 1
 // Milliseconds of work between one look at the messages and the next.
 const turn = 25
 
 let desk: Desk
 let memory: number
 const shelf = new Map<string, Pcm>()
-const sums = new Map<number, Pcm>()
+const sums = new Map<number, Sum>()
 const cancelled = new Set<number>()
 
 type Pace = (progress: number) => Promise<void>
@@ -91,7 +106,7 @@ function pacer(id: number, gentle: boolean): Pace {
 // for as long as that makes a difference: a loop goes over its own beginning
 // until it finds what is already there, in its pauses too, and a song fades.
 async function record(
-  { rate, lap, laps, loop }: Span,
+  { rate, lap, laps, loop, longest }: Span,
   end: number,
   calm: number,
   render: (frame: number, count: number) => Float32Array[],
@@ -105,7 +120,7 @@ async function record(
   let frame = 0,
     same = 0,
     settled = 0
-  while (frame < most && settled < calm * rate && same < length) {
+  while (frame < most && settled < calm * rate && !(loop && same >= length)) {
     const at = frame % size
     const count = Math.min(quantum, lap - (frame % lap), size - at)
     const sound = render(frame, count)
@@ -127,9 +142,16 @@ async function record(
       // Silence says nothing about a loop.
       if (!loop || peak > tolerance) settled += count
     }
-    await pace(Math.min(1, frame / length))
+    // Nobody knows how many laps a loop will take.
+    await pace(loop ? 1 - 2 ** (-frame / length) : Math.min(1, frame / length))
   }
-  return loop ? recording : recording.map((channel) => channel.slice(0, frame))
+  if (loop) return recording
+  const fade = frame < most ? 0 : farewell * rate
+  return recording.map((channel) => {
+    const sound = channel.slice(0, frame)
+    for (let i = 0; i < fade; i++) sound[frame - 1 - i] *= i / fade
+    return sound
+  })
 }
 
 // What a chain of processors plays comes out late. In a loop the first sounds
@@ -163,15 +185,18 @@ async function play(span: Span, { commands, voice, room, end }: Strip, pace: Pac
   return record(span, end, calm, render, pace)
 }
 
-function add(total: Pcm, c: number, channel: Float32Array, gain: number) {
+function add(total: Sum, c: number, channel: Float32Array | Int32Array, gain: number) {
   const known = total[c]
   // The tails of a song have different lengths.
   if (!known || known.length < channel.length) {
-    total[c] = new Float32Array(channel.length)
+    total[c] = new Int32Array(channel.length)
     if (known) total[c].set(known)
   }
   const target = total[c]
-  for (let i = 0; i < channel.length; i++) target[i] += gain * channel[i]
+  for (let i = 0; i < channel.length; i++) {
+    const sum = target[i] + Math.round(gain * channel[i])
+    target[i] = sum > top ? top : sum < -top ? -top : sum
+  }
 }
 
 // The strips used last stay here, as many as the memory allows.
@@ -190,14 +215,14 @@ async function hold(span: Span, strip: Strip, pace: Pace) {
 }
 
 // What a strip gives to music, drums, large and small room and echo.
-function spread(total: Pcm, sound: Pcm, sends: number[]) {
+function spread(total: Sum, sound: Pcm, sends: number[]) {
   for (const [bus, gain] of sends.entries())
-    if (gain) for (const [ear, channel] of sound.entries()) add(total, 2 * bus + ear, channel, gain)
+    if (gain) for (const [ear, channel] of sound.entries()) add(total, 2 * bus + ear, channel, gain * unit)
 }
 
 // From the buses to the end of the desk.
 export type Finishing = { commands: Command[]; calm: number }
-async function finish(span: Span, { commands, calm }: Finishing, total: Pcm, pace: Pace) {
+async function finish(span: Span, { commands, calm }: Finishing, total: Sum, pace: Pace) {
   const { lap, loop } = span
   desk.run(commands)
   const render = (frame: number, count: number) => {
@@ -205,7 +230,8 @@ async function finish(span: Span, { commands, calm }: Finishing, total: Pcm, pac
     const { channels } = desk
     for (let c = 0; c < busChannels; c++) {
       const input = channels[buses + c].fill(0)
-      if (total[c]) input.set(total[c].subarray(at, at + count))
+      const last = Math.min(count, (total[c]?.length ?? 0) - at)
+      for (let i = 0; i < last; i++) input[i] = total[c][at + i] / unit
     }
     desk.dsp.desk_finish(frame, count)
     return channels
@@ -235,9 +261,9 @@ const jobs = {
   },
 
   // The whole file, from the sums of all the workers.
-  async mix(job: { span: Span; finishing: Finishing; parts: Pcm[]; target?: Loudness }, pace: Pace) {
+  async mix(job: { span: Span; finishing: Finishing; parts: Sum[]; target?: Loudness }, pace: Pace) {
     const { span, finishing, parts, target } = job
-    const total: Pcm = []
+    const total: Sum = []
     for (const part of parts) part.forEach((channel, c) => add(total, c, channel, 1))
     const mix = await finish(span, finishing, total, pace)
     const last = () => pace(1)
@@ -249,7 +275,7 @@ const jobs = {
   // A track on its own, with its share of the rooms.
   async stem(job: { span: Span; strip: Strip; sends: number[]; finishing: Finishing }, pace: Pace) {
     const { span, strip, sends, finishing } = job
-    const total: Pcm = []
+    const total: Sum = []
     spread(total, await hold(span, strip, (progress) => pace(progress / 2)), sends)
     const sound = await finish(span, finishing, total, (progress) => pace((1 + progress) / 2))
     return { audio: repeat(sound, span) }
@@ -370,7 +396,7 @@ async function run(request: Exclude<Request, { cancel: number }>) {
   if ("script" in request) return open(request)
   const { id, name, job, gentle } = request
   if (cancelled.delete(id)) return
-  const act = jobs[name as keyof Jobs] as (job: unknown, pace: Pace) => Promise<{ audio: Pcm }>
+  const act = jobs[name as keyof Jobs] as (job: unknown, pace: Pace) => Promise<{ audio: Pcm | Sum }>
   try {
     const result = await act(job, pacer(id, gentle))
     const transfer = result.audio.flatMap(({ buffer }) => buffer)

@@ -119,19 +119,17 @@ export function makeRoom(s: Song) {
   return load > 1.001 ? load ** -house.crowd : 1
 }
 
-// One knob for the whole compressor. The typical note of the part always loses
-// what the knob says, whatever plays it, and the make-up gives it back.
-function compressor(song: Song, id: TrackId) {
-  const amount = compOf(song, id)
+// One knob for the whole compressor of a channel, whose notes have this level.
+// They lose what the knob says, and the make-up gives back the loudness.
+export function squeeze(amount: number, level: number, role: Role) {
   const { knee } = compression
   const ratio = compression.ratio(amount)
-  const makeup = compression.reduction(amount)
+  const taken = compression.reduction(amount)
   const slope = 1 - 1 / ratio
-  const bent = Math.sqrt((2 * knee * makeup) / slope) - knee / 2
-  const over = slope ? (bent < knee / 2 ? bent : makeup / slope) : 0
-  const { attack, release } = places[roleOf(id)]
-  const threshold = levelOf(roleOf(id), song.tracks[id].instrument) - over
-  return { threshold, ratio, knee, attack, release, makeup }
+  const bent = Math.sqrt((2 * knee * taken) / slope) - knee / 2
+  const over = slope ? (bent < knee / 2 ? bent : taken / slope) : 0
+  const { attack, release, tail } = places[role]
+  return { threshold: level - over, ratio, knee, attack, release, makeup: taken * (1 - tail * amount) }
 }
 
 export function stripOf(song: Song, id: TrackId): Strip {
@@ -165,7 +163,7 @@ export function stripOf(song: Song, id: TrackId): Strip {
     midQ: place.mid.q,
     high: presence + 2 * band * (high - 0.5),
     highHz: place.shelf,
-    ...compressor(song, id),
+    ...squeeze(compOf(song, id), levelOf(role, instrument), role),
     drive: driveOf(song, id),
     chorus: place.wide ? chorus * (house.chorus.still + house.chorus.moving * motion) : 0,
     phaser: phased ? (organ ? phaser.organ : phaser.keys) * (phaser.still + phaser.moving * motion) : 0,

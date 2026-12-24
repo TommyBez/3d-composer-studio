@@ -19,6 +19,8 @@ class DeskProcessor extends AudioWorkletProcessor {
     super()
     this.dsp = new WebAssembly.Instance(module).exports
     this.levels = new Float32Array(meterCount)
+    // Only the speakers have to be in time.
+    if (players) this.dsp.desk_rehearse(sampleRate)
     this.open(players)
     if (tape) this.dsp.desk_tape(tape)
     this.port.onmessage = ({ data }) => {

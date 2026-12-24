@@ -24,7 +24,7 @@ export const house = {
   fading: 0.7,
   drumGlue: 0.3,
   // From one end of the knob to the other, in dB before the limiter.
-  loudness: { least: 0, most: 12 },
+  loudness: { least: 0, most: 9 },
   // The highest true peak that leaves the desk, in dBTP.
   ceiling: -1,
   click: 0.16,
@@ -41,7 +41,7 @@ export const compression = {
 // How much a part is compressed and saturated until somebody decides otherwise.
 const parts: Record<Role, { comp: number; drive: number }> = {
   harmony: { comp: 0.18, drive: 0.08 },
-  bass: { comp: 0.45, drive: 0.2 },
+  bass: { comp: 0.35, drive: 0.2 },
   piano: { comp: 0.25, drive: 0 },
   arp: { comp: 0.18, drive: 0 },
   percussion: { comp: 0.2, drive: 0.05 },
@@ -60,7 +60,7 @@ const finishing: Required<Master> = {
   glue: 0.4,
   warmth: 0.25,
   width: 0.5,
-  loudness: 0.4,
+  loudness: 0.3,
 }
 export function masterOf({ master }: Song) {
   const all = { ...finishing }

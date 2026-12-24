@@ -110,6 +110,9 @@ impl Mixdown {
             volume: p[VOLUME],
             ceiling: p[CEILING],
         });
+        if frames == 0 {
+            self.finish.arrive();
+        }
     }
 
     /// Adds up the buses, given from the music on, and writes the mix.

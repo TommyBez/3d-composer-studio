@@ -126,7 +126,10 @@ impl Line {
             self.data.copy_within(self.end - self.reach..self.end, 0);
             self.end = self.reach;
         }
-        self.data[self.end..][..frames.len()].copy_from_slice(frames);
+        for (to, x) in self.data[self.end..].iter_mut().zip(frames) {
+            // Sounds much fainter than this would slow the processor down.
+            *to = if x.abs() > 1e-20 { *x } else { 0. };
+        }
         self.end += frames.len();
     }
     // The sound a while before each of the last `count` frames, a while that
@@ -718,7 +721,9 @@ mod tests {
             let mut line = Line::new(0.03 * rate);
             let mut wrong = 0.;
             let mut level = 0.;
-            let [x, _] = tones([hz as f64].into_iter(), rate, 16 * 4000);
+            let [mut x, _] = tones([hz as f64].into_iter(), rate, 16 * 4000);
+            // Also that of the end of a note, 120 dB down.
+            x.iter_mut().for_each(|x| *x *= 1e-6);
             for (at, x) in x.chunks(16).enumerate() {
                 line.write(x);
                 // The fastest delay of the chorus goes by a hundredth of a
@@ -734,8 +739,9 @@ mod tests {
                     let time = (16 * at + n) as f64;
                     let time = time - 300. - 100. * (start + 0.0001 * n as f64);
                     let ideal = (TAU * hz as f64 * time / rate as f64).sin();
-                    level += (y as f64 * ideal) / 0.5 / (16. * 3899.);
-                    wrong += (y as f64 - ideal).powi(2) / 0.5 / (16. * 3899.);
+                    let y = 1e6 * y as f64;
+                    level += (y * ideal) / 0.5 / (16. * 3899.);
+                    wrong += (y - ideal).powi(2) / 0.5 / (16. * 3899.);
                 }
             }
             let level = 2. * db(level as f32);
@@ -840,13 +846,21 @@ mod tests {
     fn a_sound_that_ends_leaves_exact_silence() {
         for rate in [32000., 192000.] {
             for mut effect in [Effect::chorus(rate, 1.), Effect::rotary(rate, 1.3, true)] {
-                effect.play(rate, 0, &[128], &noise(rate as usize / 4));
-                let silence = [vec![0.; rate as usize / 2], vec![0.; rate as usize / 2]];
-                let end = effect.play(rate, rate as usize / 4, &[128], &silence);
-                assert!(end
-                    .iter()
-                    .all(|x| x[rate as usize / 4..].iter().all(|x| *x == 0.)));
+                let quarter = rate as usize / 4;
+                let sound = noise(quarter);
+                effect.play(rate, 0, &[128], &sound);
+                let silence = [vec![0.; 2 * quarter], vec![0.; 2 * quarter]];
+                let end = effect.play(rate, quarter, &[128], &silence);
+                assert!(end.iter().all(|x| x[quarter..].iter().all(|x| *x == 0.)));
                 assert!(end.iter().flatten().all(|x| *x == 0. || x.abs() > 1e-30));
+                // What has almost ended is over for the delays.
+                let faint = sound.map(|x| x.into_iter().map(|x| 1e-30 * x).collect());
+                effect.play(rate, 0, &[128], &faint);
+                let lines = match &effect {
+                    Effect::Chorus(chorus, _) => std::slice::from_ref(&chorus.line),
+                    Effect::Rotary(rotary, ..) => &rotary.horn.lines,
+                };
+                assert!(lines.iter().all(|line| line.data.iter().all(|x| *x == 0.)));
             }
         }
     }

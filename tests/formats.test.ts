@@ -178,25 +178,23 @@ test("le tracce WAV sono stereo PCM16 interlacciate e non vanno in overflow", ()
   assert.equal(wav.readUInt32LE(24), 44100)
   assert.equal(wav.readUInt16LE(34), 16)
   assert.equal(wav.readUInt32LE(40), 12)
-  assert.deepEqual(
-    Array.from({ length: 6 }, (_, i) => wav.readInt16LE(44 + 2 * i)),
-    [0, 32767, 32767, 16384, -32767, -16383],
-  )
+  // To the last bit, which the dither moves.
+  for (const [i, sample] of [0, 32767, 32767, 16384, -32767, -16384].entries())
+    assert.ok(Math.abs(wav.readInt16LE(44 + 2 * i) - sample) <= 1)
 })
 
 test("il bounce a 24 bit conserva i dettagli oltre i 16 bit, con padding RIFF solo alla fine", () => {
-  const mono = Buffer.from(encodeWav([Float32Array.of(1 / 8388607, -0.25, 1.3)], 44100, 24))
+  const mono = Buffer.from(encodeWav([Float32Array.of(40 / 8388607, -0.25, 1.3)], 44100, 24))
   assert.equal(mono.readUInt16LE(34), 24)
   assert.equal(mono.readUInt32LE(40), 9)
   assert.equal(mono.length, 54)
-  assert.equal(mono.readIntLE(44, 3), 1)
-  assert.equal(mono.readIntLE(47, 3), -2097152)
-  assert.equal(mono.readIntLE(50, 3), 8388607)
+  for (const [i, sample] of [40, -2097152, 8388607].entries())
+    assert.ok(Math.abs(mono.readIntLE(44 + 3 * i, 3) - sample) <= 1)
   const stereo = Buffer.from(encodeWav([Float32Array.of(-1), Float32Array.of(1)], 48000, 24))
   assert.equal(stereo.readUInt32LE(28), 288000)
   assert.equal(stereo.readUInt16LE(32), 6)
-  assert.equal(stereo.readIntLE(44, 3), -8388607)
-  assert.equal(stereo.readIntLE(47, 3), 8388607)
+  for (const [i, sample] of [-8388607, 8388607].entries())
+    assert.ok(Math.abs(stereo.readIntLE(44 + 3 * i, 3) - sample) <= 1)
 })
 
 type MidiEvent = { delta: number; status: number; data: number[] }

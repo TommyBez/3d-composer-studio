@@ -11,6 +11,7 @@ import {
   type Song,
   type TrackId,
 } from "../music/session.ts"
+import { restText } from "../music/bars.ts"
 import { auditionNotes, score, type Score } from "../music/score.ts"
 import { mod } from "../music/theory.ts"
 import {
@@ -426,7 +427,7 @@ export class Engine {
     const ctx = this.context!
     if (!voice || !desk || !audible(this.song, "vocal")) return []
     const { lap } = this.clock
-    const { audio, key } = loopVoice(voice, lap)
+    const { audio, key } = loopVoice(voice, this.song, lap)
     this.clips = [audio, key].map((buffer, input) => {
       const source = ctx.createBufferSource()
       const fade = ctx.createGain()
@@ -610,7 +611,8 @@ const alone = (song: Song, id: TrackId, instrument = song.tracks[id].instrument)
 function starts(old: Song, song: Song, id: TrackId) {
   const known = old.tracks[id]
   if (!known || audible(old, id) !== audible(song, id)) return true
-  return id !== "vocal" && known.instrument !== song.tracks[id].instrument
+  if (id === "vocal") return restText(old, id) !== restText(song, id)
+  return known.instrument !== song.tracks[id].instrument
 }
 // Whatever changes the music, from the chords to another player, shows in the
 // notes. The rest is how they are played.

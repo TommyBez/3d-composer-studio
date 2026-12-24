@@ -261,24 +261,36 @@ test("un sintetizzatore riusato da un’altra traccia suona come uno nuovo, uno 
     { sum: 1, loudness: 1, volume: 1 },
     [0, 1].map((slot) => [slot, open] as const),
   )
-  function render({ tell, play, scope }: ReturnType<typeof audioThread>, sound: SynthSound, slot: number) {
+  function render(
+    { tell, play, scope, processor }: ReturnType<typeof audioThread>,
+    sound: SynthSound,
+    slot: number,
+  ) {
     const { range, hits } = entry(sound)
     const pitch = range ? range[0] + 12 : (hits?.[0] ?? 38)
     const channel = { ...everyone.tracks.lead, instrument: sound }
     const start = scope.currentFrame
     const event = synthEvent(channel, { at: 0, length: 0.1, pitch, velocity: 0.9 }, start + 5, 0.05, 0, 0)
     tell(["mix", mix, 1], part(slot, [event], { frame: start, period: 0, beat: 24000, mode: modes.replace }))
-    const heard = play(6000)
+    // The sum of the instruments, before anything that is there for all of them.
+    const heard = Array.from({ length: 48 }, () => {
+      play(128)
+      return [5, 6].flatMap((c) => Array.from(processor.channels[c]))
+    })
     // The note is still ringing when the track closes.
     tell(["stop", slot, scope.currentFrame])
-    return Buffer.concat(heard.map((channel) => Buffer.from(channel.buffer)))
+    return heard.flat()
   }
   const shared = audioThread(undefined, 48000, 1)
   for (const [i, sound] of synthSounds.entries()) {
     const reused = render(shared, sound, i % 2)
-    // Until the strip is at rest as well.
+    // Until the strip is at rest as well, but for a trace that nobody hears.
     shared.play(48000)
-    assert.ok(render(audioThread(undefined, 48000, 1), sound, 0).equals(reused), sound)
+    const fresh = render(audioThread(undefined, 48000, 1), sound, 0)
+    assert.ok(
+      fresh.every((x, n) => Math.abs(x - reused[n]) < 1e-6),
+      sound,
+    )
   }
   // A desk that fails says so at once, whatever it was doing, and is over.
   const { processor, tell, play } = audioThread()

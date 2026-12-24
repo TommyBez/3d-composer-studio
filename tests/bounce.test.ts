@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { after, test } from "node:test"
 import { loopDelivery, type Delivery } from "../src/audio/delivery.ts"
 import { clockOf } from "../src/audio/desk.ts"
+import { restBars } from "../src/music/bars.ts"
 import { loopBeats, session, setTrack, trackIds, type Project, type Song } from "../src/music/session.ts"
 import { browser, dismiss, FakeContext, FakeWorker, power, residual, workers } from "./audio-thread.ts"
 
@@ -14,6 +15,7 @@ Object.assign(globalThis, {
 })
 const { Engine } = await import("../src/audio/engine.ts")
 const { loopSize, renderLoop, renderMix, renderStems, warm } = await import("../src/audio/bounce.ts")
+const { loopVoice } = await import("../src/audio/vocal.ts")
 after(dismiss)
 
 // One bar, so that a lap does not take long.
@@ -60,6 +62,28 @@ test("il file è ciò che suonano gli altoparlanti dal secondo giro in poi, voce
   assert.ok(residual(file, channels(await renderLoop({ song }))) > -20)
 })
 
+test("la voce tace nelle battute in cui riposa, e con lei il segnale che abbassa la base", () => {
+  const bars = { ...song, progression: ["Dm7", "G", "C", "Am"] }
+  const { lap } = clockOf(bars, rate)
+  const steady = (length: number, sampleRate: number) => {
+    const audio = new AudioBuffer({ numberOfChannels: 1, length, sampleRate })
+    audio.getChannelData(0).fill(0.5)
+    return audio
+  }
+  const voice = { audio: steady(lap, rate), key: steady(Math.round((lap / rate) * 8000), 8000), level: 1 }
+  const whole = loopVoice(voice, bars, lap)
+  const sung = loopVoice(voice, restBars(bars, "vocal", [0, 2]), lap)
+  for (const side of ["audio", "key"] as const) {
+    const [before, after] = [whole, sung].map((lap) => lap[side].getChannelData(0))
+    const bar = (at: number) => after.subarray((at * lap) / 4, ((at + 1) * lap) / 4)
+    assert.ok([0, 2].every((at) => bar(at).every((x) => x === 0)))
+    assert.ok([1, 3].every((at) => bar(at)[lap >> 3] === before[lap >> 3]))
+    // It comes and goes in a moment, without a click.
+    assert.ok(after.every((x, i) => i === 0 || Math.abs(x - after[i - 1]) < 0.01))
+  }
+  assert.equal(loopVoice(voice, restBars(bars, "vocal", [0, 2]), lap), sung)
+})
+
 test("un loop si ripete senza cucitura, una canzone parte dal silenzio e si spegne da sola", async () => {
   const loop = channels(await renderLoop({ song }))
   const { audio } = await renderMix({ song }, { ...loopDelivery, repeats: 3 })
@@ -73,15 +97,29 @@ test("un loop si ripete senza cucitura, una canzone parte dal silenzio e si speg
     assert.ok(step(0) <= around * 1.5)
   }
 
-  const whole = channels((await renderMix({ song }, ring(2))).audio)
-  const heard = await listen({ song }, 2)
-  // The very last notes are free to ring.
-  const end = 2 * lap - Math.round(0.3 * rate)
-  assert.ok(residual(cut(heard, 0, end), cut(whole, 0, end)) < -100)
-  const tail = whole[0].length - 2 * lap
-  assert.ok(tail > 0.4 * rate && tail < 20 * rate, `${tail / rate} s`)
-  const last = cut(whole, whole[0].length - 2000, whole[0].length)
-  assert.ok(power(last) / 4000 < 1e-9)
+  // Also a song that is over before anybody could tell that it is.
+  for (const laps of [1, 2]) {
+    const whole = channels((await renderMix({ song }, ring(laps))).audio)
+    const heard = await listen({ song }, laps)
+    // The very last notes are free to ring.
+    const end = laps * lap - Math.round(0.3 * rate)
+    const difference = residual(cut(heard, 0, end), cut(whole, 0, end))
+    assert.ok(difference < -100, `${laps}: ${difference.toFixed(1)} dB`)
+    const tail = whole[0].length - laps * lap
+    assert.ok(tail > 0.4 * rate && tail < 20 * rate, `${tail / rate} s`)
+    const last = cut(whole, whole[0].length - 2000, whole[0].length)
+    assert.ok(power(last) / 4000 < 1e-9)
+  }
+})
+
+test("un’eco che non finisce mai sfuma, invece di interrompersi", async () => {
+  const { audio } = await renderMix({ song: { ...song, repeats: 1, echo: 2 } }, ring(1))
+  const [left] = channels(audio)
+  const peak = (from: number, to: number) =>
+    Math.max(...left.slice(from * rate, to * rate).map((x) => Math.abs(x)))
+  const end = audio.length / rate
+  assert.ok(end > 60 && end < 120, end + " s")
+  assert.ok(peak(end - 6, end - 5) > 1e-3 && peak(end - 0.01, end) < 1e-4)
 })
 
 test("i giri in mezzo a un file lungo sono copie, identiche a quelli suonati davvero", async () => {
@@ -168,7 +206,8 @@ test("chi aspetta vede i progressi e può annullare, senza lasciare tracce nel f
 
 test("il file si prepara da solo mentre si lavora, e chi arriva dopo prende il posto", async () => {
   const [one, two, three, four] = [131, 133, 135, 137].map((bpm): Project => ({ song: { ...song, bpm } }))
-  await renderLoop({ song })
+  // As it does for whoever has already made a file.
+  await renderMix({ song }, loopDelivery)
   const before = jobs("mix").length
   // Of several edits in a row only the last one is worth the work.
   warm(one)

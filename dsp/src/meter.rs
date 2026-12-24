@@ -237,30 +237,30 @@ impl Loudness {
 
 /// The meter alone, for whoever has a finished mix. The two channels follow
 /// each other in the buffer, `count` frames each.
-struct Desk {
+struct Gauge {
     loudness: Loudness,
     input: [f32; BLOCK * 2],
     values: [f32; 7],
 }
 thread_local! {
-    static DESK:RefCell<Option<Desk>>=const{RefCell::new(None)};
+    static GAUGE: RefCell<Option<Gauge>> = const { RefCell::new(None) };
 }
 
 #[no_mangle]
 pub extern "C" fn meter_open(rate: f32) -> *mut f32 {
-    DESK.with(|cell| {
-        let desk = Desk {
+    GAUGE.with(|cell| {
+        let gauge = Gauge {
             loudness: Loudness::new(rate),
             input: [0.; BLOCK * 2],
             values: [0.; 7],
         };
-        cell.borrow_mut().insert(desk).input.as_mut_ptr()
+        cell.borrow_mut().insert(gauge).input.as_mut_ptr()
     })
 }
 #[no_mangle]
 pub extern "C" fn meter_push(count: usize) {
-    DESK.with(|cell| {
-        if let Some(Desk {
+    GAUGE.with(|cell| {
+        if let Some(Gauge {
             loudness, input, ..
         }) = cell.borrow_mut().as_mut()
         {
@@ -274,9 +274,9 @@ pub extern "C" fn meter_push(count: usize) {
 /// correlation, and the highest sample as an amplitude.
 #[no_mangle]
 pub extern "C" fn meter_read() -> *const f32 {
-    DESK.with(|cell| {
+    GAUGE.with(|cell| {
         let mut slot = cell.borrow_mut();
-        let Some(Desk {
+        let Some(Gauge {
             loudness, values, ..
         }) = slot.as_mut()
         else {

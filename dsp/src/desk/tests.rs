@@ -766,7 +766,7 @@ fn a_tape_takes_over_without_a_trace() {
             }
         }
         sound_alike(&mut bands, 6000);
-        bands.each_mut().map(|band| seek_band(band, point));
+        bands.iter_mut().for_each(|band| seek_band(band, point));
         assert_eq!(bands[0].taped(), 0);
         sound_alike(&mut bands, lap);
         assert!(bands[0].taped() > 0);

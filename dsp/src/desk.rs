@@ -15,6 +15,7 @@ mod track;
 
 use crate::clock::{Clock, Drift};
 use crate::drive::LATENCY;
+use crate::math::CHUNK;
 use crate::{finish, Engine, Stroke, SOUNDS};
 use crew::Crew;
 use glide::{Fade, Glide};
@@ -209,9 +210,37 @@ impl Desk {
             under: [0, 1].map(|_| Held([0.; QUANTUM + LATENCY])),
             mixdown: Mixdown::new(rate),
         };
-        desk.crew.synths.fill(players);
+        desk.crew.fill(players);
         desk.mix(0);
         desk
+    }
+
+    /// Plays a little of everything. A browser translates each function when it
+    /// is first called: in the middle of a song that would be a gap.
+    fn rehearse(mut self) {
+        // With all the effects on.
+        self.params.fill(2.);
+        self.mix(0);
+        for (i, sound) in SOUNDS.into_iter().enumerate() {
+            let stroke = Stroke {
+                sound,
+                midi: 36 + i as u32 % 24,
+                velocity: 1.,
+                duration: 0.001,
+                offset: 0.,
+                glide: 0.,
+                seed: 1,
+                attack: 0.5,
+                release: 0.5,
+                touch: 0.5,
+                motion: 0.5,
+            };
+            self.press(0, stroke);
+            self.render((i * CHUNK) as f64, CHUNK);
+            self.finish((i * CHUNK) as f64, CHUNK);
+            let synths = self.tracks[0].players.iter_mut().flat_map(|p| &mut p.synth);
+            synths.for_each(|synth| synth.voices.clear());
+        }
     }
 
     /// Somebody else plays on the slot from `frame` on.
@@ -445,6 +474,12 @@ pub extern "C" fn desk_params() -> *mut f32 {
     ask(null_mut(), |desk| desk.params.as_mut_ptr())
 }
 
+/// Before the first song that somebody listens to while it is played.
+#[no_mangle]
+pub extern "C" fn desk_rehearse(rate: f32) {
+    Desk::new(within(rate, [8000., 384000., 48000.]), 1).rehearse();
+}
+
 #[no_mangle]
 pub extern "C" fn desk_mix(immediate: u32) {
     ask((), |desk| {
@@ -454,9 +489,7 @@ pub extern "C" fn desk_mix(immediate: u32) {
 
 #[no_mangle]
 pub extern "C" fn desk_reserve(players: u32) {
-    ask((), |desk| {
-        desk.crew.synths.fill(CROWD.min(players as usize));
-    })
+    ask((), |desk| desk.crew.fill(CROWD.min(players as usize)))
 }
 
 /// How much memory can be used to play the laps of the parts from a tape, once

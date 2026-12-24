@@ -13,9 +13,9 @@ use std::collections::VecDeque;
 use std::f32::consts::PI;
 
 const CEILING: f32 = 0.855;
-/// Peaks above the ceiling go 0.18 dB below it. No short filter reads what lies
+/// Peaks above the ceiling go 0.25 dB below it. No short filter reads what lies
 /// next to the Nyquist frequency, and cymbals reach that far.
-const MARGIN: f32 = 0.979;
+const MARGIN: f32 = 0.972;
 /// How long the slow gain waits before it comes back, on top of the
 /// look-ahead: together, half a cycle of the lowest notes.
 const HOLD: f32 = 0.009;
@@ -112,19 +112,19 @@ fn crest(left: F4, middle: F4, right: F4) -> F4 {
 }
 
 /// Gives back what it got some frames before.
-struct Delay<T> {
+pub struct Delay<T> {
     history: Vec<T>,
     cursor: usize,
 }
 impl<T: Copy> Delay<T> {
-    fn new(frames: usize, value: T) -> Self {
+    pub fn new(frames: usize, value: T) -> Self {
         Self {
             history: vec![value; frames],
             cursor: 0,
         }
     }
     #[inline]
-    fn push(&mut self, value: T) -> T {
+    pub fn push(&mut self, value: T) -> T {
         let oldest = std::mem::replace(&mut self.history[self.cursor], value);
         self.cursor += 1;
         if self.cursor == self.history.len() {
@@ -139,7 +139,8 @@ impl<T: Copy> Delay<T> {
 struct Average {
     history: Delay<i32>,
     sum: i64,
-    scale: f64,
+    // One over the length, times 2^31.
+    share: i64,
 }
 impl Average {
     const UNIT: f32 = (1 << 30) as f32;
@@ -147,25 +148,25 @@ impl Average {
         Self {
             history: Delay::new(frames, 0),
             sum: 0,
-            scale: 1. / frames as f64,
+            share: (1 << 31) / frames as i64,
         }
     }
     #[inline]
     fn push(&mut self, value: i32) -> i32 {
-        self.sum += (value - self.history.push(value)) as i64;
-        (self.sum as f64 * self.scale) as i32
+        self.sum += value as i64 - self.history.push(value) as i64;
+        ((self.sum * self.share) >> 31) as i32
     }
 }
 
-/// Two averages in a row make a slope without corners, which is complete after
-/// `span` frames.
-struct Slope([Average; 2]);
-impl Slope {
-    fn new(span: usize) -> Self {
+/// Two averages in a row, for values up to 1. They turn a step into a slope
+/// without corners, which is complete after `span` frames.
+pub struct Smooth([Average; 2]);
+impl Smooth {
+    pub fn new(span: usize) -> Self {
         Self([span / 2, span - span / 2].map(Average::new))
     }
     #[inline]
-    fn push(&mut self, value: f32) -> f32 {
+    pub fn push(&mut self, value: f32) -> f32 {
         let [one, two] = &mut self.0;
         two.push(one.push((value * Average::UNIT) as i32)) as f32 / Average::UNIT
     }
@@ -214,11 +215,11 @@ pub struct Limiter {
     envelope: f32,
     attack: f32,
     release: f32,
-    slow: Slope,
+    slow: Smooth,
     // The dips, for the same peaks when they reach the slow gain.
     peaks: Delay<f32>,
     rest: Highest,
-    dip: Slope,
+    dip: Smooth,
     gains: Delay<f32>,
     lowest: f32,
 }
@@ -247,10 +248,10 @@ impl Limiter {
             envelope: 0.,
             attack: pole(ATTACK, rate),
             release: pole(RELEASE, rate),
-            slow: Slope::new(long),
+            slow: Smooth::new(long),
             peaks: Delay::new(long - 2, 0.),
             rest: Highest::new(short),
-            dip: Slope::new(short),
+            dip: Smooth::new(short),
             gains: Delay::new(short - 2, 1.),
             lowest: 1.,
         }
@@ -338,7 +339,7 @@ struct Output {
     buffer: [f32; BLOCK * 2],
 }
 thread_local! {
-    static OUTPUT:RefCell<Option<Output>>=const{RefCell::new(None)};
+    static OUTPUT: RefCell<Option<Output>> = const { RefCell::new(None) };
 }
 
 #[no_mangle]

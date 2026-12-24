@@ -184,14 +184,18 @@ export const loopSize = (song: Song, rate: number = loopDelivery.rate) => ({
   rate,
 })
 
-// Nothing rings longer than this, in seconds. After a song has played for so
-// long, one lap is like the next: play one more and the last, and copy.
-const longest = 20
+// Seconds until rooms, releases and compressors have come to rest. An echo that
+// feeds itself takes longer to fall by 60 dB, or never does.
+const tails = { usual: 20, most: 90 }
+// After a song has played for so long, one lap is like the next: play one more
+// and the last, and copy.
 function spanOf(song: Song, { rate, repeats, ending }: Delivery): Span {
   const { lap } = clockOf(song, rate)
+  const { echo, repeats: share } = finishingOf(song)
+  const longest = clamp((-3 * echo) / Math.log10(Math.min(0.95, share)), tails.usual, tails.most)
   const loop = ending === "loop"
   const laps = loop ? 1 : Math.min(repeats, 2 + Math.ceil((longest * rate) / lap))
-  return { rate, lap, laps, copies: repeats - laps, loop }
+  return { rate, lap, laps, copies: repeats - laps, loop, longest }
 }
 
 // What has to be rendered of every track that is heard.
@@ -199,7 +203,7 @@ async function arrange({ song, take }: Project, { rate, lap, laps, loop }: Span)
   const { beat } = clockOf(song, rate)
   const notes = score(song)
   const sung = take && audible(song, "vocal") ? await prepareVocal(take, song, rate) : undefined
-  const recording = sung && loopVoice(sung, lap)
+  const recording = sung && loopVoice(sung, song, lap)
   // The same recording always arrives in the same object.
   const known = recording ? nameOf(recording) : ""
   const { pump, key } = finishingOf(song)
@@ -271,7 +275,7 @@ const bare = { loudness: 1, volume: 1, ceiling: 0 }
 const dry = { ...bare, low: 0, mid: 0, high: 0, glue: 0, warmth: 0, width: 1 }
 
 // The weight of finishing a file, next to that of its voices.
-const weigh = ({ rate, lap, laps }: Span) => (6 * lap * laps) / rate
+const weigh = ({ rate, lap, laps }: Span) => (24 * lap * laps) / rate
 
 // The latest files: sound and video of the same song share one.
 const files = new Map<string, Rendered>()
@@ -305,17 +309,20 @@ async function mix(project: Project, delivery: Delivery, options: Pace) {
   return file
 }
 
-// Rendering ahead of the next export, which will probably be like the last one.
+// Rendering ahead of the next export, which will probably be like the last one,
+// for whoever has made one. The others keep their processor to themselves.
 let ahead = new AbortController()
-let usual = loopDelivery
+let usual: Delivery | undefined
 const pause = 1200
 
 export function warm(project: Project) {
   ahead.abort()
+  const delivery = usual
+  if (!delivery) return
   const { signal } = (ahead = new AbortController())
   // Wait for whoever is moving a fader. An error will show up in the export.
   setTimeout(() => {
-    if (!signal.aborted) mix(project, usual, { signal, gentle: true }).catch(() => {})
+    if (!signal.aborted) mix(project, delivery, { signal, gentle: true }).catch(() => {})
   }, pause)
 }
 

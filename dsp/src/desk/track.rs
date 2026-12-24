@@ -4,7 +4,7 @@ use super::glide::{Door, Fade};
 use super::player::Player;
 use super::strip::{param, Strip};
 use super::tape::Tape;
-use super::{within, QUANTUM};
+use super::QUANTUM;
 
 pub struct Track {
     pub players: Vec<Box<Player>>,
@@ -78,21 +78,20 @@ impl Track {
         }
         self.sweep(crew);
         if !self.shut() {
-            for n in 0..count {
-                while self
-                    .changes
-                    .first()
-                    .is_some_and(|(at, _)| *at <= frame + n as f64)
-                {
+            let mut levels = [self.strip.params[param::SOURCE]; QUANTUM];
+            for (n, level) in levels[..count].iter_mut().enumerate() {
+                let due = |(at, _): &(f64, bool)| *at <= frame + n as f64;
+                while self.changes.first().is_some_and(due) {
                     self.open = self.changes.remove(0).1;
                 }
-                let level = self.door.next(self.open as u32 as f32);
-                let level = level * self.strip.params[param::SOURCE];
-                for (side, voice) in self.strip.sound.iter_mut().zip(voice) {
-                    let x = level * within(voice[n], [-8., 8., 0.]);
-                    fed |= x != 0.;
-                    side[n] += x;
+                *level *= self.door.next(self.open as u32 as f32);
+            }
+            for (side, voice) in self.strip.sound.iter_mut().zip(voice) {
+                for ((out, x), level) in side[..count].iter_mut().zip(voice).zip(&levels) {
+                    // Whatever is beyond this, or no number at all, is no voice.
+                    *out += level * if x.abs() < 8. { *x } else { 0. };
                 }
+                fed |= side.iter().any(|x| *x != 0.);
             }
         }
         self.strip.push(&gate, kicks, fade);

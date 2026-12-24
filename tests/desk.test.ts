@@ -31,6 +31,7 @@ import {
   type PlayedRole,
   type Song,
 } from "../src/music/session.ts"
+import { onChannel } from "./audio-thread.ts"
 
 const source = (name: string) => readFileSync(new URL("../dsp/src/" + name, import.meta.url)).toString()
 const everyone = roles.reduce((song, id) => setTrack(song, id, { enabled: true }), session(true))
@@ -114,28 +115,54 @@ function reduction({ threshold, ratio, knee }: Strip, level: number) {
   return over < knee / 2 ? (slope * (over + knee / 2) ** 2) / (2 * knee) : slope * over
 }
 
-test("alla nota tipica il compressore toglie quanto dice la manopola, e il volume non cambia", () => {
+test("alla nota tipica il compressore toglie quanto dice la manopola, e di più a chi suona più forte", () => {
   for (const role of roles)
     for (const instrument of tracks[role].sounds) {
       const typical = levelOf(role, instrument)
-      const strip = (comp?: number) => stripOf(setTrack(everyone, role, { instrument, comp }), role)
       const label = `${role} · ${instrument}`
-      // One to three decibels for a song that says nothing.
-      const usual = reduction(strip(), typical)
-      assert.ok(usual > 0.95 && usual < 3.1, `${label}: ${usual} dB`)
       let last = -1
       for (let comp = 0; comp <= 1; comp += 0.05) {
-        const settings = strip(comp)
-        const taken = reduction(settings, typical)
+        const strip = stripOf(setTrack(everyone, role, { instrument, comp }), role)
+        const taken = reduction(strip, typical)
         near(taken, compression.reduction(comp), 1e-6)
-        near(settings.makeup, taken, 1e-6)
         assert.ok(taken > last, label)
         last = taken
-        // Soft notes lose less than loud ones, and nobody more than the knob says.
-        assert.ok(reduction(settings, typical - 12) <= taken && settings.threshold <= 0, label)
+        assert.ok(reduction(strip, typical - 12) <= taken && taken <= reduction(strip, typical + 6), label)
+        // The make-up gives back no more than that, and nothing goes through the roof.
+        assert.ok(strip.makeup <= taken + 1e-6 && strip.threshold <= 0, label)
       }
-      assert.ok(last > 7 && strip(0).ratio === 1, label)
+      assert.ok(
+        last > 7 && stripOf(setTrack(everyone, role, { instrument, comp: 0 }), role).ratio === 1,
+        label,
+      )
     }
+})
+
+test("con i suoni veri la casa toglie da uno a tre decibel alle note, e la manopola non cambia il volume", () => {
+  const median = (list: number[]) => list.toSorted((a, b) => a - b)[list.length >> 1]
+  for (const role of roles) {
+    if (role === "vocal") continue
+    for (const instrument of tracks[role].sounds.slice(0, 2)) {
+      // The usual level is that of these two styles together, one with soft
+      // notes and one with hard ones.
+      const heard = (["Neo soul", "Synth-pop"] as const).map((style) => {
+        const song = setTrack({ ...session(), style }, role, { instrument, enabled: true, solo: true })
+        return [0, undefined, 0.5].map((comp) => {
+          const { threshold, ratio, makeup } = stripOf(setTrack(song, role, { comp }), role)
+          return onChannel(song, role, { threshold, ratio, makeup })
+        })
+      })
+      const mean = (read: (one: (typeof heard)[0]) => number) => (read(heard[0]) + read(heard[1])) / 2
+      const taken = mean(([, usual]) => median(usual.notes))
+      assert.ok(taken > 0.9 && taken < 3.1, `${role} · ${instrument}: ${taken.toFixed(1)} dB`)
+      for (const knob of [1, 2])
+        near(
+          mean((one) => one[knob].loudness - one[0].loudness),
+          0,
+          1,
+        )
+    }
+  }
 })
 
 test("ogni traccia conserva la sua striscia mentre le altre vanno e vengono", () => {

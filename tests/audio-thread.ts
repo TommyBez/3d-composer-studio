@@ -2,15 +2,37 @@
 // the workers are the real ones, only Web Audio around them is a stand-in.
 import { readFileSync } from "node:fs"
 import { Worker as Thread } from "node:worker_threads"
-import type { Answer, Command } from "../src/audio/desk.ts"
+import {
+  clockOf,
+  modes,
+  pack,
+  part,
+  stripOf,
+  type Answer,
+  type Command,
+  type Strip,
+} from "../src/audio/desk.ts"
+import { lapEvents } from "../src/audio/instruments.ts"
+import { score } from "../src/music/score.ts"
+import type { Song, TrackId } from "../src/music/session.ts"
 
 const shipped = (name: string) => new URL("../public/" + name, import.meta.url)
 const binary = readFileSync(shipped("instruments.wasm"))
 export const module = new WebAssembly.Module(binary)
 
-type Kernel = WebAssembly.Exports & { desk_render: (frame: number, count: number) => number }
+type Kernel = WebAssembly.Exports & {
+  memory: WebAssembly.Memory
+  desk_render: (frame: number, count: number) => number
+  desk_tracks: (frame: number, count: number) => void
+  desk_meters: () => number
+  meter_open: (rate: number) => number
+  meter_push: (count: number) => void
+  meter_read: () => number
+}
 export type Processor = {
   dsp: Kernel
+  // The exchange area of the desk, channel by channel.
+  channels: Float32Array[]
   port: { onmessage: (event: { data: Command[] }) => void }
   process: (inputs: Float32Array[][], outputs: Float32Array[][]) => boolean
 }
@@ -55,6 +77,42 @@ export const power = (sound: Float32Array[]) =>
 // What is left of a sound when another one is taken away, in dB below it.
 export const residual = (sound: Float32Array[], other: Float32Array[]) =>
   10 * Math.log10(power(sound.map((side, ear) => side.map((x, i) => x - other[ear][i]))) / power(sound))
+
+// The first two bars of a part, alone on a channel with these settings: how loud
+// it is, in LUFS, and what the compressor takes from each of its notes, in dB.
+let channel: ReturnType<typeof audioThread> | undefined
+export function onChannel(song: Song, id: TrackId, settings: Partial<Strip>) {
+  const { processor, tell } = (channel ??= audioThread())
+  const { dsp } = processor
+  const [rate, block, beats] = [48000, 128, 8]
+  const { lap, beat } = clockOf(song, rate)
+  const events = lapEvents(song, id, score(song)[id], 0, 0, beat).filter((e) => e.frame < beats * beat)
+  tell(
+    ["open", 1, rate],
+    ["mix", pack({}, [[0, { ...stripOf(song, id), gain: 1, bus: 0, ...settings }]]), 1],
+    ["transport", 0, lap, beat, 1],
+    ["measure", 1],
+    part(0, events, { frame: 0, period: 0, beat, mode: modes.replace }),
+  )
+  const area = dsp.meter_open(rate)
+  const read = (address: number, at: number) => new Float32Array(dsp.memory.buffer, address, at + 1)[at]
+  const taken: number[] = []
+  for (let at = 0; at < beats * beat; at += block) {
+    dsp.desk_tracks(at, block)
+    const heard = new Float32Array(dsp.memory.buffer, area, 2 * block)
+    // The fifth and the sixth channel are the sum of the instruments.
+    for (const ear of [0, 1]) heard.set(processor.channels[5 + ear], ear * block)
+    dsp.meter_push(block)
+    taken.push(read(dsp.desk_meters(), 17))
+  }
+  // The strings of a chord are one stroke, even when they do not start together.
+  const strokes = events
+    .map(({ frame }) => Math.floor(frame / block))
+    .sort((a, b) => a - b)
+    .filter((at, i, all) => !i || at - all[i - 1] > 15)
+  const notes = strokes.map((at, i) => Math.max(...taken.slice(at, strokes[i + 1])))
+  return { loudness: read(dsp.meter_read(), 2), notes }
+}
 
 class FakeBuffer {
   numberOfChannels: number

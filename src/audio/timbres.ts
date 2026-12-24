@@ -1,5 +1,6 @@
 import { catalog, entry, type Family, type SynthSound } from "../music/catalog.ts"
-import type { Instrument, Role } from "../music/session.ts"
+import type { Instrument, PlayedRole, Role } from "../music/session.ts"
+import { levels } from "./levels.ts"
 
 // Where a part sits in the mix, whatever instrument plays it.
 type Place = {
@@ -22,11 +23,12 @@ type Place = {
   wide: boolean
   studio: number
   hall: number
-  // How loud a typical note of the part reaches the compressor, in dB, which
-  // lets the attack through and is back before the next one.
-  arrival: number
+  // The compressor lets the attack through and is back before the next note.
   attack: number
   release: number
+  // The share that a full compression does not take from the loudness, since the
+  // end of a note loses less than its beginning.
+  tail: number
 }
 const middle: Place = {
   level: 1,
@@ -42,9 +44,9 @@ const middle: Place = {
   wide: false,
   studio: 1.09,
   hall: 1.01,
-  arrival: -10,
   attack: 0.012,
   release: 0.15,
+  tail: 0.06,
 }
 // Tracks in the register of the words step back the most, the rhythm never.
 export const places: Record<Role, Place> = {
@@ -58,7 +60,6 @@ export const places: Record<Role, Place> = {
     kick: 0.18,
     voice: 0.24,
     wide: true,
-    arrival: -10.5,
     attack: 0.02,
     release: 0.2,
   },
@@ -73,7 +74,6 @@ export const places: Record<Role, Place> = {
     kick: 0.29,
     studio: 1,
     hall: 0.55,
-    arrival: -6,
     attack: 0.014,
     release: 0.14,
   },
@@ -85,7 +85,6 @@ export const places: Record<Role, Place> = {
     kick: 0.11,
     voice: 0.24,
     wide: true,
-    arrival: -18,
     release: 0.11,
   },
   percussion: {
@@ -96,9 +95,9 @@ export const places: Record<Role, Place> = {
     mid: { hz: 1600, q: 0.7 },
     lows: [460, 460],
     studio: 1.46,
-    arrival: -14,
     attack: 0.006,
     release: 0.08,
+    tail: 0.13,
   },
   lead: {
     ...middle,
@@ -110,7 +109,6 @@ export const places: Record<Role, Place> = {
     voice: 0.3,
     wide: true,
     hall: 1.47,
-    arrival: -16.5,
   },
   drums: {
     ...middle,
@@ -123,8 +121,8 @@ export const places: Record<Role, Place> = {
     lows: [28, 28],
     studio: 4,
     hall: 0.65,
-    arrival: -7,
     release: 0.09,
+    tail: 0.28,
   },
   vocal: { ...middle, low: 200, mid: { hz: 1700, q: 0.7 }, attack: 0.008, release: 0.12 },
 }
@@ -238,7 +236,13 @@ export function cutoffOf(role: Role, instrument: Instrument, hasBass: boolean) {
   return hasBass ? withBass : alone
 }
 
-// How loud a note of this sound arrives where the compressor listens, in dB.
+// The parts that every pitched sound can play, in the order of its levels.
+export const pitched: PlayedRole[] = ["harmony", "bass", "piano", "arp", "lead"]
+// The recorded voice always arrives with this one.
+const voice = -13
+// How loud a typical note reaches the compressor of its channel, in dB.
 export function levelOf(role: Role, instrument: Instrument) {
-  return places[role].arrival - 20 * Math.log10(timbreOf(instrument).trim?.[role] ?? 1)
+  if (role === "vocal") return voice
+  const known = levels[instrument as SynthSound]
+  return known[pitched.indexOf(role)] ?? known[0]
 }

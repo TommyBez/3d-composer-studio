@@ -183,12 +183,13 @@ test("il processore ripete il giro sul fotogramma esatto e chiude il ducking", (
   assert.ok(change(ducked) < 1e-5, `ducking: ${change(ducked)}`)
 
   tell(["voice", 1, scope.currentFrame, 0], ["mix", pack(neutral, [[0, open]]), 1])
-  play(48000)
+  play(96000)
   const frame = scope.currentFrame
   const kick = stroke(frame + onset, 36, 0.05)
   tell(part(0, [kick], { frame, period, beat: 24000, mode: modes.replace }))
   const [sound] = play(frames)
-  assert.ok(sound.subarray(0, start).every((x) => Math.abs(x) < 1e-9) && sound[start] !== 0)
+  // The averages that keep the lows in the centre look 3 ms ahead.
+  assert.ok(sound.subarray(0, start).every((x) => Math.abs(x) < 2e-5) && Math.abs(sound[start]) > 1e-3)
   assert.ok(sound.some((x) => x > 0.1) && change(sound) < 1e-6, `giro: ${change(sound)}`)
 })
 
@@ -214,6 +215,16 @@ test("il processore dice quando tace, e manda i livelli solo a chi guarda e finc
   answers.length = 0
   play(48000)
   assert.deepEqual(heard(), [])
+})
+
+test("un mix immediato vale dalla prima nota, finitura compresa", () => {
+  // Mono, on a desk that has just been opened.
+  const { tell, play } = audioThread()
+  const place = { frame: 0, period: 0, beat: 24000, mode: modes.replace }
+  tell(["mix", pack({ ...neutral, width: 0 }, [[0, open]]), 1], part(0, [stroke(0, 38, 0.2)], place))
+  const [left, right] = play(9600)
+  assert.ok(left.some((x) => Math.abs(x) > 0.01))
+  assert.ok(same(left, right))
 })
 
 test("le viste seguono la memoria che cresce, senza una rottura nel suono", () => {

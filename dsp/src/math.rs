@@ -289,14 +289,34 @@ pub fn resume(last: &mut f32, line: &Chunk) -> f32 {
     before
 }
 
-// Four saws, or four samples of one.
+// The step of a saw spread over the seven samples around it, as powers of the
+// distance from the middle of its reach. The treble falls as it does when a step
+// is spread over two samples, 1.5 dB at 10 kHz, but what folds back is 36 dB
+// lower for a square of 540 Hz.
+const SPREAD: [f32; 7] = [
+    -0.004685902,
+    -0.04291948,
+    0.04306715,
+    0.03601024,
+    -0.01077456,
+    -0.008431571,
+    0.002645409,
+];
+
+// Four saws, or four samples of one, up to a seventh of the rate.
 #[inline(always)]
 pub fn saws(phase: F4, dx: F4) -> F4 {
-    let one = F4::splat(1.);
+    let (one, reach) = (F4::splat(1.), F4::splat(3.5));
     let slope = dx.recip();
-    let after = (phase * slope - one).min(F4::splat(0.));
-    let before = ((phase - one) * slope + one).max(F4::splat(0.));
-    phase + phase - one + after * after - before * before
+    // The way left to the end of the reach: above zero after a step, below it
+    // before the next one.
+    let way = ((one - phase) * slope).min(reach) - (phase * slope).min(reach);
+    let size = way.abs();
+    let at = size - F4::splat(1.75);
+    let two = at * at;
+    let [a, b, c, d, e, f, g] = SPREAD.map(F4::splat);
+    let spread = a + b * at + two * (c + d * at + two * (e + f * at + two * g));
+    phase + phase - one + way * size * spread
 }
 
 #[inline]
@@ -572,71 +592,26 @@ impl Modes {
 
     // A small extra rotation follows string tension after a pluck.
     // The correction acts on every partial, keeping their relative phases.
-    // Fretted and plucked strings radiate all partials from one position.
     pub fn render_bent(&mut self, bend: &Chunk, left: &mut Chunk, right: &mut Chunk) {
         self.forget();
-        let partials = &self.partials[..self.count];
+        let partials = &mut self.partials[..self.count];
         let highest = partials.iter().fold(0., |top: f32, p| top.max(p.omega));
         let widest = bend.iter().fold(0., |top: f32, x| top.max(x.abs()));
-        // Below this angle the last term of the cosine is lost in rounding.
-        if highest * widest < 0.01 {
-            self.rotate::<false>(bend, left)
-        } else {
-            self.rotate::<true>(bend, left)
-        }
-        let pan = self.partials[0].pan;
-        for (l, r) in left.iter_mut().zip(right) {
-            (*l, *r) = (*l * (1. - pan), *l * (1. + pan));
-        }
-    }
-
-    fn rotate<const WIDE: bool>(&mut self, bend: &Chunk, out: &mut Chunk) {
-        let mut bus = [F4::splat(0.); CHUNK];
-        // Four groups per pass hide the latency of the chained rotations.
-        for block in self.partials[..self.count].chunks_mut(16) {
-            let mut lanes = [Partial::default(); 16];
-            lanes[..block.len()].copy_from_slice(block);
-            let get = |f: fn(&Partial) -> f32| {
-                let x = lanes.each_ref().map(f);
-                [0, 4, 8, 12].map(|i| F4::load(&x[i..]))
+        left.fill(0.);
+        right.fill(0.);
+        // Partials with the same position share a pass: a string has only one.
+        for block in partials.chunk_by_mut(|a, b| a.pan == b.pan) {
+            let pan = block[0].pan;
+            // Below this angle the last term of the cosine is lost in rounding.
+            let wave = if highest * widest < 0.01 {
+                bent::<false>(block, bend)
+            } else {
+                bent::<true>(block, bend)
             };
-            let (mut re, mut im) = (get(|p| p.state.0 as f32), get(|p| p.state.1 as f32));
-            let (cos, sin) = (get(|p| p.cos[0]), get(|p| p.sin[0]));
-            let omega = get(|p| p.omega);
-            let (one, half) = (F4::splat(1.), F4::splat(0.5));
-            for (&ratio, bus) in bend.iter().zip(&mut bus) {
-                for k in 0..4 {
-                    let mut x = omega[k] * F4::splat(ratio);
-                    if WIDE {
-                        x = x.max(F4::splat(-0.4)).min(F4::splat(0.4));
-                    }
-                    let xx = x * x;
-                    let s = x * (one - xx * F4::splat(1. / 6.));
-                    let c = one
-                        - xx * if WIDE {
-                            half - xx * F4::splat(1. / 24.)
-                        } else {
-                            half
-                        };
-                    let (a, b) = (c * re[k] - s * im[k], s * re[k] + c * im[k]);
-                    re[k] = a * cos[k] - b * sin[k];
-                    im[k] = b * cos[k] + a * sin[k];
-                    *bus = *bus + im[k];
-                }
+            for ((l, r), x) in left.iter_mut().zip(right.iter_mut()).zip(wave) {
+                *l += x * (1. - pan);
+                *r += x * (1. + pan);
             }
-            let (mut x, mut y) = ([0.; 16], [0.; 16]);
-            for k in 0..4 {
-                re[k].store(&mut x[4 * k..]);
-                im[k].store(&mut y[4 * k..]);
-            }
-            for (i, p) in block.iter_mut().enumerate() {
-                p.state = (x[i] as f64, y[i] as f64);
-                p.chunks = p.chunks.saturating_sub(1);
-            }
-        }
-        for (out, x) in out.chunks_exact_mut(4).zip(bus.chunks_exact(4)) {
-            let [a, b, c, d] = F4::transpose([x[0], x[1], x[2], x[3]]);
-            (a + b + c + d).store(out);
         }
     }
 
@@ -674,6 +649,58 @@ impl Modes {
             (center + side).store(&mut right[4 * i..]);
         }
     }
+}
+
+fn bent<const WIDE: bool>(partials: &mut [Partial], bend: &Chunk) -> Chunk {
+    let mut bus = [F4::splat(0.); CHUNK];
+    // Four groups per pass hide the latency of the chained rotations.
+    for block in partials.chunks_mut(16) {
+        let mut lanes = [Partial::default(); 16];
+        lanes[..block.len()].copy_from_slice(block);
+        let get = |f: fn(&Partial) -> f32| {
+            let x = lanes.each_ref().map(f);
+            [0, 4, 8, 12].map(|i| F4::load(&x[i..]))
+        };
+        let (mut re, mut im) = (get(|p| p.state.0 as f32), get(|p| p.state.1 as f32));
+        let (cos, sin) = (get(|p| p.cos[0]), get(|p| p.sin[0]));
+        let omega = get(|p| p.omega);
+        let (one, half) = (F4::splat(1.), F4::splat(0.5));
+        for (&ratio, bus) in bend.iter().zip(&mut bus) {
+            for k in 0..4 {
+                let mut x = omega[k] * F4::splat(ratio);
+                if WIDE {
+                    x = x.max(F4::splat(-0.4)).min(F4::splat(0.4));
+                }
+                let xx = x * x;
+                let s = x * (one - xx * F4::splat(1. / 6.));
+                let c = one
+                    - xx * if WIDE {
+                        half - xx * F4::splat(1. / 24.)
+                    } else {
+                        half
+                    };
+                let (a, b) = (c * re[k] - s * im[k], s * re[k] + c * im[k]);
+                re[k] = a * cos[k] - b * sin[k];
+                im[k] = b * cos[k] + a * sin[k];
+                *bus = *bus + im[k];
+            }
+        }
+        let (mut x, mut y) = ([0.; 16], [0.; 16]);
+        for k in 0..4 {
+            re[k].store(&mut x[4 * k..]);
+            im[k].store(&mut y[4 * k..]);
+        }
+        for (i, p) in block.iter_mut().enumerate() {
+            p.state = (x[i] as f64, y[i] as f64);
+            p.chunks = p.chunks.saturating_sub(1);
+        }
+    }
+    let mut out = [0.; CHUNK];
+    for (out, x) in out.chunks_exact_mut(4).zip(bus.chunks_exact(4)) {
+        let [a, b, c, d] = F4::transpose([x[0], x[1], x[2], x[3]]);
+        (a + b + c + d).store(out);
+    }
+    out
 }
 
 // Four samples at a time: the first two registers come from the phasor, the
@@ -739,6 +766,53 @@ mod tests {
                 let error = mean.first() - (sum / steps as f64) as f32;
                 assert!(error.abs() < 1e-5, "{from} {to} {error}");
             }
+        }
+    }
+
+    #[test]
+    fn the_squares_of_a_drum_machine_do_not_fold_back() {
+        // Whole cycles in the window, 549 Hz at 44.1 kHz: what folds back falls
+        // between the partials. Up to 18 kHz.
+        const WINDOW: usize = 4096;
+        const CYCLES: usize = 51;
+        let speed = F4::splat(CYCLES as f32 / WINDOW as f32);
+        let saw = |i: usize| {
+            let phase = (i * CYCLES % WINDOW) as f32 / WINDOW as f32;
+            let half = (phase + 0.5).fract();
+            (saws(F4::splat(half), speed) - saws(F4::splat(phase), speed)).first()
+        };
+        let power = |bin: usize| {
+            let (mut re, mut im) = (0., 0.);
+            for i in 0..WINDOW {
+                let turn = std::f64::consts::TAU * (i * bin % WINDOW) as f64 / WINDOW as f64;
+                re += saw(i) as f64 * turn.cos();
+                im += saw(i) as f64 * turn.sin();
+            }
+            re * re + im * im
+        };
+        let strays: f64 = (1..1672).filter(|bin| bin % CYCLES > 0).map(power).sum();
+        let level = 10. * (strays / power(CYCLES)).log10();
+        assert!(level < -75., "{level}");
+    }
+
+    #[test]
+    fn partials_keep_their_places_while_they_bend() {
+        let play = |bent: bool| {
+            let mut modes = Modes::new(48000., 0.);
+            modes.add(200., 0.5, 0.3, -0.4, 0.);
+            modes.add(340., 0.5, 0.3, 0.6, 0.);
+            let (mut left, mut right) = ([0.; CHUNK], [0.; CHUNK]);
+            for _ in 0..20 {
+                if bent {
+                    modes.render_bent(&[0.; CHUNK], &mut left, &mut right);
+                } else {
+                    modes.render(&mut left, &mut right);
+                }
+            }
+            [left, right].concat()
+        };
+        for (bent, straight) in play(true).iter().zip(play(false)) {
+            assert!((bent - straight).abs() < 1e-5, "{bent} {straight}");
         }
     }
 

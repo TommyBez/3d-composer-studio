@@ -52,6 +52,11 @@ impl Crew {
             store: Store::default(),
         }
     }
+    /// So many can start at once, without waiting for memory.
+    pub fn fill(&mut self, count: usize) {
+        self.players.fill(count);
+        self.synths.fill(count);
+    }
     /// Whoever has finished waits for the next part.
     pub fn dismiss(&mut self, mut player: Box<Player>) {
         if let Some(synth) = player.synth.take() {

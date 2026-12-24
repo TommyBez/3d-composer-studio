@@ -1,3 +1,4 @@
+import { house } from "../audio/house.ts"
 import { changeChords, restText } from "./bars.ts"
 import { entry, type SynthSound } from "./catalog.ts"
 import {
@@ -376,7 +377,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
       else if (isFinishing(param))
         change(
           { master: { ...song.master, [param]: level } },
-          "Master · " + mastering[param] + " " + shown(param, level, 6),
+          "Master · " + mastering[param] + " " + shown(param, level, house.tone),
         )
       else throw new Error("Unknown finishing · " + param.slice(0, 20))
     } else if (op === "space") {
@@ -530,7 +531,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
           add(
             id,
             { [op]: op === "pan" ? pct(amount) * 2 - 1 : pct(amount) },
-            params[op] + " · " + title + " " + shown(op, pct(amount), 12),
+            params[op] + " · " + title + " " + shown(op, pct(amount), house.band),
           )
       }
       return before !== song

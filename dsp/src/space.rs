@@ -85,7 +85,7 @@ const PLACES: [Design; 5] = [
         gap: 0.,
         walls: 0.,
         first: 3.,
-        second: 8.,
+        second: 8.03,
         lines: [
             9.38, 18.8, 29.85, 42.83, 53.34, 73.73, 84.82, 91.79, 101.6, 117.38, 125.15, 137.73,
             154.71, 160.94, 179.38, 185.14,
@@ -93,7 +93,7 @@ const PLACES: [Design; 5] = [
         decay: [1.9, 1.7, 1.],
         cross: [250., 5500.],
         band: [240., 11000.],
-        levels: [0., 0.377, 0.344, 1.149],
+        levels: [0., 0.377, 0.345, 1.147],
     },
     Design {
         gap: 23.,
@@ -112,8 +112,8 @@ const PLACES: [Design; 5] = [
     Design {
         gap: 30.,
         walls: 42.,
-        first: 13.,
-        second: 26.,
+        first: 12.9,
+        second: 25.8,
         lines: [
             24.0, 42.49, 59.13, 83.76, 94.45, 125.12, 133.24, 152.28, 173.21, 190.77, 202.26,
             222.01, 246.93, 256.3, 277.69, 292.69,
@@ -121,7 +121,7 @@ const PLACES: [Design; 5] = [
         decay: [5.2, 4.5, 1.8],
         cross: [250., 3000.],
         band: [220., 5500.],
-        levels: [0.273, 0.469, 0.26, 1.376],
+        levels: [0.271, 0.468, 0.26, 1.362],
     },
 ];
 
@@ -643,34 +643,33 @@ impl Ring {
     /// Reads between the frames, at an address that moves along a curve.
     #[inline(always)]
     pub fn follow(&self, address: usize, curve: [f32; 4], out: &mut [f32; SPAN], count: usize) {
-        let edge = self.edge;
-        let at = self.place(address + edge);
-        let data = &self.data[at..at + SPAN + 2 * edge];
-        let curve = curve.map(F4::splat);
-        let (one, two) = (F4::splat(1.), F4::splat(2.));
-        let (half, sixth) = (F4::splat(0.5), F4::splat(1. / 6.));
-        let mut time = F4::new([0., 1., 2., 3.]);
-        for t in (0..count).step_by(4) {
-            let delay = curve[0] + time * (curve[1] + time * (curve[2] + time * curve[3]));
-            time = time + F4::splat(4.);
-            let whole = delay.floor();
-            let f = delay - whole;
-            let whole = [whole.first(), whole.second(), whole.third(), whole.fourth()];
-            let load = |k: usize, i: usize| {
-                let from = (t + edge - 2) as f32 - whole[k];
-                F4::load(&data[from as usize + i..])
-            };
-            // So slow a delay hardly ever steps over a frame.
-            let [x3, x2, x1, x0] = if whole == [whole[0]; 4] {
-                from_fn(|i| load(0, i))
-            } else {
-                F4::transpose(from_fn(|k| load(k, k)))
-            };
-            // The cubic through the four frames around the point.
-            let (up, down, far) = (f + one, f - one, f - two);
-            let outer = f * down * sixth * (up * x3 - far * x0);
-            let inner = up * far * half * (down * x1 - f * x2);
-            (outer + inner).store(&mut out[t..]);
+        let at = self.place(address + self.edge);
+        let data = &self.data[at..at + SPAN + 2 * self.edge];
+        let from = |whole: f32| (self.edge as f32 - 2. - whole) as usize;
+        let [a, b, c, d] = curve.map(F4::splat);
+        let delay = |t: usize| {
+            let t = F4::splat(t as f32) + F4::new([0., 1., 2., 3.]);
+            a + t * (b + t * (c + t * d))
+        };
+        // So slow an address hardly ever steps over a frame. On its way it goes
+        // beyond the two ends by less than a hundredth of one.
+        let (start, end) = (curve[0], delay(count).first());
+        let whole = (start.min(end) - 0.01).floor();
+        if whole == (start.max(end) + 0.01).floor() {
+            let frames: [&[f32; SPAN]; 4] =
+                from_fn(|k| data[from(whole) + k..].first_chunk().unwrap_or(&[0.; SPAN]));
+            for t in (0..count).step_by(4) {
+                let f = delay(t) - F4::splat(whole);
+                cubic(f, frames.map(|x| F4::load(&x[t..]))).store(&mut out[t..]);
+            }
+        } else {
+            for t in (0..count).step_by(4) {
+                let whole = delay(t).floor();
+                let f = delay(t) - whole;
+                let whole = [whole.first(), whole.second(), whole.third(), whole.fourth()];
+                let frames = from_fn(|k| F4::load(&data[from(whole[k]) + t + k..]));
+                cubic(f, F4::transpose(frames)).store(&mut out[t..]);
+            }
         }
     }
     pub fn turn(&mut self, count: usize) {
@@ -679,6 +678,17 @@ impl Ring {
             self.head -= self.size;
         }
     }
+}
+
+// The cubic through four frames in a row, between the two in the middle.
+#[inline(always)]
+fn cubic(f: F4, [x3, x2, x1, x0]: [F4; 4]) -> F4 {
+    let (one, two) = (F4::splat(1.), F4::splat(2.));
+    let (half, sixth) = (F4::splat(0.5), F4::splat(1. / 6.));
+    let (up, down, far) = (f + one, f - one, f - two);
+    let outer = f * down * sixth * (up * x3 - far * x0);
+    let inner = up * far * half * (down * x1 - f * x2);
+    outer + inner
 }
 
 /// Four delays that swing, in frames, as slowly as the clock turns.
@@ -982,12 +992,14 @@ pub(crate) mod tests {
     #[test]
     fn echoes_are_soon_too_many_to_count() {
         for place in ALL {
-            for sides in [[1., 0.], [0., 1.], [1., 1.]] {
-                let tail = answer(RATE, place, sides, 0.5);
-                let [left, right] = tail.map(|x| dense_from(&x, RATE));
-                println!("{place:?} {sides:?} dense from {left} and {right} ms");
-                let limit = if place == Place::Plate { 30. } else { 80. };
-                assert!(left < limit && right < limit);
+            for rate in [32000., 44100., 48000., 88200., 96000., 192000.] {
+                for sides in [[1., 0.], [0., 1.], [1., 1.]] {
+                    let tail = answer(rate, place, sides, 0.2);
+                    let [left, right] = tail.map(|x| dense_from(&x, rate));
+                    println!("{place:?} {rate} {sides:?} dense from {left} and {right} ms");
+                    let limit = if place == Place::Plate { 30. } else { 80. };
+                    assert!(left < limit && right < limit);
+                }
             }
         }
     }
@@ -1170,15 +1182,19 @@ pub(crate) mod tests {
             ring.write(line, &ramp);
         }
         let (mut out, mut noise) = ([0.; SPAN], Noise(4));
-        for n in 0..4000 {
-            // A slow turn, right where the delay is a whole number of frames.
-            let top = (n % 40) as f32 - 20. + 2e-6 * noise.next();
-            let (bend, at) = (1e-8, 64. + 60. * noise.next());
-            let curve = [top - bend * at * at, 2. * bend * at, -bend, 0.];
-            ring.follow(line + 200, curve, &mut out, SPAN);
-            for (t, x) in out.iter().enumerate() {
-                let late = (5 * SPAN + t) as f32 - x - 200.;
-                assert!((late - top).abs() < 0.01);
+        // Slow turns right on a whole number of frames, and quick ones that step
+        // over it.
+        for (near, bend) in [(2e-6, 1e-8), (0.5, 1e-5)] {
+            for n in 0..4000 {
+                let top = (n % 40) as f32 - 20. + near * noise.next();
+                let at = 64. + 60. * noise.next();
+                let curve = [top - bend * at * at, 2. * bend * at, -bend, 0.];
+                ring.follow(line + 200, curve, &mut out, SPAN);
+                for (t, x) in out.iter().enumerate() {
+                    let late = (5 * SPAN + t) as f32 - x - 200.;
+                    let wanted = top - bend * (t as f32 - at).powi(2);
+                    assert!((late - wanted).abs() < 0.01);
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 //! The finishing of the whole mix: tone, width, glue, warmth and loudness, and
 //! the limiter that closes it.
-use crate::master::{self, Limiter};
+use crate::master::{self, Delay, Limiter, Smooth};
 use crate::math::pole;
 use crate::simd::F4;
 use std::array::from_fn;
@@ -92,10 +92,6 @@ pub type Design = [f32; 6];
 pub fn design(g: f64, k: f64, [direct, band, low]: [f64; 3]) -> Design {
     let a = 2. / (1. + g * (g + k));
     [a - 1., g * a, g * g * a, direct, band, low].map(|x| x as f32)
-}
-fn low_cut(hz: f64, rate: f32) -> Design {
-    let g = (PI * hz / rate as f64).tan();
-    design(g, SQRT_2, [1., -SQRT_2, -1.])
 }
 
 /// Four filters side by side, one per lane.
@@ -235,11 +231,41 @@ impl Envelope {
     }
 }
 
-/// The compressor of the bus, and the width of the image. Both work on middle
-/// and side.
+/// Splits the mix into its middle and its sides, and takes the lows out of the
+/// sides. Averages over 3 ms find them without turning a phase: what plays on
+/// the left stays there from 200 Hz on, and a mono mix passes as it is.
+struct Image {
+    /// Middle and side.
+    late: Delay<[f32; 2]>,
+    lows: Smooth,
+}
+impl Image {
+    /// The averages take values up to 1, and the sides may be louder.
+    const ROOM: f32 = 64.;
+    fn delay(rate: f32) -> usize {
+        (rate * 0.003) as usize
+    }
+    fn new(rate: f32) -> Self {
+        let delay = Self::delay(rate);
+        Self {
+            late: Delay::new(delay, [0.; 2]),
+            lows: Smooth::new(2 * delay + 2),
+        }
+    }
+    #[inline(always)]
+    fn split(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let (middle, side) = (0.5 * (left + right), 0.5 * (left - right));
+        let low = Self::ROOM * self.lows.push(side / Self::ROOM);
+        let [middle, side] = self.late.push([middle, side]);
+        (middle, side - low)
+    }
+}
+
+/// The compressor of the bus, and the width, which it hears as it will be.
 struct Glue {
-    /// Low cuts of what the detector hears of the middle, and of the side.
-    cuts: Filters,
+    image: Image,
+    /// A kick moves the band only with what it has above the cut.
+    cut: Filters,
     /// Depth, makeup and width.
     amounts: Glide<3>,
     pace: f32,
@@ -251,10 +277,6 @@ struct Glue {
     lowest: f32,
 }
 impl Glue {
-    /// A kick moves the band only above the first frequency. Below the second
-    /// one there are no sides.
-    const DEAF: f64 = 160.;
-    const MONO: f64 = 140.;
     /// The power in the middle of the knee: -20 dB.
     const KNEE: f32 = 0.01;
     /// The most that it takes off, which is 4 dB, and the share of it that a
@@ -263,9 +285,11 @@ impl Glue {
     const USUAL: f32 = 0.54;
 
     fn new(rate: f32) -> Self {
-        let cuts = [Self::DEAF, Self::MONO, Self::DEAF, Self::MONO];
+        let g = (PI * 160. / rate as f64).tan();
+        let cut = design(g, SQRT_2, [1., -SQRT_2, -1.]);
         Self {
-            cuts: Filters::new(cuts.map(|hz| low_cut(hz, rate))),
+            image: Image::new(rate),
+            cut: Filters::new([cut; 4]),
             amounts: Glide::new([0., 1., 1.].map(F4::splat)),
             pace: 1. - pole(0.008, rate),
             power: 0.,
@@ -283,9 +307,9 @@ impl Glue {
         self.lowest = 1.;
         for (l, r) in left.iter_mut().zip(right) {
             let [depth, makeup, width] = self.amounts.next(keep).map(F4::first);
-            let (middle, side) = (0.5 * (*l + *r), 0.5 * (*l - *r));
-            let heard = self.cuts.tick(F4::new([middle, side, 0., 0.]), keep);
-            let (heard, side) = (heard.first(), width * heard.second());
+            let (middle, side) = self.image.split(*l, *r);
+            let side = width * side;
+            let heard = self.cut.tick(F4::splat(middle), keep).first();
             self.power += self.pace * (heard * heard + side * side - self.power);
             // A soft knee with a ratio of two in its middle. It flattens out
             // where all is loud, which is for the limiter to handle.
@@ -298,7 +322,7 @@ impl Glue {
             *r = gain * makeup * (middle - side);
         }
         self.amounts.settle();
-        self.cuts.settle();
+        self.cut.settle();
         let levels = [&mut self.beats.level, &mut self.passages.level];
         for x in levels.into_iter().chain([&mut self.power]) {
             *x = settle(*x);
@@ -475,7 +499,7 @@ impl Finish {
 }
 /// Frames between the input and the output.
 pub fn latency(rate: f32) -> usize {
-    LATE + master::latency(rate)
+    Image::delay(rate) + LATE + master::latency(rate)
 }
 
 #[cfg(test)]
@@ -544,7 +568,8 @@ mod tests {
             let mut finish = Finish::with(FLAT, rate);
             let ([left, right], _) = finish.run([&input, &input], &[QUANTUM]);
             assert_eq!([&left, &right], [&input, &input], "{rate}");
-            assert_eq!(latency(rate), 11 + (rate * 0.006) as usize);
+            let parts = [rate * 0.003, 11., rate * 0.006];
+            assert_eq!(latency(rate), parts.map(|x| x as usize).iter().sum());
         }
     }
 
@@ -598,7 +623,24 @@ mod tests {
             let ([out, _], _) = finish.run([&left, &right], &[QUANTUM]);
             let [low, mid] = [50., 1000.].map(|hz| line(&out[48000..], hz, rate) / 0.1);
             assert!((mid - width as f64).abs() < 0.01, "{width}: {mid}");
-            assert!(low < 0.13 * width as f64 + 1e-9, "{width}: {low}");
+            assert!(low < 0.08 * width as f64 + 1e-9, "{width}: {low}");
+        }
+    }
+
+    #[test]
+    fn what_plays_on_the_left_stays_there() {
+        for rate in [44100., 96000.] {
+            let input = tones(rate, 2., &[(300., 0.1), (500., 0.1), (2000., 0.1)]);
+            let silence = vec![0.; input.len()];
+            let mut finish = Finish::with(FLAT, rate);
+            let (out, _) = finish.run([&input, &silence], &[QUANTUM]);
+            for hz in [300., 500., 2000.] {
+                let [left, right] = out.each_ref().map(|x| line(&x[rate as usize..], hz, rate));
+                assert!(
+                    db(right / left) < -30.,
+                    "{hz} Hz at {rate}: {right} of {left}"
+                );
+            }
         }
     }
 

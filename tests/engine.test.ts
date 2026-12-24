@@ -205,7 +205,7 @@ test("i livelli arrivano finché qualcuno guarda, nello stesso oggetto", async (
   ctx.play(0.5)
   await null
   const piano = tracks.get("piano")
-  assert.ok(meters.left > 0.01 && meters.right > 0.01 && piano && piano.peak > 0.001)
+  assert.ok(meters.left > 0.01 && meters.right > 0.01 && piano && piano.peak > -60)
   one()
   assert.deepEqual(names(sent(engine)), ["measure"])
   ctx.play(0.5)
@@ -249,16 +249,24 @@ test("un salto cade sul fotogramma del suo quarto, e il metronomo sui quarti", a
 test("una traccia che entra mentre il brano suona trova un sintetizzatore già pronto", async () => {
   const engine = await playing(song)
   const ctx = contextOf(engine)
+  const { dsp } = ctx.desk!.thread.processor as unknown as {
+    dsp: { memory: WebAssembly.Memory; desk_reserve: (idle: number) => void }
+  }
+  // The desk makes a synthesizer only when nobody is waiting. Asking for as many
+  // as are there takes no memory.
+  const waiting = (idle: number) => {
+    const { byteLength } = dsp.memory.buffer
+    dsp.desk_reserve(idle)
+    return dsp.memory.buffer.byteLength === byteLength
+  }
   ctx.play(1)
-  const { song: more } = addTrack(song, "lead", { instrument: "flute" })
-  const { memory } = ctx.desk!.thread.processor.dsp as unknown as { memory: WebAssembly.Memory }
-  engine.setProject({ song: more })
-  const { byteLength } = memory.buffer
+  engine.setProject({ song: addTrack(song, "lead", { instrument: "flute" }).song })
   assert.deepEqual(names(sent(engine)), ["reserve mix part"])
+  assert.ok(waiting(1))
   ctx.play(2)
+  // All the parts start again while those that they interrupt are still fading.
   engine.seek(1)
-  ctx.play(1)
-  // Each one weighs a megabyte.
-  assert.ok(memory.buffer.byteLength - byteLength < 3e5)
+  assert.ok(waiting(1))
+  assert.ok(!waiting(40))
   engine.dispose()
 })

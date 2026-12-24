@@ -1,4 +1,5 @@
-import type { Instrument, Song, Take } from "../music/session.ts"
+import { restSpans, restText } from "../music/bars.ts"
+import { loopBeats, type Instrument, type Song, type Take } from "../music/session.ts"
 import { bufferOf, channelsOf, encodeWav } from "./encoding.ts"
 import { finish, keyRate, presenceKey } from "./polish.ts"
 import type { Part } from "./tuning.ts"
@@ -186,22 +187,34 @@ async function resample(voice: Voice, rate: number): Promise<Voice> {
   const file = encodeWav(channelsOf(voice.audio), voice.audio.sampleRate, 32)
   return { ...voice, audio: await decoder.decodeAudioData(file) }
 }
+
 // One lap of the voice and of its key as they enter the desk: always as long as
 // the loop, in stereo and at the level of the voice. Takes of another length
-// are cut, or start again until the loop is over.
+// are cut, or start again until the loop is over. The bars where the voice rests
+// are silent.
 export type VoiceLap = { audio: AudioBuffer; key: AudioBuffer }
-const laps = new WeakMap<Voice, VoiceLap>()
-export function loopVoice(voice: Voice, lap: number) {
+const laps = new WeakMap<Voice, VoiceLap & { rests: string }>()
+export function loopVoice(voice: Voice, song: Song, lap: number): VoiceLap {
+  const rests = restText(song, "vocal")
   const known = laps.get(voice)
-  if (known?.audio.length === lap) return known
+  if (known?.audio.length === lap && known.rests === rests) return known
   const { sampleRate: rate, length } = voice.audio
   const ramp = Math.round(0.004 * rate)
+  const beat = lap / loopBeats(song)
+  const silent = restSpans(song, "vocal").map((span) => span.map((at) => Math.round(at * beat)))
   function tile(sample: (frame: number) => number) {
     const target = new Float32Array(lap)
     for (let start = 0; start < lap; start += length) {
       const count = Math.min(length, lap - start)
       for (let i = 0; i < count; i++)
         target[start + i] = sample(i) * Math.min(1, i / ramp, (count - 1 - i) / ramp)
+    }
+    for (const [from, to] of silent) {
+      target.fill(0, from, to)
+      for (let i = 0; i < ramp; i++) {
+        if (from) target[from - 1 - i] *= i / ramp
+        if (to < lap) target[to + i] *= i / ramp
+      }
     }
     return target
   }
@@ -216,7 +229,7 @@ export function loopVoice(voice: Voice, lap: number) {
     const before = Math.floor(at)
     return room[before] + (at - before) * (room[Math.min(last, before + 1)] - room[before])
   })
-  const made = { audio: bufferOf(sides, rate), key: bufferOf([follow], rate) }
+  const made = { audio: bufferOf(sides, rate), key: bufferOf([follow], rate), rests }
   laps.set(voice, made)
   return made
 }
