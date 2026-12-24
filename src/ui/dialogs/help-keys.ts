@@ -28,7 +28,8 @@ export const studioKeys: Shortcuts[] = [
   {
     title: "Play by hand",
     rows: [
-      ["Open or close the keys", "K"],
+      ["Open the keys", "K"],
+      ["Close the keys", "Esc"],
       ["Play the selected track", "A … L"],
       ["Octave lower, higher", "Z X"],
       ["Softer, louder", "C V"],
