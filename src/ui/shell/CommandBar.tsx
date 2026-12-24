@@ -130,8 +130,13 @@ const Happened = memo(function Happened() {
   }))
   const line = useRef<HTMLParagraphElement>(null)
   useLayoutEffect(() => {
-    const fade = line.current?.animate({ opacity: [0, 1, 1, 0], offset: [0, 0.04, 0.9, 1] }, noticeTime)
-    return () => fade?.cancel()
+    if (!line.current) return
+    const [come, go] = [120, 300]
+    const fades = [
+      line.current.animate({ opacity: [0, 1] }, come),
+      line.current.animate({ opacity: [1, 0] }, { delay: noticeTime - go, duration: go, fill: "forwards" }),
+    ]
+    return () => fades.forEach((fade) => fade.cancel())
   }, [notice])
   return (
     <div className="happened" role="status">
