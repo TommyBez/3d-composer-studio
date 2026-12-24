@@ -115,6 +115,42 @@ test("dentro una sezione si riscrivono solo le sue battute, e la musica gira lì
   expect(errors).toEqual([])
 })
 
+test("mentre si registra si vede ogni nota suonata, e alla fine tutta la ripresa o il suo mezzo", async ({
+  page,
+}) => {
+  const { errors } = await openStudio(page, { project: { song } })
+  await choose(page, "Melody")
+  await page.keyboard.press("k")
+  await page.keyboard.press("z")
+  const bar = page.getByRole("region", { name: "Play by hand" })
+  const record = bar.getByRole("button", { name: /Record what I play|Stop recording notes/ })
+  const low = +(await bar.locator("[data-pitch]:has(kbd)").first().getAttribute("data-pitch"))!
+  // Which of these notes have their whole row between the ruler and the velocities.
+  const seen = (...steps: number[]) =>
+    page.getByRole("application", { name: "Melody notes" }).evaluate(
+      (roll, pitches) => {
+        const row = parseFloat(getComputedStyle(roll).getPropertyValue("--row"))
+        const height = document.querySelector<HTMLElement>(".notes-over")!.offsetHeight
+        const top = (pitch: number) => (119 - pitch) * row - roll.scrollTop
+        return pitches.map((pitch) => top(pitch) >= 0 && top(pitch) + row <= height)
+      },
+      steps.map((step) => low + step),
+    )
+  expect(await seen(0)).toEqual([false])
+  await record.click()
+  await expect(record).toHaveText("Stop", { timeout: 8000 })
+  await play(page, [["KeyA", 0, 150]])
+  await expect.poll(() => seen(0)).toEqual([true])
+  await play(page, [["KeyK", 0, 150]])
+  await expect.poll(() => seen(0, 12)).toEqual([true, true])
+  await page.keyboard.press("x")
+  await play(page, [["KeyK", 0, 150]])
+  await expect.poll(() => seen(0, 24)).toEqual([false, true])
+  await record.click()
+  await expect.poll(() => seen(0, 6, 12, 18, 24)).toEqual([false, true, true, true, false])
+  expect(errors).toEqual([])
+})
+
 test("una tastiera MIDI aggiunge colpi alla batteria senza toccare quelli che c'erano", async ({ page }) => {
   await page.addInitScript(() => {
     const input = { id: "1", name: "Mini 25", state: "connected", onmidimessage: undefined as any }

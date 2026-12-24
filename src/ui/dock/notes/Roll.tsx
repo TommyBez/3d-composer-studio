@@ -39,7 +39,7 @@ function usualRow({ notes }: Editor, height: number, finger: boolean) {
 // The notes of a track as a drawing that one edits: a canvas for what is many,
 // elements for the ruler, the keys and what follows the pointer or the music.
 export const Roll = memo(function Roll({ id }: { id: TrackId }) {
-  const { studio: s } = useApp()
+  const { studio: s, hands } = useApp()
   const editor = editorOf(s)
   const [page] = useState(() => new Page(editor))
   const { part, progression, instrument, octave, rests, heard, locked } = useStore(s, (s) => ({
@@ -51,6 +51,7 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
     heard: !!s.song.tracks[id] && audible(s.song, id),
     locked: s.locked,
   }))
+  const { taking } = useStore(hands, (hands) => ({ taking: hands.writing && hands.track === id }))
   const set = useStore(editor, ({ grid, zoom, row, allPieces }) => ({ grid, zoom, row, allPieces }))
   if (editor.id !== id || editor.part !== part) editor.follow(id)
   const pitched = isPitched(id)
@@ -153,9 +154,8 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
     Object.assign(look, { color, heard, progression, per, rests: silent, range: written, lane })
     const to = anchor.current
     anchor.current = undefined
-    const changed = editor.told()
-    if (!drawn.current) {
-      const kept = editor.tops.get(id)
+    const kept = editor.tops.get(id)
+    if (!drawn.current || kept === undefined) {
       page.scrollTo(editor.left * view.beat, (kept ?? 0) * row)
       if (kept === undefined || page.empty) page.centre()
     } else if (to)
@@ -163,8 +163,8 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
         to.beat === undefined ? view.left : to.beat * view.beat - to.x!,
         to.row === undefined ? view.top : to.row * view.row - to.y!,
       )
-    // A part that somebody else has written is worth looking at.
-    else if (changed && page.empty) page.centre()
+    page.take(taking)
+    if (editor.told() && editor.sung()) page.gather(editor.notes)
     page.paint(paper !== drawn.current)
     drawn.current = paper
   })

@@ -2,7 +2,7 @@ import { maxNotes } from "../../../music/notation.ts"
 import { wholePart } from "../../../music/score.ts"
 import { isPitched, loopBeats, type Note, type TrackId } from "../../../music/session.ts"
 import { clamp, mod, plural } from "../../../music/theory.ts"
-import type { Studio } from "../../../studio.ts"
+import type { LogEntry, Studio } from "../../../studio.ts"
 import {
   add,
   copy,
@@ -79,6 +79,9 @@ export class Editor {
   // What the page does for a command that comes from elsewhere.
   reveal: (note: Pick<Note, "at" | "pitch">) => void = () => {}
   say: (text: string) => void = () => {}
+  private song?: string
+  // The last thing written in the history of the song that was looked at.
+  private read?: LogEntry
   private untold = false
   private chosen = new WeakMap<Note[], ReadonlySet<Note>>()
   private listeners = new Set<() => void>()
@@ -121,6 +124,12 @@ export class Editor {
   follow(id: TrackId) {
     const part = partOf(this.s, id)
     if (id === this.id && part === this.part) return
+    // Another song opens at its beginning, and each track where its notes are.
+    if (this.s.project.id !== this.song) {
+      this.song = this.s.project.id
+      this.left = 0
+      this.tops.clear()
+    }
     const before = this.selected
     const same = id === this.id
     this.id = id
@@ -138,6 +147,13 @@ export class Editor {
     this.untold = false
     this.listeners.forEach((listener) => listener())
     return true
+  }
+  // Returns whether what is new has just been sung: its notes arrive together.
+  sung() {
+    const [last] = this.s.history
+    if (last === this.read) return false
+    this.read = last
+    return last?.source === "record"
   }
   select(notes: Iterable<Note>, fresh = false) {
     this.selected = new Set(notes)

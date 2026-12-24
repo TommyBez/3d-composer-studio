@@ -58,6 +58,8 @@ export class Page {
   // 1 when the notes have changed, 2 when everything has.
   private stale = 0
   private drawn: { notes?: Note[]; selected?: ReadonlySet<Note> } = {}
+  // The notes there were before the take that is being played.
+  private before?: ReadonlySet<Note>
   private box?: Box
   private rect = { left: 0, top: 0 }
 
@@ -184,6 +186,34 @@ export class Page {
           ? y + view.row + above - view.height
           : view.top
     if (left !== view.left || top !== view.top) this.scrollTo(left, top)
+  }
+  // What is played by hand comes into view as it is written, moving the page no
+  // more than it takes, and all together when the take ends.
+  take(on: boolean) {
+    const { editor, before, drawn } = this
+    const { notes } = editor
+    this.before = on ? (before ?? new Set(notes)) : undefined
+    if (!before) return
+    const played = notes.filter((n) => !before.has(n))
+    if (!on) return this.gather(played)
+    const known = new Set(drawn.notes)
+    for (const note of played) if (!known.has(note)) this.include(note)
+  }
+  // Shows a note with a row beside it.
+  private include({ pitch }: Note) {
+    const { view } = this
+    const y = rowOf(view.rows, pitch) * view.row
+    const least = y + view.row - view.height
+    if (y < view.top) this.scrollTo(view.left, y - view.row)
+    else if (view.top < least) this.scrollTo(view.left, least + view.row)
+  }
+  // Shows all the rows of some notes, or their middle when they do not fit.
+  gather(notes: Note[]) {
+    const { view } = this
+    const rows = notes.map(({ pitch }) => rowOf(view.rows, pitch))
+    const [top, bottom] = [Math.min(...rows) * view.row, (Math.max(...rows) + 1) * view.row]
+    if (top >= view.top && bottom <= view.top + view.height) return
+    this.scrollTo(view.left, (top + bottom - view.height) / 2)
   }
   // Beyond the edge of the page a drag goes on, faster the farther it is.
   pull({ clientX, clientY }: { clientX: number; clientY: number }, elapsed: number, flat = false) {
