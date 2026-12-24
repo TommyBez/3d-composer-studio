@@ -1,0 +1,202 @@
+.dialog.activity-dialog {
+  width: min(640px, calc(100vw - 24px));
+}
+/* The same size with details open and closed: they scroll into view. */
+.activity-dialog.filled {
+  height: min(640px, calc(100dvh - 24px));
+}
+.activity-page {
+  outline: none;
+}
+.activity-dialog footer .activity-kept {
+  flex: 1;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.activity-now {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin-bottom: 10px;
+  padding: 0 7px 0 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-weight: 600;
+}
+.activity-now span {
+  flex: 1;
+}
+
+.activity-empty {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 44px 0 52px;
+  color: var(--text-2);
+  text-align: center;
+}
+.activity-empty p {
+  max-width: 40ch;
+  text-wrap: balance;
+}
+
+.activity-entry {
+  display: flex;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--edge);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.activity-entry:first-child {
+  border-top: 0;
+  padding-top: 6px;
+}
+.activity-entry > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-3);
+}
+.activity-entry.failed > svg {
+  color: #ff8d86;
+}
+.activity-entry > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.activity-entry h3 {
+  display: flex;
+  align-self: stretch;
+  gap: 16px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.activity-entry h3 > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.activity-entry h3 > small {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.activity-entry .wrong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  color: #ff8d86;
+}
+.activity-entry .wrong .button {
+  height: 26px;
+  margin: -4px 0;
+}
+.activity-changes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.activity-changes li {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  background: var(--control);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.activity-changes.activity-notes {
+  gap: 0 8px;
+}
+.activity-changes.activity-notes li {
+  padding: 0;
+  background: none;
+  font-size: 12.5px;
+}
+.activity-changes li:has(button) {
+  background: none;
+}
+.activity-more {
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 620;
+}
+.activity-more:hover {
+  color: var(--text);
+}
+
+.activity-entry details {
+  align-self: stretch;
+}
+.activity-entry summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -3px;
+  border-radius: var(--radius-s);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  list-style: none;
+  transition: color var(--quick);
+}
+.activity-entry summary::-webkit-details-marker {
+  display: none;
+}
+.activity-entry summary:hover {
+  color: var(--text);
+}
+.activity-entry summary svg {
+  transition: rotate var(--quick);
+}
+.activity-entry [open] summary svg {
+  rotate: 90deg;
+}
+.activity-entry dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 12px 0 14px;
+}
+.activity-entry dt {
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+.activity-entry dd {
+  color: var(--text);
+}
+.activity-entry figure + figure {
+  margin-top: 12px;
+}
+.activity-entry pre {
+  max-height: 210px;
+  margin: 5px 0 0;
+  padding: 9px 11px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: 500 11.5px/1.55 var(--mono);
+}
+@media (pointer: coarse) {
+  .activity-entry summary,
+  .activity-more {
+    min-height: 34px;
+  }
+  .activity-entry .wrong .button {
+    height: 36px;
+    margin: 0 0 0 -11px;
+  }
+}

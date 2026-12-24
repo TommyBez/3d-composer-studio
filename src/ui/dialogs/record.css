@@ -1,0 +1,263 @@
+.dialog.record-dialog {
+  width: min(620px, calc(100vw - 24px));
+}
+.record-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  outline: none;
+  container-type: inline-size;
+}
+
+.record-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 16px;
+}
+.record-plan p {
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-wrap: pretty;
+}
+.record-plan .toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.record-line {
+  display: flex;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--void);
+}
+.record-line > span {
+  display: flex;
+  flex: none;
+  width: 84px;
+}
+.record-line i {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 650;
+}
+/* What will be recorded, in the only colour that means recording. */
+.record-line ol {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  border-left: 2px solid var(--record);
+  background: color-mix(in srgb, var(--record) 15%, var(--void));
+}
+.record-line li {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  padding-left: 9px;
+}
+.record-line li + li {
+  border-left: 1px solid color-mix(in srgb, var(--record) 30%, var(--void));
+}
+.record-line b {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.record-line small {
+  display: none;
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+/* Too many bars for the names of their chords: numbers, every four. */
+.record-line .many li {
+  min-width: 1px;
+  padding-left: 4px;
+}
+.record-line .many li:not(:nth-child(4n + 1)) {
+  border-color: transparent;
+}
+.record-line .many b {
+  display: none;
+}
+.record-line .many small {
+  display: block;
+  width: 0;
+}
+
+.no-microphone {
+  display: flex;
+  gap: 9px;
+  color: #ff8d86;
+  font-size: 12.5px;
+  text-wrap: pretty;
+}
+.no-microphone svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.record-takes {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--edge);
+}
+.record-take {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-top: 1px solid var(--edge);
+}
+.record-take > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  margin: 3px 0 3px -10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  text-align: left;
+  transition: background var(--quick);
+}
+.record-take > button:hover {
+  background: var(--control);
+}
+.record-take > button:active {
+  background: var(--hover);
+}
+.record-take > button > svg {
+  flex: none;
+  color: var(--accent);
+}
+.take-text {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-wrap: pretty;
+}
+.take-text b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+.take-text small {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.take-start {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px 0 11px;
+  border-radius: 15px;
+  background: var(--control);
+  transition: background var(--quick);
+}
+.record-take > button:hover .take-start {
+  background: var(--pressed);
+}
+.take-start i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--record);
+}
+.take-start em {
+  font-size: 12.5px;
+  font-style: normal;
+  font-weight: 620;
+}
+.record-take > label {
+  position: relative;
+  margin-right: -8px;
+}
+.record-take > label:has(:focus-visible) {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.record-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.record-hints li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  text-wrap: pretty;
+}
+.record-hints svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-3);
+}
+
+/* On a phone the red dot alone says what the button does. */
+@container (max-width: 480px) {
+  .record-plan {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .record-plan .toggle {
+    justify-self: start;
+  }
+  .record-line .some li {
+    padding-left: 4px;
+  }
+  .record-line .some b {
+    display: none;
+  }
+  .record-line .some small {
+    display: block;
+    width: 0;
+  }
+  .record-take > button {
+    gap: 12px;
+  }
+  .take-start {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .take-start i {
+    width: 13px;
+    height: 13px;
+  }
+  .take-start em,
+  .record-take > label span {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .record-dialog .keys {
+    display: none;
+  }
+  .record-plan .toggle {
+    height: 36px;
+  }
+  .record-take > label {
+    height: 44px;
+  }
+}

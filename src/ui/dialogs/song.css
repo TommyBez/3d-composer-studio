@@ -1,0 +1,436 @@
+.dialog.song-dialog {
+  container-type: inline-size;
+  width: min(900px, calc(100vw - 24px));
+  height: min(752px, calc(100dvh - 24px));
+}
+.song-dialog .contents {
+  padding: 0;
+  overflow: hidden;
+}
+.song-page {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  height: 100%;
+  border-top: 1px solid var(--edge);
+}
+.song-tabs {
+  display: none;
+}
+
+/* The styles */
+.song-styles {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--edge);
+}
+.song-search {
+  position: relative;
+  flex: none;
+  padding: 12px 12px 10px;
+}
+.song-search > svg {
+  position: absolute;
+  top: 21px;
+  left: 22px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.song-search .field {
+  padding: 0 10px 0 31px;
+}
+.song-search .field:not(:placeholder-shown) {
+  padding-right: 34px;
+}
+.song-search .icon-button {
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  translate: 0 -49%;
+}
+.song-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.song-list:focus-visible {
+  outline-offset: -2px;
+}
+.song-list .caption {
+  position: sticky;
+  top: 0;
+  padding: 10px 10px 5px;
+  background: var(--raised);
+}
+.song-list [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  scroll-margin: 34px 0 8px;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-weight: 560;
+  cursor: pointer;
+}
+.song-list [role="option"]:hover {
+  background: var(--control);
+  color: var(--text);
+}
+.song-list [aria-selected="true"],
+.song-list [aria-selected="true"]:hover {
+  background: var(--pressed);
+  color: var(--text);
+}
+.song-list em {
+  color: var(--text-3);
+  font-size: 11px;
+  font-style: normal;
+}
+.song-list small {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.song-list [aria-selected="true"] :is(em, small) {
+  color: var(--text-2);
+}
+.song-list > .form-hint {
+  padding: 10px;
+}
+
+/* What the song has */
+.song-settings {
+  min-height: 0;
+  padding: 0 24px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.song-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 0;
+}
+.song-part + .song-part {
+  border-top: 1px solid var(--edge);
+}
+.song-part > header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 20px;
+}
+.song-part h3 {
+  font-size: 13.5px;
+}
+.song-style {
+  gap: 6px;
+}
+.song-style h3 {
+  font-size: 17px;
+  line-height: 22px;
+}
+.song-band {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 8px;
+}
+.song-band ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 13px;
+  padding: 6px 0 0;
+  font-size: 12px;
+}
+.song-band li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+}
+.song-band :is(i, svg) {
+  color: var(--accent);
+}
+.song-band i {
+  width: 7px;
+  height: 7px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.song-band .plays {
+  color: var(--text);
+}
+.song-band .button {
+  flex: none;
+}
+.song-part .slider {
+  flex: 1;
+  max-width: 168px;
+}
+.song-part output {
+  width: 34px;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: right;
+}
+
+/* The sheet: four bars on a line */
+.song-harmony > header {
+  align-items: center;
+}
+.song-harmony > header .form-hint {
+  flex: 1;
+  text-align: right;
+}
+.song-harmony h4 {
+  margin: 3px 0 -3px;
+}
+.song-sheet {
+  display: grid;
+  grid-template-columns: 20px repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+}
+.song-sheet > .digits {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.song-sheet input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--control);
+  font-size: 15px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  transition: background var(--quick);
+}
+.song-sheet input::placeholder {
+  color: var(--text-3);
+}
+.song-sheet input:hover {
+  background: var(--hover);
+}
+.song-sheet .same {
+  color: var(--text-3);
+}
+.song-sheet .chosen {
+  background: var(--pressed);
+  color: var(--text);
+}
+.song-sheet input:focus {
+  outline: 1.5px solid var(--text-2);
+  outline-offset: -1.5px;
+}
+.song-sheet .next {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.song-sheet input.wrong {
+  color: #ff8d86;
+  outline: 1.5px solid var(--hot);
+  outline-offset: -1.5px;
+}
+.song-sheet [data-sounding] {
+  box-shadow: inset 0 -2.5px 0 var(--text);
+}
+.song-sheet .song-problem {
+  grid-column: 2 / -1;
+}
+.song-part .song-problem {
+  color: #ff8d86;
+  font-size: 12px;
+}
+.song-bar-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.song-bar-tools .form-name {
+  min-width: 44px;
+  margin-right: 4px;
+  font-size: 12.5px;
+  font-weight: 620;
+}
+.song-bar-tools .all {
+  margin-left: auto;
+}
+.song-ideas {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.song-ideas button {
+  height: 30px;
+  overflow: hidden;
+  border-radius: var(--radius-s);
+  background: var(--control);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 640;
+  transition: background var(--quick);
+}
+.song-ideas button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.song-ideas button[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--on-accent);
+}
+
+.song-footer {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.song-footer .form-hint {
+  padding-left: 8px;
+}
+.song-footer > :last-child {
+  margin-left: auto;
+}
+
+/* A phone: one part at a time, chosen on top. */
+@container (max-width: 620px) {
+  .song-page {
+    display: flex;
+    flex-direction: column;
+    border: 0;
+  }
+  .song-tabs {
+    display: flex;
+    flex: none;
+    margin: 0 16px 10px;
+  }
+  .song-tabs > button {
+    flex: 1;
+  }
+  .song-styles {
+    flex: 1;
+    border: 0;
+  }
+  .song-search {
+    padding: 0 16px 6px;
+  }
+  .song-search > svg {
+    top: 9px;
+    left: 26px;
+  }
+  .song-search .icon-button {
+    right: 18px;
+    translate: 0 -57%;
+  }
+  .song-settings {
+    padding: 0 16px;
+  }
+  [data-part="style"] .song-settings {
+    flex: none;
+    border-top: 1px solid var(--edge);
+  }
+  [data-part="groove"] .song-styles,
+  [data-part="harmony"] .song-styles,
+  [data-part="style"] .song-part:not(.song-style),
+  [data-part="groove"] .song-part:not(.song-groove),
+  [data-part="harmony"] .song-part:not(.song-harmony) {
+    display: none;
+  }
+  .song-part + .song-part {
+    border: 0;
+  }
+  .song-groove > header,
+  .song-harmony > header .form-hint,
+  .song-style .song-reach,
+  .song-footer .form-hint {
+    display: none;
+  }
+  /* The button beside the name leaves the whole width to the players. */
+  .song-style {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+  .song-style > header {
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+  .song-style > p,
+  .song-band ul {
+    grid-column: 1 / -1;
+  }
+  .song-band {
+    display: contents;
+  }
+  .song-band ul {
+    padding: 0;
+  }
+  .song-band .button {
+    grid-area: 1 / 2;
+    align-self: center;
+  }
+  .song-harmony > header .select {
+    margin-left: auto;
+  }
+  .song-part .slider {
+    max-width: none;
+  }
+  .song-groove {
+    gap: 20px;
+  }
+  .song-groove .form-hint {
+    flex-basis: 100%;
+  }
+  .song-bar-tools :is(svg, .all span) {
+    display: none;
+  }
+  .song-sheet {
+    grid-template-columns: 16px repeat(4, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .song-sheet input {
+    padding: 0 7px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 620px) {
+  .dialog.song-dialog {
+    height: calc(100dvh - 24px);
+  }
+}
+@media (pointer: coarse) {
+  .song-tabs > button,
+  .song-part .segmented > button {
+    height: 36px;
+  }
+  .song-list [role="option"] {
+    height: 40px;
+  }
+  .song-search .field {
+    height: 38px;
+    /* Smaller, and the phone would zoom in on it. */
+    font-size: 16px;
+  }
+  .song-search > svg {
+    margin-top: 3px;
+  }
+  .song-sheet input {
+    height: 44px;
+    font-size: 16px;
+  }
+  .song-ideas button {
+    height: 38px;
+  }
+}
