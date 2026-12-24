@@ -493,7 +493,7 @@ export class Engine {
   }
 
   // The section to repeat, unless it is all the song.
-  private get cycle() {
+  get cycle() {
     const { section, cycling, song } = this
     return cycling && section && section.to - section.from < loopBeats(song) ? section : undefined
   }

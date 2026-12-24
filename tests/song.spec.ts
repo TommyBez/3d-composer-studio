@@ -429,6 +429,12 @@ test("un file cantato diventa note o voce, e la finestra dice prima che cosa sos
 }) => {
   const { errors, saved } = await openStudio(page, { project: { song: session(true) } })
   const panel = record(page)
+  // Of the bars that go round, only they are recorded.
+  await page.keyboard.press("l")
+  await openRecord(page)
+  await expect(panel.getByText(/then bars 1–2 once, 3\.9\ss\. It ends by itself\./)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("l")
   await openRecord(page)
   await expect(panel.getByText(/one whole loop: 4 bars, 7\.9\ss\. It ends by itself\./)).toBeVisible()
   await expect(panel.getByRole("button", { name: "Record Voice" })).toHaveAccessibleDescription(

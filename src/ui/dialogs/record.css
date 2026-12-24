@@ -82,13 +82,12 @@
   font-size: 11px;
   white-space: nowrap;
 }
-/* Too many bars for the names of their chords: numbers, every four. */
+/* Too many bars for the names of their chords: a few numbers. */
 .record-line .many li {
-  min-width: 1px;
-  padding-left: 4px;
+  padding: 0;
 }
-.record-line .many li:not(:nth-child(4n + 1)) {
-  border-color: transparent;
+.record-line .many li:not(.numbered) {
+  border: 0;
 }
 .record-line .many b {
   display: none;
@@ -96,6 +95,7 @@
 .record-line .many small {
   display: block;
   width: 0;
+  padding-left: 4px;
 }
 
 .no-microphone {

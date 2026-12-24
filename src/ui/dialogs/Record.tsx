@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import type { CaptureTarget } from "../../music/edits.ts"
+import { songOf } from "../../music/section.ts"
 import {
   instruments,
   loopBeats,
@@ -77,16 +78,22 @@ function howLong(song: Song) {
   return text.replaceAll(" ", "\u00a0")
 }
 
-// What happens after the press: four beats, then the loop with its chords.
+// What happens after the press: four beats, then the loop with its chords, or only
+// the bars of it that go round.
 const Plan = memo(function Plan() {
   const { studio: s } = useApp()
-  const { progression, length, playing, metronome } = useStore(s, (s) => ({
-    progression: s.song.progression,
-    length: howLong(s.song),
+  const { song, cycle, playing, metronome } = useStore(s, (s) => ({
+    song: s.song,
+    cycle: s.engine.cycle,
     playing: s.playing,
     metronome: s.engine.metronome,
   }))
+  const recorded = cycle ? songOf(song, cycle) : song
+  const { progression } = recorded
   const bars = progression.length
+  const first = (cycle?.from ?? 0) / 4 + 1
+  const which = bars > 1 ? `bars ${first}–${first + bars - 1}` : `bar ${first}`
+  const every = bars > 64 ? 16 : bars > 32 ? 8 : 4
   return (
     <div className="record-plan">
       <div className="record-line" aria-hidden="true">
@@ -97,16 +104,17 @@ const Plan = memo(function Plan() {
         </span>
         <ol className={bars > 8 ? "many" : bars > 4 ? "some" : ""}>
           {progression.map((chord, i) => (
-            <li key={i}>
+            <li key={i} className={i % every ? undefined : "numbered"}>
               <b>{chord}</b>
-              <small>{i % 4 === 0 && i + 1}</small>
+              <small>{i % every === 0 && first + i}</small>
             </li>
           ))}
         </ol>
       </div>
       <p>
-        {playing && "The song goes on. "}Four beats to get ready, then one whole loop: {plural(bars, "bar")},{" "}
-        {length}. It ends by itself.
+        {playing && "The song goes on. "}Four beats to get ready, then{" "}
+        {cycle ? which + " once" : "one whole loop: " + plural(bars, "bar")}, {howLong(recorded)}. It ends by
+        itself.
       </p>
       <Toggle
         on={metronome}
@@ -121,9 +129,12 @@ const Plan = memo(function Plan() {
   )
 })
 
-// What a track already has, as one would call it.
-const written = ({ notes, enabled, pattern, figure }: Channel) =>
-  notes?.length ? "its " + plural(notes.length, "note") : (enabled || pattern || figure) && "its part"
+// What a track already has, as one would call it: a take changes all of it, or the
+// bars that go round.
+function written({ notes, enabled, pattern, figure }: Channel, cycling: boolean) {
+  if (!notes?.length && !enabled && !pattern && !figure) return
+  return cycling ? "those bars" : notes?.length ? "its " + plural(notes.length, "note") : "its part"
+}
 
 function Choice({
   id,
@@ -172,10 +183,10 @@ function Choice({
 // The selected track under the hands. The voice is not played but sung.
 const ByHand = memo(function ByHand() {
   const { studio: s, ui, hands } = useApp()
-  const { track, name, now } = useStore(s, ({ song }) => {
+  const { track, name, now } = useStore(s, ({ song, engine }) => {
     const { track } = hands
     if (!track) return { track, name: "", now: "" }
-    const part = written(song.tracks[track])
+    const part = written(song.tracks[track], !!engine.cycle)
     const change = part && (hands.adding ? " · adds to " : " · replaces ") + part
     return {
       track,
@@ -204,11 +215,13 @@ const ByHand = memo(function ByHand() {
 
 const Take = memo(function Take({ id, icon, how, keys }: (typeof takes)[number]) {
   const { studio: s, ui } = useApp()
-  const { name, now } = useStore(s, ({ song, project }) => {
+  const { name, now } = useStore(s, ({ song, project, engine }) => {
     const name = trackName(id, song)
-    if (id === "vocal")
-      return { name, now: project.take ? "Replaces the voice recorded before" : "Nothing recorded yet" }
-    const part = written(song.tracks[id])
+    if (id === "vocal") {
+      const before = engine.cycle ? "Replaces the voice of those bars" : "Replaces the voice recorded before"
+      return { name, now: project.take ? before : "Nothing recorded yet" }
+    }
+    const part = written(song.tracks[id], !!engine.cycle)
     const now = instruments[song.tracks[id].instrument] + (part ? " · replaces " + part : "")
     return { name, now }
   })
