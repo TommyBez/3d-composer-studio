@@ -81,8 +81,8 @@ function Nothing() {
   return (
     <div className="activity-empty">
       <p>
-        Here you will find what you asked, what changed in the song, and what you recorded. The latest comes
-        first.
+        Requests and recordings are listed here, the latest first, with what each one changed. What you change
+        by hand is not: Undo takes it back.
       </p>
       <Button
         onClick={() => {

@@ -11,6 +11,7 @@ import { removeBar, repeatBar, restBars, takeAfter } from "./music/bars.ts"
 import { barsOf, sectionAt, songOf, written, type Section } from "./music/section.ts"
 import { wholePart } from "./music/score.ts"
 import { punchIn } from "./audio/vocal.ts"
+import { changeOf } from "./music/changes.ts"
 import type { SynthSound } from "./music/catalog.ts"
 import {
   addTrack,
@@ -128,7 +129,8 @@ function unsaved(error: unknown) {
     : "This browser does not keep the song. Save a copy to disk before leaving."
 }
 
-const stepped = (redo: boolean) => (redo ? "Change restored" : "Change undone")
+const stepped = (redo: boolean, from: Project, to: Project) =>
+  redo ? "Redone: " + changeOf(from, to) : "Undone: " + changeOf(to, from)
 const kept = "Your last song is saved"
 
 function message(error: unknown) {
@@ -497,10 +499,11 @@ export class Studio {
     const to = redo ? this.previous : this.future
     const target = from.pop()
     if (!target) return
-    to.push(this.project)
+    const { project } = this
+    to.push(project)
     this.lastEdit = undefined
     this.update(target)
-    this.notify(stepped(redo))
+    this.notify(stepped(redo, project, target))
   }
   // Whatever was still under way was about the song that goes away, and so are
   // its steps, which wait for it to come back. Returns the way back to a song
@@ -748,6 +751,7 @@ export class Studio {
     const redo = asked.includes("redo")
     const back = redo || asked.includes("undo")
     const target = back ? (redo ? this.future : this.previous).at(-1) : undefined
+    const step = target && stepped(redo, this.project, target)
     const base = target ?? this.project
     const result = applyEdits(base.song, inference.edits, !!base.take)
     const { labels, capture, control, hum } = result
@@ -784,7 +788,7 @@ export class Studio {
       this.selected = selected && Object.hasOwn(song.tracks, selected) ? selected : undefined
       this.commit({ ...this.project, song })
     }
-    if (target) labels.unshift(stepped(redo))
+    if (step) labels.unshift(step)
     if (control && control !== "undo" && control !== "redo") labels.push(control)
     if (capture) labels.push("Recording · " + trackName(capture, song))
     this.log(entry)

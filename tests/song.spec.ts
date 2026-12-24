@@ -536,7 +536,7 @@ test("l'attività racconta richieste, comandi ed errori, dalla più recente", as
   const entries = panel.locator("ol > li")
   await expect(entries).toHaveCount(3)
   await expect(entries.nth(0)).toContainText("The model did not answer in time.")
-  await expect(entries.nth(1)).toContainText("Change undone")
+  await expect(entries.nth(1)).toContainText("Undone: Tempo " + song.bpm + " to 132 BPM · Volume of Drums")
   await expect(entries.nth(2).getByRole("list", { name: "What changed" })).toHaveText(
     "132 BPMVolume · Drums 80%",
   )
@@ -575,7 +575,7 @@ test("dall'attività si scrive una richiesta, si riprova, si ferma quella in cor
   expect(prompts).toEqual(["Darker", "Darker"])
 
   await panel.getByRole("button", { name: "Clear activity" }).click()
-  await expect(panel.getByText("Here you will find what you asked")).toBeVisible()
+  await expect(panel.getByText("Requests and recordings are listed here")).toBeVisible()
   await page.keyboard.press("Escape")
   await ask(page, "Wait")
   await menu(page, /^Activity/)

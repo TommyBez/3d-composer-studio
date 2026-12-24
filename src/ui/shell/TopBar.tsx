@@ -23,6 +23,7 @@ import {
 } from "lucide-react"
 import { openable } from "../../files.ts"
 import { clock, lengthOf, place } from "../../music/bars.ts"
+import { changeOf } from "../../music/changes.ts"
 import { changeKey, loopBeats, trackName } from "../../music/session.ts"
 import { keyName, mod, pitchNames } from "../../music/theory.ts"
 import { maxName } from "../../music/project.ts"
@@ -385,18 +386,31 @@ function MasterMeter() {
 
 function Changes() {
   const { studio: s } = useApp()
-  const { undo, redo } = useStore(s, (s) => ({
-    undo: s.previous.length > 0 && !s.locked,
-    redo: s.future.length > 0 && !s.locked,
+  const { project, before, after } = useStore(s, (s) => ({
+    project: s.project,
+    before: s.locked ? undefined : s.previous.at(-1),
+    after: s.locked ? undefined : s.future.at(-1),
   }))
+  const undo = useMemo(() => before && changeOf(before, project), [before, project])
+  const redo = useMemo(() => after && changeOf(project, after), [after, project])
   return (
     <div className="pair">
       {/* Whoever goes back with the keyboard stays on the button after the last step. */}
-      <IconButton icon={Undo2} label="Undo" keys="Mod+Z" aria-disabled={!undo} onClick={() => s.undo()} />
+      <IconButton
+        icon={Undo2}
+        label="Undo"
+        keys="Mod+Z"
+        data-tip={undo ? "Undo: " + undo : "Undo"}
+        aria-description={undo}
+        aria-disabled={!undo}
+        onClick={() => s.undo()}
+      />
       <IconButton
         icon={Redo2}
         label="Redo"
         keys="Shift+Mod+Z"
+        data-tip={redo ? "Redo: " + redo : "Redo"}
+        aria-description={redo}
         aria-disabled={!redo}
         onClick={() => s.undo(true)}
       />

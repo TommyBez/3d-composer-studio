@@ -50,7 +50,7 @@ test("“annulla e rallenta” è una risposta sola, e un solo passo indietro la
   await expect(bpm(page)).toHaveValue("140")
   await ask("undo that, and slower")
   await expect(bpm(page)).toHaveValue("96")
-  await expect(page.locator(".notice")).toContainText("Change undone")
+  await expect(page.locator(".notice")).toContainText("Undone: Tempo 120 to 140 BPM")
   await undo(page)
   await expect(bpm(page)).toHaveValue("120")
   await undo(page)

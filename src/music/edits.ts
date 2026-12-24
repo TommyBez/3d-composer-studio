@@ -190,7 +190,7 @@ export function playBand(song: Song) {
   return song
 }
 
-const params = {
+export const params = {
   volume: "Volume",
   pan: "Pan",
   tone: "Filter",
@@ -201,7 +201,7 @@ const params = {
 }
 const isParam = (op: string): op is keyof typeof params => Object.hasOwn(params, op)
 const isFinishing = (name: string): name is keyof typeof mastering => Object.hasOwn(mastering, name)
-const echoNames: Record<Echo, string> = {
+export const echoNames: Record<Echo, string> = {
   0.25: "1/16",
   0.5: "1/8",
   0.75: "1/8 dotted",
