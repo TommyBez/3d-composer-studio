@@ -118,81 +118,87 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
   const shared = s.tracks.filter((other) => plugged(song, other)).length > 1
   return (
     <div className="sound" style={{ "--accent": trackColor(id) } as CSSProperties}>
-      <header>
-        <i className="dot" />
-        <h2 className="cut">{name}</h2>
-        <TrackMenu id={id} />
+      <div className="sound-column">
+        <header>
+          <i className="dot" />
+          <h2 className="cut">{name}</h2>
+          <TrackMenu id={id} />
+          {!voice && (
+            <IconButton
+              icon={previewing ? Square : Play}
+              size={14}
+              className="small"
+              label={(previewing ? "Stop previewing " : "Preview ") + name}
+              active={previewing}
+              disabled={playing || locked || !c.volume || !song.volume || c.notes?.length === 0}
+              onClick={() => (previewing ? s.engine.stopAudition() : void s.engine.audition(id))}
+            />
+          )}
+        </header>
+        {voice ? <VoicePicker /> : <InstrumentPicker id={id} />}
         {!voice && (
-          <IconButton
-            icon={previewing ? Square : Play}
-            size={14}
-            className="small"
-            label={(previewing ? "Stop previewing " : "Preview ") + name}
-            active={previewing}
-            disabled={playing || locked || !c.volume || !song.volume || c.notes?.length === 0}
-            onClick={() => (previewing ? s.engine.stopAudition() : void s.engine.audition(id))}
-          />
+          <Group title="Shape" reset={reset(Object.keys(shape) as Param[])}>
+            {(Object.keys(shape) as (keyof typeof shape)[]).map((param) => knob(param, shape[param]))}
+          </Group>
         )}
-      </header>
-      {voice ? <VoicePicker /> : <InstrumentPicker id={id} />}
-      {!voice && (
-        <Group title="Shape" reset={reset(Object.keys(shape) as Param[])}>
-          {(Object.keys(shape) as (keyof typeof shape)[]).map((param) => knob(param, shape[param]))}
+      </div>
+      <div className="sound-column">
+        <Group title="Channel" reset={reset(bands)}>
+          {bands.map((param) => knob(param, param === "comp" ? "Comp" : strip[param]))}
         </Group>
-      )}
-      <Group title="Channel" reset={reset(bands)}>
-        {bands.map((param) => knob(param, param === "comp" ? "Comp" : strip[param]))}
-      </Group>
-      <Group title="Place">
-        {(Object.keys(sends) as (keyof typeof sends)[]).map((param) => knob(param, sends[param]))}
-        {voice && knob("tone", "Filter")}
-        {isPitched(id) && (
-          <div className="stepper" role="group" aria-label={name + " octave"}>
-            <span>
-              <IconButton
-                icon={Minus}
-                size={13}
-                className="small"
-                label="Octave down"
-                disabled={locked || c.octave <= -2}
-                onClick={() => s.track(id, { octave: c.octave - 1 })}
-              />
-              <b className="digits">{(c.octave > 0 ? "+" : "") + c.octave}</b>
-              <IconButton
-                icon={Plus}
-                size={13}
-                className="small"
-                label="Octave up"
-                disabled={locked || c.octave >= 2}
-                onClick={() => s.track(id, { octave: c.octave + 1 })}
-              />
-            </span>
-            <small>Octave</small>
+        <Group title="Place">
+          {(Object.keys(sends) as (keyof typeof sends)[]).map((param) => knob(param, sends[param]))}
+          {voice && knob("tone", "Filter")}
+          {isPitched(id) && (
+            <div className="stepper" role="group" aria-label={name + " octave"}>
+              <span>
+                <IconButton
+                  icon={Minus}
+                  size={13}
+                  className="small"
+                  label="Octave down"
+                  disabled={locked || c.octave <= -2}
+                  onClick={() => s.track(id, { octave: c.octave - 1 })}
+                />
+                <b className="digits">{(c.octave > 0 ? "+" : "") + c.octave}</b>
+                <IconButton
+                  icon={Plus}
+                  size={13}
+                  className="small"
+                  label="Octave up"
+                  disabled={locked || c.octave >= 2}
+                  onClick={() => s.track(id, { octave: c.octave + 1 })}
+                />
+              </span>
+              <small>Octave</small>
+            </div>
+          )}
+        </Group>
+        {plugged(song, id) && (
+          <div className="effects" role="group" aria-label="Chord effects">
+            {(["leslie", "phaser"] as const).map((effect) => (
+              <Toggle
+                key={effect}
+                on={song[effect]}
+                data-tip={shared ? "Shared by the chord keyboards" : undefined}
+                disabled={locked}
+                onClick={() => s.edit({ [effect]: !song[effect] })}
+              >
+                {effect === "leslie" ? "Rotary speaker" : "Phaser"}
+              </Toggle>
+            ))}
           </div>
         )}
-      </Group>
-      {plugged(song, id) && (
-        <div className="effects" role="group" aria-label="Chord effects">
-          {(["leslie", "phaser"] as const).map((effect) => (
-            <Toggle
-              key={effect}
-              on={song[effect]}
-              data-tip={shared ? "Shared by the chord keyboards" : undefined}
-              disabled={locked}
-              onClick={() => s.edit({ [effect]: !song[effect] })}
-            >
-              {effect === "leslie" ? "Rotary speaker" : "Phaser"}
-            </Toggle>
-          ))}
-        </div>
-      )}
-      {!voice && <Pattern id={id} />}
-      <Bars id={id} />
-      {ui.dock !== "notes" && !voice && (
-        <Button icon={KeyboardMusic} className="wide" onClick={() => ui.set({ dock: "notes" })}>
-          Edit notes
-        </Button>
-      )}
+      </div>
+      <div className="sound-column">
+        {!voice && <Pattern id={id} />}
+        <Bars id={id} />
+        {ui.dock !== "notes" && !voice && (
+          <Button icon={KeyboardMusic} className="wide" onClick={() => ui.set({ dock: "notes" })}>
+            Edit notes
+          </Button>
+        )}
+      </div>
     </div>
   )
 })

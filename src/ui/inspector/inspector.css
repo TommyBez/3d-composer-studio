@@ -7,13 +7,17 @@
   gap: 4px;
   padding: 8px 12px 14px;
 }
-.sound > header {
+/* Side by side only in the editor, see below. */
+.sound-column {
+  display: contents;
+}
+.sound-column > header {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 30px;
 }
-.sound > header h2 {
+.sound-column > header h2 {
   flex: 1;
   font-size: 13.5px;
 }
@@ -170,6 +174,31 @@
   }
   .bars-played button {
     height: 34px;
+  }
+  .bars-played button:nth-child(4n + 1):nth-child(8n + 1) {
+    margin-left: 0;
+  }
+}
+/* The editor of a tablet has room to the side: in columns everything is in sight. */
+@media (min-width: 760px) {
+  .dock-page .sound {
+    flex: 1 0 auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    padding: 0;
+  }
+  .dock-page .sound-column {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 14px 12px;
+  }
+  .dock-page .sound-column + .sound-column {
+    border-left: 1px solid var(--line);
+  }
+  .dock-page .sound-column > .group:first-child {
+    padding-top: 4px;
   }
 }
 /* A long song stays within the panel. */

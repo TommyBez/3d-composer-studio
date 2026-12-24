@@ -98,6 +98,24 @@ test("l’editor non prende mai lo spazio di tutto il resto", async ({ page }) =
   }
 })
 
+test.describe("sul tablet", () => {
+  test.use({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true })
+
+  test("il suono e il master si aprono interi, senza scorrere", async ({ page }) => {
+    const { errors } = await openStudio(page, { project: { song: long } })
+    for (const [name, last] of [
+      ["Sound", page.getByRole("button", { name: "Edit notes" })],
+      ["Master", page.getByLabel("Duck under the kick")],
+    ] as const) {
+      await page.getByRole("tab", { name }).tap()
+      await expect(last).toBeAttached()
+      const hidden = (panel: Element) => panel.scrollHeight - panel.clientHeight
+      expect(await page.getByRole("tabpanel", { name }).evaluate(hidden), name).toBe(0)
+    }
+    expect(errors).toEqual([])
+  })
+})
+
 test.describe("sul telefono", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   test("un dito che scorre non sceglie e non gira niente, uno che tocca sì", async ({ page }) => {
