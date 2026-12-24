@@ -69,7 +69,7 @@ function drawGroove(context: CanvasRenderingContext2D, song: Song, width: number
 
 // Arranging a song takes up to some milliseconds: only those in view are drawn,
 // and no more in a frame than one does not notice.
-const budget = 6
+const budget = 1
 const waiting = new Set<() => void>()
 let frame = 0
 function work() {

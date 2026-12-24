@@ -3,6 +3,7 @@
   grid-area: main / main / bottom / main;
   margin: 0 calc(-1 * var(--gap)) calc(-1 * var(--gap));
   overflow: hidden auto;
+  scroll-padding-top: 52px;
 }
 .start-page {
   display: flex;
@@ -147,6 +148,37 @@
   grid-template-columns: repeat(var(--count), minmax(0, 1fr));
   gap: 8px;
 }
+/* All the styles, by family. What finds them stays in view, and where it is
+   however few are found. */
+.start-styles.all .start-shelf {
+  min-height: 100dvh;
+}
+.start-styles.all .start-shelf > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 8px;
+  height: 48px;
+  margin: 0;
+  background: rgb(8 8 10);
+}
+.start-styles .search-field {
+  max-width: 280px;
+  margin-left: auto;
+}
+.start-shelf h3 {
+  margin: 16px 0 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.start-shelf > header + h3 {
+  margin-top: 4px;
+}
+.start-shelf > p {
+  padding: 12px 0;
+  color: var(--text-3);
+}
 .start-others {
   display: flex;
   gap: 4px;
@@ -217,6 +249,12 @@
 }
 .narrow .start-styles ul {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.narrow .start-styles.all h2 {
+  display: none;
+}
+.narrow .start-styles .search-field {
+  max-width: none;
 }
 /* As many lines as the suggestion in the field needs. */
 @media (max-width: 519px) {

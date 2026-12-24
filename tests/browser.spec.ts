@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { expect, test, type Page } from "@playwright/test"
 import { exampleSong } from "../src/music/examples.ts"
 import { parseProject } from "../src/music/project.ts"
-import { roleOf, session, styleInfo, trackIds, type Project } from "../src/music/session.ts"
+import { roleOf, session, styleInfo, styles, trackIds, type Project } from "../src/music/session.ts"
 import { openStudio } from "./page.ts"
 
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true })
@@ -298,6 +298,24 @@ test("si inizia da uno stile o da un esempio, senza microfono e senza modelli", 
     expect(example.take).toBeUndefined()
   }
   expect(asked).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("tutti gli stili si aprono sul posto, si cercano e suonano con un clic", async ({ page }) => {
+  const { sound } = await ears(page)
+  const { errors, saved } = await openStudio(page)
+  const shelf = page.getByRole("region", { name: "Start with a style" })
+  const tiles = shelf.getByRole("listitem")
+  await expect(tiles).toHaveCount(8)
+  await button(page, "All styles").click()
+  await expect(tiles).toHaveCount(styles.length - 1)
+  await page.getByLabel("Find a style").fill("blues")
+  await shelf.getByRole("button", { name: /^Blues/ }).click()
+  await sound()
+  const { song } = await saved()
+  expect(song).toMatchObject({ style: "Blues", bpm: styleInfo.Blues.bpm })
+  expect(song.progression).toHaveLength(12)
+  await expect(page.getByLabel("Song name")).toHaveAttribute("placeholder", "Blues in E major")
   expect(errors).toEqual([])
 })
 

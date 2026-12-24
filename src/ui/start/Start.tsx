@@ -1,12 +1,24 @@
-import { memo, useRef, type CSSProperties, type ReactNode } from "react"
+import {
+  Fragment,
+  memo,
+  useDeferredValue,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react"
 import { ArrowRight, AudioLines, FolderOpen } from "lucide-react"
 import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
+import type { Style } from "../../music/session.ts"
+import { SearchField } from "../browser/SearchField.tsx"
 import { Button } from "../controls.tsx"
+import { findStyles } from "../dialogs/song-sheet.ts"
 import { bandNames } from "../instruments.ts"
 import { CommandBar } from "../shell/CommandBar.tsx"
 import { useApp, useLayout, useStore } from "../workspace.ts"
-import { bands, examples, requests } from "./beginnings.ts"
+import { bands, examples, favourites, requests, type Band } from "./beginnings.ts"
 import { singlePress } from "./press.ts"
 import { ago, describe, openSong, useSongs } from "./songs.ts"
 import { Tile } from "./Tile.tsx"
@@ -48,51 +60,109 @@ export const Start = memo(function Start() {
   )
 })
 
-function Shelf({ title, more, children }: { title: string; more?: ReactNode; children: ReactNode[] }) {
+function Shelf({ title, count, more, children }: ShelfProps) {
   return (
-    <section
-      className="start-shelf"
-      aria-label={title}
-      style={{ "--count": children.length } as CSSProperties}
-    >
+    <section className="start-shelf" aria-label={title} style={{ "--count": count } as CSSProperties}>
       <header>
         <h2>{title}</h2>
         {more}
       </header>
-      <ul>{children}</ul>
+      {children}
     </section>
   )
 }
+type ShelfProps = { title: string; count: number; more?: ReactNode; children: ReactNode }
 
-// One press, and a band plays.
+// One press, and a band plays. Behind the first eight there are all the others.
 function Styles() {
-  const { studio: s, ui } = useApp()
-  function begin({ style, bpm, progression, join }: (typeof bands)[number]) {
+  const { studio: s } = useApp()
+  const [all, setAll] = useState(false)
+  const [query, setQuery] = useState("")
+  const field = useRef<HTMLInputElement>(null)
+  const found = useMemo(
+    () => (all ? findStyles(query).filter(({ group }) => group !== "No style") : []),
+    [all, query],
+  )
+  // The families one can see at once, the others while nobody waits for them.
+  const later = useDeferredValue(found.length)
+  // "Blues" is a family too, and Swing the first of it.
+  function beginFound() {
+    const names = found.flatMap(({ styles }) => styles.map(({ style }) => style))
+    const written = query.trim().toLowerCase()
+    const best = names.find((name) => name.toLowerCase().startsWith(written)) ?? names[0]
+    if (written && best) begin(bands[best]!)
+  }
+  function begin({ style, bpm, progression, join }: Band) {
     s.begin(join(s.song))
-    s.notify(style + " · " + bpm + " BPM", progression.join(" · "))
+    const changes = progression.filter((chord, i) => chord !== progression[i - 1])
+    s.notify(style + " · " + bpm + " BPM", changes.join(" · "))
     void s.play()
   }
+  const tile = (style: Style, by?: string) => {
+    const band = bands[style]!
+    return (
+      <Tile
+        key={style}
+        groove
+        song={band.preview}
+        title={style}
+        detail={by ?? band.bpm + " BPM"}
+        tip={bandNames(style)}
+        play={() => begin(band)}
+      />
+    )
+  }
   return (
-    <div className="start-styles">
+    <div className={"start-styles" + (all ? " all" : "")}>
       <Shelf
         title="Start with a style"
+        count={favourites.length}
         more={
-          <Button kind="plain" onClick={() => ui.open("song")}>
-            All styles
-          </Button>
+          <>
+            {all && (
+              <SearchField
+                field={field}
+                label="Find a style"
+                placeholder="Style, sound or tempo"
+                enterKeyHint="go"
+                value={query}
+                change={(text) => {
+                  setQuery(text)
+                  // What is found begins under the field, however far one has scrolled.
+                  const list = field.current!.closest("header")!.nextElementSibling!
+                  list.scrollIntoView({ block: "nearest" })
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") beginFound()
+                  if (e.key === "Escape") setQuery("")
+                }}
+              />
+            )}
+            <Button
+              kind="plain"
+              onClick={(e) => {
+                singlePress(e)
+                setAll(!all)
+                setQuery("")
+              }}
+            >
+              {all ? "Fewer styles" : "All styles"}
+            </Button>
+          </>
         }
       >
-        {bands.map((band) => (
-          <Tile
-            key={band.style}
-            groove
-            song={band.preview}
-            title={band.style}
-            detail={band.bpm + " BPM"}
-            tip={bandNames(band.style)}
-            play={() => begin(band)}
-          />
-        ))}
+        {!all ? (
+          <ul>{favourites.map((style) => tile(style))}</ul>
+        ) : found.length ? (
+          found.slice(0, Math.max(2, later)).map(({ group, styles }) => (
+            <Fragment key={group}>
+              <h3>{group}</h3>
+              <ul aria-label={group}>{styles.map(({ style, by }) => tile(style, by))}</ul>
+            </Fragment>
+          ))
+        ) : (
+          <p>Nothing by that name. Try a family like jazz, an instrument or a tempo.</p>
+        )}
       </Shelf>
     </div>
   )
@@ -105,28 +175,33 @@ function Songs({ latest }: { latest: Saved[] }) {
       {latest.length > 0 && (
         <Shelf
           title="Your songs"
+          count={latest.length}
           more={
             <Button kind="plain" onClick={() => ui.open("library")}>
               All songs
             </Button>
           }
         >
-          {latest.map((saved) => (
-            <Tile
-              key={saved.id}
-              song={saved.song}
-              title={saved.title}
-              detail={ago(saved.changed)}
-              tip={saved.title + " · " + describe(saved)}
-              play={() => void openSong(s, ui, saved.id)}
-            />
-          ))}
+          <ul>
+            {latest.map((saved) => (
+              <Tile
+                key={saved.id}
+                song={saved.song}
+                title={saved.title}
+                detail={ago(saved.changed)}
+                tip={saved.title + " · " + describe(saved)}
+                play={() => void openSong(s, ui, saved.id)}
+              />
+            ))}
+          </ul>
         </Shelf>
       )}
-      <Shelf title="Examples">
-        {examples.map(({ name, detail, preview }) => (
-          <Tile key={name} song={preview} title={name} detail={detail} play={() => s.example(name)} />
-        ))}
+      <Shelf title="Examples" count={examples.length}>
+        <ul>
+          {examples.map(({ name, detail, preview }) => (
+            <Tile key={name} song={preview} title={name} detail={detail} play={() => s.example(name)} />
+          ))}
+        </ul>
       </Shelf>
     </div>
   )
