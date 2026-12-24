@@ -82,6 +82,8 @@ export type LogEntry = {
 }
 type Action = { label: string; run: () => void }
 type Notice = { message: string; error?: boolean; detail?: string; action?: Action }
+// How long one stays, in milliseconds.
+export const noticeTime = 2900
 export type Download = "wav" | "stems" | "video" | "midi" | "project"
 export type ExportSettings = { name?: string; delivery?: Delivery; depth?: Depth; picture?: Picture }
 
@@ -272,7 +274,7 @@ export class Studio {
         this.notice = undefined
         this.changed()
       },
-      action ? 8000 : error ? 5800 : 2900,
+      action ? 8000 : error ? 5800 : noticeTime,
     )
     this.changed()
   }

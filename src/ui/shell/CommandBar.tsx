@@ -1,6 +1,7 @@
-import { memo, useRef, useState, type FormEvent } from "react"
+import { memo, useLayoutEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowUp, LoaderCircle, Mic, Piano, Square, X } from "lucide-react"
 import { limits } from "../../music/edits.ts"
+import { noticeTime } from "../../studio.ts"
 import { IconButton, Keys, shortcut } from "../controls.tsx"
 import { useApp, useLayout, useStore } from "../workspace.ts"
 import { MicLevel } from "./MicLevel.tsx"
@@ -102,6 +103,7 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
           {text.length} / {limits.prompt}
         </small>
       )}
+      {!large && !narrow && <Happened />}
       {working && !text && (
         <IconButton icon={X} size={15} label="Cancel request" onClick={() => s.abortCommands()} />
       )}
@@ -116,5 +118,27 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
         <ArrowUp size={large ? 19 : 16} strokeWidth={2.4} />
       </button>
     </form>
+  )
+})
+
+// What has just happened, in quiet words that go away by themselves.
+const Happened = memo(function Happened() {
+  const { studio } = useApp()
+  const { notice } = useStore(studio, ({ notice }) => ({
+    notice: notice?.error || notice?.action ? undefined : notice,
+  }))
+  const line = useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(() => {
+    const fade = line.current?.animate({ opacity: [0, 1, 1, 0], offset: [0, 0.04, 0.9, 1] }, noticeTime)
+    return () => fade?.cancel()
+  }, [notice])
+  return (
+    <div className="happened" role="status">
+      {notice && (
+        <p ref={line}>
+          <b>{notice.message}</b> {notice.detail}
+        </p>
+      )}
+    </div>
   )
 })

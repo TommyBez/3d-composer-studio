@@ -14,8 +14,9 @@ const exported: Partial<Record<Download, string>> = {
   video: "the video",
 }
 
-// What is happening, or has just happened, over everything else.
-export const Notices = memo(function Notices() {
+// What is happening, or has just happened, over everything else. The command bar
+// tells what needs no answer, where there is one with room for it.
+export const Notices = memo(function Notices({ floating }: { floating: boolean }) {
   const { studio: s, ui } = useApp()
   const { notice, working, exporting, progress, target, projection, listening } = useStore(s, (s) => ({
     notice: s.notice,
@@ -60,21 +61,29 @@ export const Notices = memo(function Notices() {
           </Button>
         </div>
       )}
-      {!target && notice && !notice.action && (!projection || notice.error) && (
+      {!target && notice?.error && (
         <button
-          className={"notice" + (notice.error ? " problem" : "")}
+          className="notice problem"
           aria-label={notice.message + ". Open activity"}
           onClick={() => {
             if (s.projection) s.toggleProjection()
             ui.open("activity")
           }}
         >
-          {notice.error && <CircleAlert size={16} />}
-          <span role={notice.error ? "alert" : "status"}>
+          <CircleAlert size={16} />
+          <span role="alert">
             {notice.message}
             {notice.detail && <small>{notice.detail}</small>}
           </span>
         </button>
+      )}
+      {!target && notice && !notice.error && !notice.action && floating && !projection && (
+        <div className="notice passing">
+          <span role="status">
+            {notice.message}
+            {notice.detail && <small>{notice.detail}</small>}
+          </span>
+        </div>
       )}
     </div>
   )

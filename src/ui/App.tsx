@@ -107,7 +107,7 @@ function Page() {
           {layout === "narrow" && <PaneBar />}
         </div>
       )}
-      <Notices />
+      <Notices floating={starting || layout === "narrow"} />
       <Boundary
         key={dialog}
         failed={() => {

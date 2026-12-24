@@ -81,6 +81,30 @@ test("chi scorre mentre la musica va resta dov’è, e ritrova il punto quando t
   expect(errors).toEqual([])
 })
 
+test("ciò che è appena successo si legge nella barra in basso, e sul telefono lascia passare il dito", async ({
+  page,
+}) => {
+  await openStudio(page, { project: { song: demo } })
+  const undone = page.getByText("Undone: Bass off")
+  const muteAndUndo = async () => {
+    await page.getByRole("button", { name: "Mute Bass", exact: true }).click()
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect(undone).toBeVisible()
+  }
+  await muteAndUndo()
+  await expect(page.locator(".command")).toContainText("Undone: Bass off")
+  await expect(page.locator(".notice")).toHaveCount(0)
+  await expect(undone).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole("button", { name: "Tracks", exact: true }).click()
+  await muteAndUndo()
+  const below = await undone.evaluate((e) => {
+    const { left, top } = e.getBoundingClientRect()
+    return document.elementFromPoint(left + 2, top + 2)!.closest(".notices, .arranger")!.className
+  })
+  expect(below).toContain("arranger")
+})
+
 test("l’editor non prende mai lo spazio di tutto il resto", async ({ page }) => {
   await openStudio(page, { project: { song: demo } })
   const edge = page.getByRole("separator", { name: "Height of the editor" })
