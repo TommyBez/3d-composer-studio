@@ -21,14 +21,14 @@ Both servers listen on the local interface. Browser storage is separate for each
 
 ## The studio
 
-| Part        | What it is for                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Arrangement | All the tracks over the bars and their chords. Click a chord to change it, the ruler to move the playhead, a clip to open its notes. |
-| Sound       | The instrument of the selected track, how it is shaped, its channel and the pattern it plays.                                        |
-| Notes       | A piano roll for pitched parts, a grid of pieces for drums, the waveform for a voice.                                                |
-| Mixer       | A strip for each track: fader, pan, three bands, compressor, saturation, reverb and delay.                                           |
-| Master      | Tone, glue, warmth, width and loudness of the whole song, the room and the echo, with a spectrum and loudness meters.                |
-| Stage       | The score in three dimensions, full screen with **F**. It is also the picture of the videos.                                         |
+| Part        | What it is for                                                                                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arrangement | All the tracks over the bars and their chords. Click a chord to change it, the ruler to move the playhead, a clip to open its notes. Drag along the top of the ruler to repeat some bars. |
+| Sound       | The instrument of the selected track, how it is shaped, its channel and the pattern it plays.                                                                                             |
+| Notes       | A piano roll for pitched parts, a grid of pieces for drums, the waveform for a voice.                                                                                                     |
+| Mixer       | A strip for each track: fader, pan, three bands, compressor, saturation, reverb and delay.                                                                                                |
+| Master      | Tone, glue, warmth, width and loudness of the whole song, the room and the echo, with a spectrum and loudness meters.                                                                     |
+| Stage       | The score in three dimensions, full screen with **F**. It is also the picture of the videos.                                                                                              |
 
 ### First listen
 
@@ -38,7 +38,7 @@ Both servers listen on the local interface. Browser storage is separate for each
 | Vespers · 116 BPM | Solo the electric piano with **S**, then bring the backing back to hear how the bass responds.                                                         |
 | Nocturne · 92 BPM | Isolate the flute melody and change its vibrato with **Motion**. The drums rest until the third bar: in **Sound**, **Plays in** decides it bar by bar. |
 
-**Add instrument** opens the catalog, from keyboards, guitars and orchestra to synthesizers, drum kits and percussion from many traditions. Moving to a sound plays the part of the track with it while the song is stopped. Each choice becomes a new track, even when another track already has the same part.
+**Add instrument** opens the catalog, from keyboards, guitars and orchestra to synthesizers, drum kits and percussion from many traditions. Moving to a sound plays the part of the track with it while the song is stopped. Each choice becomes a new track, even when another track already has the same part. A double click on its name gives it a name of your own, which stems and MIDI files use too.
 
 A **style** decides how the automatic parts play, from House and Drill to Bebop, Samba and Baroque. It never touches notes you or the composer have written, and new songs start on **Free**, with no style at all. **Add the band** also brings in the usual instruments of the style. The first note you edit turns an automatic part into a written one, and the editor can always go back.
 
@@ -70,6 +70,8 @@ The composer is not tied to the styles. It can write every note, drum stroke, ch
 
 **K** opens a keyboard for the selected track: play it with the letters of the computer, with a MIDI keyboard or on the screen. Drums become pads. **Record** counts four beats and writes what you play into the loop, on the grid you choose and with its swing, or exactly as played. A whole take is one step of undo.
 
+To work on a few bars, drag along the top of the ruler, or press **L** for the bars around the playhead. Only they go round, and what you play, hum or sing is written in them alone: the rest of the part stays as it was.
+
 ## Sound and exports
 
 One audio engine written in Rust plays, mixes and finishes the song, live and in the exports, so a file sounds like what you hear. Every track has its own channel strip, and every instrument was measured on every part, so that changing the sound of a track does not upset the mix. Room, plate, hall and cathedral are algorithmic reverbs, and the finishing ends in a limiter that also catches the peaks between the samples.
@@ -82,7 +84,9 @@ One audio engine written in Rust plays, mixes and finishes the song, live and in
 | MIDI    | Notes, dynamics, chords and tempo, a track for each instrument.                                                                                                                                                                                   |
 | Project | Everything, with the recorded voice, to open it again here or in another browser.                                                                                                                                                                 |
 
-Mix, stems and video can repeat without a seam or have an ending, for as many laps as you like. The studio saves your songs in the browser (IndexedDB) as you work. Export a project to keep a copy elsewhere.
+Mix, stems and video can repeat without a seam or have an ending, for as many laps as you like. The window starts to render as soon as it opens, on every core of the computer, and proposes a file name that says which version it is.
+
+The studio saves your songs in the browser (IndexedDB) as you work. **Songs and examples**, in the project menu, opens, duplicates, renames and deletes them. Export a project to keep a copy elsewhere.
 
 **To bring something in**, drop a file anywhere on the window. A project opens as it was. A MIDI file becomes a song, up to 128 bars of it: its tracks take the closest instruments, and its chords are read from the markers or from the notes, so that you can add automatic parts around them. A WAV or an MP3 becomes the voice.
 
@@ -97,6 +101,7 @@ The current music format covers 1 to 128 bars in 4/4, one chord per bar and 55�
 | M                       | Start or stop listening for commands                                    |
 | H · V                   | Sing a melody to turn into notes · keep the voice                       |
 | K                       | Play by hand: letters are keys, Z and X change octave, C and V how hard |
+| L                       | Repeat some bars, or stop                                               |
 | C                       | Metronome                                                               |
 | F · Esc                 | Stage · close or stop                                                   |
 | ⌘/Ctrl + Z · with Shift | Undo · redo                                                             |
