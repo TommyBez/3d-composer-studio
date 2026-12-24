@@ -98,7 +98,10 @@ test("il volume segue la mano da dove lo si prende, e un trascinamento è un sol
 
   await rail(page, "Bass fader").dblclick()
   expect(await decibels(volume)).toBe(usual)
+  // Home goes back to the start of the song, and moves a control for those who
+  // came to it with the keyboard.
   await fader(page, "Main volume").focus()
+  await page.keyboard.press("ArrowLeft")
   await page.keyboard.press("Home")
   const { song } = await saved()
   expect(song.volume).toBe(0)
@@ -315,6 +318,7 @@ test("la curva del tono si prende con la mano, il riverbero e il ritardo si scel
   await page.getByLabel("Repeats of the delay").focus()
   await page.keyboard.press("End")
   await page.getByLabel("Duck under the kick").focus()
+  await page.keyboard.press("ArrowLeft")
   await page.keyboard.press("Home")
   const { song } = await saved()
   expect(song).toMatchObject({ space: "Plate", echo: 1, repeats: 1, duck: 0 })

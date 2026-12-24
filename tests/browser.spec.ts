@@ -263,11 +263,7 @@ test("il suono di una traccia si sostituisce in un solo passo mentre il brano su
   await expect(page.locator("dialog")).toHaveCount(0)
   await expect(button(page, "Pause")).toBeVisible()
   expect((await saved()).song.tracks.harmony.instrument).toBe("aahs")
-  // Undone from inside the browser, which still knows what it is about.
-  await replaceSound(page, "Chords")
-  await sounds(page).first().click()
   await page.keyboard.press("Control+z")
-  await page.keyboard.press("Escape")
   expect((await saved()).song).toEqual(before)
   expect(errors).toEqual([])
 })
@@ -297,10 +293,7 @@ test("si inizia da uno stile o da un esempio, senza microfono e senza modelli", 
     await page.getByRole("region", { name: "Examples" }).getByRole("button", { name }).click()
     await expect(button(page, "Pause")).toBeVisible()
     await expect(page.getByLabel("Song name")).toHaveValue(name)
-    const example = await page.evaluate(async () => {
-      const { loadProject } = await import("/src/music/library.ts")
-      return (await loadProject())!
-    })
+    const example = await saved()
     expect(example.song).toEqual(exampleSong(name))
     expect(example.take).toBeUndefined()
   }

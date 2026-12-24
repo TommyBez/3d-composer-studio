@@ -300,6 +300,7 @@ test("l'analisi parte da sola, non fa aspettare chi esporta e si ferma con la fi
   await expect(analysis.getByRole("status")).toHaveText("Updating…")
   await expect(analysis.getByText("-14.0")).toBeVisible()
   await expect(analysis.getByText("Ready for streaming services")).toBeHidden()
+  await expect.poll(async () => (await renders(page)).length).toBe(4)
   await page.keyboard.press("Escape")
   await expect(panel).toBeHidden()
   await expect.poll(async () => (await renders(page))[3].aborted).toBe(true)

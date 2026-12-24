@@ -16,6 +16,7 @@ export async function openStudio(page: Page, { project, scene = false }: Opening
       }),
     )
   await page.goto("/")
+  await expect(page.getByRole("main")).toBeVisible()
   if (project) {
     await page.getByLabel("Open a project file").setInputFiles({
       name: "Test.composer",
@@ -32,6 +33,8 @@ type Opening = { project?: Project; scene?: boolean }
 async function saved(page: Page) {
   const light = page.locator(".save-light")
   if (await light.count()) await expect(light).toHaveAttribute("aria-label", "Saved in this browser")
+  // An empty song has no light, and is written after a moment all the same.
+  else await page.waitForTimeout(500)
   return page.evaluate(async () => {
     const { loadProject } = await import("/src/music/library.ts")
     return (await loadProject())!

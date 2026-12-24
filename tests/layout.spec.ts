@@ -116,6 +116,8 @@ test.describe("sul telefono", () => {
     await expect(pan).toHaveValue(value)
     await swipe(x, y, 60, 0)
     await expect(pan).not.toHaveValue(value)
+    // The browser takes a tap that comes at once for the end of the swipe.
+    await page.waitForTimeout(400)
     await page.getByRole("button", { name: / options$/ }).tap()
     await expect(page.getByRole("menuitem", { name: "Duplicate" })).toBeVisible()
     expect(errors).toEqual([])
