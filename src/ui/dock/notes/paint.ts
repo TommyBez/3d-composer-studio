@@ -1,0 +1,280 @@
+import type { Note } from "../../../music/session.ts"
+import { chordAt, clamp, mod, noteName } from "../../../music/theory.ts"
+import { surface } from "../../arranger/clip.ts"
+import { noteBox, rowOf, type View } from "./editing.ts"
+
+export type Look = {
+  color: string
+  // Whether the track is part of what one hears.
+  heard: boolean
+  progression: string[]
+  // Lines for each beat.
+  per: number
+  // What the instrument can play, as written.
+  range?: readonly [low: number, high: number]
+  // Height of the lane of the velocities, none when there is no room for it.
+  lane: number
+}
+
+const ground = "#121215"
+const silent = "#5d5c68"
+const font = "650 9px 'Manrope Variable', system-ui, sans-serif"
+const white = (alpha: number) => `rgb(255 255 255 / ${alpha})`
+const black = (alpha: number) => `rgb(0 0 0 / ${alpha})`
+const isBlack = (pitch: number) => [1, 3, 6, 8, 10].includes(mod(pitch, 12))
+
+function mix(a: string, b: string, amount: number) {
+  const [x, y] = [a, b].map((color) => parseInt(color.slice(1), 16))
+  const part = (shift: number) => {
+    const [from, to] = [(x >> shift) & 255, (y >> shift) & 255]
+    return Math.round(from + (to - from) * amount)
+  }
+  return "#" + ((part(16) << 16) | (part(8) << 8) | part(0)).toString(16).padStart(6, "0")
+}
+
+// The colour of the track, lighter the harder a note is played, in few enough
+// steps to draw all the notes of a step at once.
+const steps = 14
+const palettes = new Map<string, string[]>()
+function palette(color: string) {
+  let shades = palettes.get(color)
+  if (!shades) {
+    shades = Array.from({ length: steps + 1 }, (_, i) => {
+      const part = i / steps
+      const shade = mix(ground, color, 0.3 + 0.7 * Math.min(1, part / 0.84))
+      return part > 0.84 ? mix(shade, "#ffffff", (part - 0.84) * 1.6) : shade
+    })
+    palettes.set(color, shades)
+  }
+  return shades
+}
+// Over the hardest stroke of the lane, for the head of its stem.
+const headRoom = 9
+const shadeOf = (velocity: number) => Math.round(clamp(velocity, 0, 1) * steps)
+
+// Rows, beats and, in each bar, the notes of its chord: where a melody can go.
+export function drawGround(canvas: HTMLCanvasElement, view: View, look: Look) {
+  const { beats, rows, beat, row, left, top, width, height, stroke } = view
+  const { color, progression, per, range, lane } = look
+  const context = surface(canvas, width, height + lane)
+  const end = Math.min(width, beats * beat - left)
+  const firstRow = Math.max(0, Math.floor(top / row))
+  const lastRow = Math.min(rows.length - 1, Math.floor((top + height - 1) / row))
+  const firstBar = Math.max(0, Math.floor(left / beat / 4))
+  const lastBar = Math.min(beats / 4 - 1, Math.floor((left + width) / beat / 4))
+  context.save()
+  context.beginPath()
+  context.rect(0, 0, end, height)
+  context.clip()
+
+  if (stroke === undefined) {
+    for (let i = firstRow; i <= lastRow; i++) {
+      const y = i * row - top
+      if (isBlack(rows[i])) {
+        context.fillStyle = black(0.3)
+        context.fillRect(0, y, end, row)
+      }
+      if (range && (rows[i] < range[0] || rows[i] > range[1])) {
+        context.fillStyle = black(0.34)
+        context.fillRect(0, y, end, row)
+      }
+    }
+    context.fillStyle = color
+    for (let bar = firstBar; bar <= lastBar; bar++) {
+      const { root, bass, tones } = chordAt(progression[bar])
+      const fits = new Set(tones.map((tone) => mod(root + tone, 12)))
+      const x = bar * 4 * beat - left
+      for (let i = firstRow; i <= lastRow; i++) {
+        const name = mod(rows[i], 12)
+        if (!fits.has(name) && name !== bass) continue
+        context.globalAlpha = name === root ? 0.15 : 0.085
+        context.fillRect(x, i * row - top, 4 * beat, row)
+      }
+    }
+    context.globalAlpha = 1
+    for (let i = firstRow; i <= lastRow + 1; i++) {
+      const name = mod(rows[i] ?? 0, 12)
+      // Between two octaves, and between the two white keys that touch.
+      if (name !== 11 && name !== 4) continue
+      context.fillStyle = white(name === 11 ? 0.11 : 0.035)
+      context.fillRect(0, i * row - top, end, 1)
+    }
+  } else {
+    for (let i = firstRow; i <= lastRow; i++) {
+      context.fillStyle = white(0.05)
+      context.fillRect(0, (i + 1) * row - top - 1, end, 1)
+    }
+  }
+
+  // Cells to press for the drums, lines for the melodies.
+  const cell = beat / per
+  const cells = stroke !== undefined && cell >= 8
+  if (cells) {
+    const from = Math.max(0, Math.floor((left / beat) * per))
+    for (const odd of [0, 1]) {
+      context.beginPath()
+      for (let i = from; i < beats * per && i * cell < left + width; i++) {
+        if (Math.floor(i / per + 1e-6) % 2 !== odd) continue
+        for (let r = firstRow; r <= lastRow; r++)
+          context.roundRect(i * cell - left + 1, r * row - top + 2, cell - 2, row - 5, 2.5)
+      }
+      context.fillStyle = white(odd ? 0.032 : 0.062)
+      context.fill()
+    }
+  }
+  for (let i = Math.max(1, Math.ceil((left / beat) * per)); i < beats * per; i++) {
+    const x = Math.round(i * cell - left)
+    if (x > width) break
+    const [bar, whole] = [i % (4 * per) === 0, i % per === 0]
+    if (!whole && (cell < 7 || cells)) continue
+    if (whole && !bar && beat < 7) continue
+    context.fillStyle = white(bar ? 0.17 : whole ? (cells ? 0.03 : 0.07) : 0.03)
+    context.fillRect(x, 0, 1, height)
+  }
+  context.restore()
+
+  if (!lane) return
+  context.fillStyle = black(0.24)
+  context.fillRect(0, height, end, lane)
+  context.fillStyle = white(0.09)
+  context.fillRect(0, height, end, 1)
+  // Where there is room, a few levels to aim at.
+  context.fillStyle = white(0.045)
+  if (lane > 90)
+    for (const level of [0.25, 0.5, 0.75, 1])
+      context.fillRect(0, Math.round(height + lane - 1 - level * (lane - headRoom)), end, 1)
+  for (let bar = Math.max(1, firstBar); bar <= lastBar; bar++) {
+    context.fillStyle = white(0.09)
+    context.fillRect(Math.round(bar * 4 * beat - left), height, 1, lane)
+  }
+}
+
+const inView = (view: View, notes: Note[]) => {
+  const from = view.left / view.beat
+  const to = (view.left + view.width) / view.beat
+  return notes.filter((n) => n.at <= to && n.at + Math.max(n.length, 0.5) >= from - 1)
+}
+
+function drawNames(context: CanvasRenderingContext2D, view: View, notes: Note[], light = false) {
+  if (view.stroke !== undefined || view.row < 11) return
+  context.font = font
+  context.textBaseline = "middle"
+  for (const note of notes) {
+    const { x, y, width } = noteBox(view, note)
+    // The name stays in view at the start of a long note.
+    const from = Math.max(x, 0)
+    if (x + width - from < 24) continue
+    context.fillStyle = light || note.velocity > 0.42 ? "#101013" : "#f3f2ef"
+    context.fillText(noteName(note.pitch), from + 5, y + view.row / 2 + 0.5)
+  }
+}
+
+function shape(context: CanvasRenderingContext2D, view: View, note: Note, inset = 0) {
+  const { x, y, width } = noteBox(view, note)
+  // A strip of the ground stays between a note and the next.
+  const [w, h] = [Math.max(3, width - 1), view.row - (view.stroke === undefined ? 1 : 4)]
+  const top = view.stroke === undefined ? y : y + 1.5
+  context.roundRect(x + inset, top + inset, w - inset * 2, h - inset * 2, Math.min(3, w / 3))
+}
+
+function stem(view: View, { at, velocity }: Note, lane: number) {
+  return { x: at * view.beat - view.left + 3, y: view.height + lane - 1 - velocity * (lane - headRoom) }
+}
+// The velocity that a height in the lane stands for.
+export const velocityAt = (view: View, lane: number, y: number) =>
+  (view.height + lane - 1 - y) / (lane - headRoom)
+
+export function drawNotes(
+  canvas: HTMLCanvasElement,
+  view: View,
+  notes: Note[],
+  selected: ReadonlySet<Note>,
+  { color, heard, lane }: Look,
+) {
+  const context = surface(canvas, view.width, view.height + lane)
+  const shades = palette(heard ? color : silent)
+  const shown = inView(view, notes)
+  const buckets: Note[][] = Array.from({ length: steps + 1 }, () => [])
+  for (const note of shown) buckets[shadeOf(note.velocity)].push(note)
+  const chosen = shown.filter((n) => selected.has(n))
+
+  context.save()
+  context.beginPath()
+  context.rect(0, 0, view.width, view.height)
+  context.clip()
+  // A thin edge keeps notes apart where they overlap.
+  context.strokeStyle = ground
+  context.lineWidth = 1
+  buckets.forEach((notes, i) => {
+    if (!notes.length) return
+    context.fillStyle = shades[i]
+    context.beginPath()
+    for (const note of notes) if (rowOf(view.rows, note.pitch) >= 0) shape(context, view, note)
+    context.fill()
+    context.stroke()
+  })
+  drawNames(context, view, shown)
+  if (chosen.length) {
+    context.strokeStyle = "#ffffff"
+    context.lineWidth = 1.5
+    context.beginPath()
+    for (const note of chosen) shape(context, view, note, 0.75)
+    context.stroke()
+  }
+  context.restore()
+
+  if (!lane) return
+  const floor = view.height + lane
+  // The softer ones in front, or a chord would hide them.
+  const heads = shown.toSorted((a, b) => b.velocity - a.velocity)
+  const draw = (notes: Note[], line: (n: Note) => string, head: (n: Note) => string) => {
+    for (const note of notes) {
+      const { x, y } = stem(view, note, lane)
+      context.fillStyle = line(note)
+      context.fillRect(x - 0.75, y, 1.5, floor - y)
+      context.fillStyle = head(note)
+      context.beginPath()
+      context.arc(x, y, 3, 0, Math.PI * 2)
+      context.fill()
+    }
+  }
+  const shade = ({ velocity }: Note) => shades[shadeOf(velocity)]
+  const others = chosen.length ? heads.filter((n) => !selected.has(n)) : heads
+  context.globalAlpha = chosen.length ? 0.5 : 1
+  draw(others, shade, shade)
+  context.globalAlpha = 1
+  if (chosen.length)
+    draw(
+      heads.filter((n) => selected.has(n)),
+      shade,
+      () => "#ffffff",
+    )
+}
+
+// What changes many times a second, on a sheet of its own: the note under the
+// pointer and those that sound.
+export function drawLight(
+  canvas: HTMLCanvasElement,
+  view: View,
+  sounding: Note[],
+  hovered: Note | undefined,
+  { color, lane }: Look,
+) {
+  const context = surface(canvas, view.width, view.height + lane)
+  context.beginPath()
+  context.rect(0, 0, view.width, view.height)
+  context.clip()
+  if (sounding.length) {
+    context.fillStyle = mix(color, "#ffffff", 0.62)
+    context.beginPath()
+    for (const note of sounding) shape(context, view, note)
+    context.fill()
+    drawNames(context, view, sounding, true)
+  }
+  if (hovered) {
+    context.fillStyle = white(0.16)
+    context.beginPath()
+    shape(context, view, hovered)
+    context.fill()
+  }
+}

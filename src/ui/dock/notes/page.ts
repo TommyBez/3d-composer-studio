@@ -1,0 +1,391 @@
+import type { Note } from "../../../music/session.ts"
+import { clamp, mod, noteName } from "../../../music/theory.ts"
+import { animate } from "../../frames.ts"
+import {
+  bestTop,
+  lineBefore,
+  noteAt,
+  noteBox,
+  rowOf,
+  soundingLength,
+  strokesIn,
+  type Box,
+  type View,
+} from "./editing.ts"
+import type { Editor } from "./editor.ts"
+import { adds } from "./gestures.ts"
+import { drawGround, drawLight, drawNotes, velocityAt, type Look } from "./paint.ts"
+
+// A place on the page: from the corner of the view, and in the music.
+export type Point = { x: number; y: number; beat: number; row: number }
+export type Cursor = "draw" | "erase" | "grab" | "grabbing" | "start" | "end" | "frame" | "level" | ""
+// What a gesture in progress lets others do with it.
+export type Running = {
+  begun: boolean
+  // Follows the page that scrolls.
+  again: () => void
+  stop: () => void
+  // Puts back what it has changed.
+  cancel: () => void
+}
+
+// Everything that is on the page without React: it is drawn only when something
+// changed, and moves with the music by itself.
+export class Page {
+  view: View = { beats: 16, rows: [], beat: 40, row: 12, left: 0, top: 0, width: 0, height: 0 }
+  look: Look = { color: "#ffffff", heard: true, progression: [], per: 4, lane: 0 }
+  // The elements, given by the component.
+  scroller!: HTMLDivElement
+  ground!: HTMLCanvasElement
+  ink!: HTMLCanvasElement
+  light!: HTMLCanvasElement
+  bars!: HTMLElement
+  side!: HTMLElement
+  mark!: HTMLElement
+  ghost!: HTMLElement
+  frame!: HTMLElement
+  caret!: HTMLElement
+  playhead!: HTMLElement
+  value!: HTMLElement
+  finger = false
+  gesture?: Running
+  private pointer?: Parameters<Page["hover"]>[0]
+  private hovered?: Note
+  private named?: Element
+  private sounding: Note[] = []
+  private lit = new Set<Element>()
+  private playing = { beat: 0, on: false, seen: true, left: -1 }
+  // 1 when the notes have changed, 2 when everything has.
+  private stale = 0
+  private drawn: { notes?: Note[]; selected?: ReadonlySet<Note> } = {}
+  private box?: Box
+  private rect = { left: 0, top: 0 }
+
+  constructor(readonly editor: Editor) {}
+
+  /* Drawing */
+
+  // Draws in the next frame, however many things ask for it.
+  request(all = false) {
+    if (!this.stale) {
+      const stop = animate(() => {
+        stop()
+        if (this.stale) this.paint(this.stale === 2)
+      })
+    }
+    this.stale = Math.max(this.stale, all ? 2 : 1)
+  }
+  paint(all = true) {
+    all ||= this.stale === 2
+    this.stale = 0
+    const { view, look, editor, drawn } = this
+    if (!view.width || !this.scroller?.isConnected) return
+    if (all) {
+      drawGround(this.ground, view, look)
+      this.bars.style.transform = `translateX(${-view.left}px)`
+      this.side.style.transform = `translateY(${-view.top}px)`
+    }
+    // React and the selection may both ask for the same picture.
+    const { notes, selected } = editor
+    if (all || drawn.notes !== notes || drawn.selected !== selected) {
+      drawNotes(this.ink, view, notes, selected, look)
+      this.drawn = { notes, selected }
+      this.drawLight()
+    }
+    this.drawCaret()
+    this.drawFrame()
+    this.place()
+  }
+  private drawLight() {
+    drawLight(this.light, this.view, this.sounding, this.hovered, this.look)
+  }
+  private drawCaret() {
+    const { editor, view, caret } = this
+    const { at, pitch } = editor.cursor
+    const row = rowOf(view.rows, pitch)
+    caret.hidden = !editor.typing || row < 0
+    if (caret.hidden) return
+    const cell = view.beat / this.look.per
+    this.set(caret, at * view.beat - view.left, row * view.row - view.top, cell, view.row)
+  }
+  private set(element: HTMLElement, x: number, y: number, width: number, height: number) {
+    element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`
+    element.style.width = width.toFixed(1) + "px"
+    element.style.height = height.toFixed(1) + "px"
+  }
+  // The rectangle of a selection being made.
+  select(box?: Box) {
+    this.box = box
+    this.drawFrame()
+  }
+  private drawFrame() {
+    const { box, frame, view } = this
+    frame.hidden = !box
+    if (!box) return
+    const x = box.from * view.beat - view.left
+    const y = box.top * view.row - view.top
+    this.set(frame, x, y, (box.to - box.from) * view.beat, (box.bottom - box.top) * view.row)
+  }
+
+  /* Scrolling */
+
+  // Opens where the notes are: those of the bars in view, if there are any.
+  centre() {
+    const { view, editor } = this
+    const { notes } = editor
+    const from = view.left / view.beat
+    const near = notes.filter((n) => n.at + n.length > from && n.at < from + view.width / view.beat)
+    const top = bestTop(near.length ? near : notes, view.rows, view.height / view.row)
+    this.scrollTo(view.left, top * view.row)
+  }
+  // Whether there is at least one note between the first row and the last.
+  get empty() {
+    const { view, editor } = this
+    return !editor.notes.some(({ pitch }) => {
+      const y = rowOf(view.rows, pitch) * view.row - view.top
+      return y > -view.row / 2 && y < view.height - view.row / 2
+    })
+  }
+
+  scrolled = () => {
+    const { scroller, view } = this
+    if (view.left === scroller.scrollLeft && view.top === scroller.scrollTop) return
+    view.left = scroller.scrollLeft
+    view.top = scroller.scrollTop
+    this.keep()
+    this.gesture?.again()
+    if (this.pointer && !this.gesture) this.hover(this.pointer)
+    this.request(true)
+  }
+  scrollTo(left: number, top = this.view.top) {
+    const { scroller, view } = this
+    scroller.scrollTo({ left, top, behavior: "instant" })
+    view.left = scroller.scrollLeft
+    view.top = scroller.scrollTop
+    this.keep()
+    this.request(true)
+  }
+  private keep() {
+    this.editor.left = this.view.left / this.view.beat
+    this.editor.tops.set(this.editor.id, this.view.top / this.view.row)
+  }
+  // Brings a place into view, with something around it.
+  reveal = ({ at, pitch }: Pick<Note, "at" | "pitch">) => {
+    const { view } = this
+    const x = at * view.beat
+    const y = rowOf(view.rows, pitch) * view.row
+    const [aside, above] = [Math.min(80, view.width / 5), Math.min(view.row * 2, view.height / 4)]
+    const left =
+      x < view.left ? x - aside : x > view.left + view.width - aside ? x - view.width + aside * 2 : view.left
+    const top =
+      y < view.top + above / 2
+        ? y - above
+        : y + view.row > view.top + view.height - above / 2
+          ? y + view.row + above - view.height
+          : view.top
+    if (left !== view.left || top !== view.top) this.scrollTo(left, top)
+  }
+  // Beyond the edge of the page a drag goes on, faster the farther it is.
+  pull({ clientX, clientY }: { clientX: number; clientY: number }, elapsed: number, flat = false) {
+    const { view, rect, finger } = this
+    const margin = finger ? 22 : 0
+    const beyond = (at: number, size: number) =>
+      at < margin ? at - margin : at > size - margin ? at - size + margin : 0
+    const speed = (distance: number) => clamp(distance * 0.012, -1.1, 1.1) * elapsed
+    const x = speed(beyond(clientX - rect.left, view.width))
+    const y = flat ? 0 : speed(beyond(clientY - rect.top, view.height))
+    if (!x && !y) return false
+    const before = [view.left, view.top]
+    this.scrollTo(view.left + x, view.top + y)
+    return before[0] !== view.left || before[1] !== view.top
+  }
+
+  /* The pointer */
+
+  measure() {
+    const { left, top } = this.scroller.getBoundingClientRect()
+    this.rect = { left, top }
+  }
+  point({ clientX, clientY }: { clientX: number; clientY: number }): Point {
+    const { view, rect } = this
+    const [x, y] = [clientX - rect.left, clientY - rect.top]
+    return { x, y, beat: (x + view.left) / view.beat, row: (y + view.top) / view.row }
+  }
+  // The cell of the grid under a point, where a new note would start.
+  cell({ beat, row }: Point) {
+    const { beats, rows } = this.view
+    const { per } = this.look
+    const pitch = rows[Math.floor(row)]
+    if (pitch === undefined || beat < 0 || beat >= beats) return
+    return { at: Math.min(lineBefore(beat, per), beats - 1 / per), pitch }
+  }
+  hit({ x, y }: Point) {
+    const { editor, view, finger } = this
+    if (y < 0 || y >= view.height) return
+    return noteAt(editor.notes, view, x, y, { first: editor.selected, finger })
+  }
+  // The strokes that a press would erase: the one under the pointer and all
+  // those of its cell, as several may have been written very close.
+  strokes(point: Point) {
+    const { editor, view, look } = this
+    const under = this.hit(point)?.note
+    const cell = this.cell(point)
+    if (!cell) return []
+    return strokesIn(editor.notes, cell.pitch, under?.at ?? cell.at, look.per, view.beats)
+  }
+  // The pieces of a small kit and their lane may not reach the end of the page.
+  inLane({ y }: Point) {
+    const { view, look } = this
+    return y >= view.height && y <= view.height + look.lane
+  }
+  // The stem closest to a point of the lane.
+  stem({ x, y }: Point) {
+    const { editor, view, look, finger } = this
+    let best: Note | undefined
+    let least = finger ? 18 : 7
+    let height = Infinity
+    for (const note of editor.notes) {
+      const aside = Math.abs(note.at * view.beat - view.left + 3 - x)
+      if (aside > least + 0.5) continue
+      const above = Math.abs(velocityAt(view, look.lane, y) - note.velocity)
+      if (aside < least - 0.5 || above < height) [best, height] = [note, above]
+      least = Math.min(least, aside)
+    }
+    return best
+  }
+  cursor(kind: Cursor) {
+    if (this.scroller.dataset.cursor !== kind) this.scroller.dataset.cursor = kind
+  }
+  over(note?: Note) {
+    if (note === this.hovered) return
+    this.hovered = note
+    this.drawLight()
+  }
+
+  // What a press would do here is shown before it happens.
+  hover(event?: { clientX: number; clientY: number } & Parameters<typeof adds>[0]) {
+    this.pointer = event
+    const { editor, view, ghost } = this
+    if (!event || editor.s.locked) {
+      ghost.hidden = true
+      this.over()
+      this.name()
+      this.show()
+      if (event) this.cursor("")
+      return
+    }
+    const point = this.point(event)
+    if (point.y >= view.height) {
+      const note = point.x <= view.width && this.inLane(point) ? this.stem(point) : undefined
+      ghost.hidden = true
+      this.over(note)
+      this.name(note)
+      this.show(note?.velocity)
+      return this.cursor(note ? "level" : "")
+    }
+    this.show()
+    const hit = this.hit(point)
+    const cell = this.cell(point)
+    const more = adds(event)
+    const drawing = editor.tool === "draw" && !more
+    const strokes = !editor.pitched && drawing ? this.strokes(point) : []
+    this.over(hit?.note ?? strokes[0])
+    ghost.hidden = !!hit || !!strokes.length || !cell || !drawing
+    if (hit || strokes.length) this.name(hit?.note ?? strokes[0])
+    else if (cell) this.name({ ...cell, length: drawing ? this.newLength(cell.at) : 0 })
+    else this.name()
+    if (!ghost.hidden) {
+      const { pitch, at } = cell!
+      const box = noteBox(view, { at, pitch, length: this.newLength(at), velocity: 1 })
+      this.set(ghost, box.x, box.y, box.width - 1, view.row - 1)
+    }
+    if (strokes.length) this.cursor("erase")
+    else if (hit && !more) this.cursor(hit.zone === "body" ? "grab" : hit.zone)
+    else this.cursor(!cell ? "" : drawing ? "draw" : "frame")
+  }
+  // A key like Shift changes what a press would do, before the pointer moves.
+  modified = (e: KeyboardEvent) => {
+    const { pointer, gesture } = this
+    if (!pointer || gesture || adds(e) === adds(pointer)) return
+    const { clientX, clientY } = pointer
+    const { shiftKey, metaKey, ctrlKey } = e
+    this.hover({ clientX, clientY, shiftKey, metaKey, ctrlKey })
+  }
+  newLength(at: number) {
+    const { editor, view } = this
+    return Math.min(editor.pitched ? editor.length : (view.stroke ?? 1), view.beats - at)
+  }
+
+  // The key of a row and the stretch of the ruler light up with the pointer.
+  name(note?: Pick<Note, "at" | "pitch" | "length">) {
+    const { view, mark, side } = this
+    const key = note && side.querySelector(`[data-pitch="${note.pitch}"]`)
+    if (key !== this.named) {
+      this.named?.removeAttribute("data-near")
+      key?.setAttribute("data-near", noteName(note!.pitch))
+      this.named = key ?? undefined
+    }
+    mark.hidden = !note
+    if (!note) return
+    const width = (view.stroke ?? soundingLength({ ...note, velocity: 1 }, view.beats)) * view.beat
+    mark.style.transform = `translateX(${(note.at * view.beat).toFixed(1)}px)`
+    mark.style.width = Math.max(2, width).toFixed(1) + "px"
+  }
+  show(velocity?: number) {
+    const text = velocity === undefined ? "" : String(Math.round(velocity * 127))
+    if (this.value.textContent !== text) this.value.textContent = text
+  }
+
+  /* The music */
+
+  // Called on every frame while the song plays, and whenever the head moves.
+  play(beat: number, on: boolean) {
+    const { playing, view, editor, scroller } = this
+    if (on && !playing.on) playing.seen = true
+    playing.beat = mod(beat, view.beats)
+    playing.on = on
+    this.place()
+    const x = playing.beat * view.beat - view.left
+    const seen = x >= 0 && x <= view.width - 20
+    // The page turns when the music leaves it, not when the user looks elsewhere.
+    if (on && playing.seen && !seen && playing.left === view.left && !this.gesture) {
+      if (scroller.scrollWidth > view.width + 1) this.scrollTo(playing.beat * view.beat - 24)
+      playing.seen = true
+    } else playing.seen = seen
+    playing.left = view.left
+    this.shine(on && this.look.heard ? editor.notes : [])
+  }
+  private place() {
+    const { playing, view, playhead } = this
+    const x = playing.beat * view.beat - view.left
+    const shown = x > -5 && x < view.width + 5
+    const transform = shown ? `translateX(${x.toFixed(1)}px)` : "translateX(-20px)"
+    if (playhead.style.transform !== transform) playhead.style.transform = transform
+  }
+  // Lights the notes that sound and their keys, only when they change.
+  private shine(notes: Note[]) {
+    const { beat } = this.playing
+    const { sounding, view } = this
+    let count = 0
+    let same = true
+    for (const note of notes) {
+      if (note.at > beat || note.at + (view.stroke ?? note.length) <= beat) continue
+      if (sounding[count] !== note) {
+        same = false
+        sounding[count] = note
+      }
+      count++
+    }
+    if (same && count === sounding.length) return
+    sounding.length = count
+    this.drawLight()
+    const keys = new Set<Element>()
+    for (const { pitch } of sounding) {
+      const key = this.side.querySelector(`[data-pitch="${pitch}"]`)
+      if (key) keys.add(key)
+    }
+    for (const key of this.lit) if (!keys.has(key)) key.removeAttribute("data-lit")
+    for (const key of keys) if (!this.lit.has(key)) key.setAttribute("data-lit", "")
+    this.lit = keys
+  }
+}
