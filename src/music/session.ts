@@ -44,20 +44,20 @@ const first = (...best: SynthSound[]): Instrument[] => [...new Set([...best, ...
 export const tracks: Record<Role, Description> = {
   harmony: {
     name: "Chords",
-    color: "#ff976f",
+    color: "#ff8f6b",
     sounds: first("synth", "organ", "pad", "strings", "rhodes", "piano"),
   },
-  bass: { name: "Bass", color: "#31e4ff", sounds: first("analog", "electric", "sub") },
-  piano: { name: "Piano", color: "#ffe2bb", sounds: first("house", "piano", "rhodes", "organ", "synth") },
-  arp: { name: "Arpeggio", color: "#f7f78b", sounds: first("bell", "pluck", "square", "piano", "synth") },
-  percussion: { name: "Percussion", color: "#ffcb81", sounds: hands },
+  bass: { name: "Bass", color: "#48c6f7", sounds: first("analog", "electric", "sub") },
+  piano: { name: "Piano", color: "#ecd3a4", sounds: first("house", "piano", "rhodes", "organ", "synth") },
+  arp: { name: "Arpeggio", color: "#55d8a5", sounds: first("bell", "pluck", "square", "piano", "synth") },
+  percussion: { name: "Percussion", color: "#c6d05a", sounds: hands },
   lead: {
     name: "Melody",
-    color: "#b69aff",
+    color: "#b096ff",
     sounds: first("saw", "flute", "pluck", "square", "synth", "piano", "rhodes", "bell"),
   },
-  drums: { name: "Drums", color: "#ffb052", sounds: kits },
-  vocal: { name: "Voice", color: "#ffacdf", sounds: ["natural", "choir", "bright", "deep", "original"] },
+  drums: { name: "Drums", color: "#f7b23f", sounds: kits },
+  vocal: { name: "Voice", color: "#ff8fc0", sounds: ["natural", "choir", "bright", "deep", "original"] },
 }
 export const trackName = (id: TrackId) => tracks[roleOf(id)].name + (isExtra(id) ? " " + place(id) : "")
 
@@ -151,7 +151,8 @@ export interface Song {
   tracks: Record<TrackId, Channel>
 }
 export type Take = { samples: Float32Array; sampleRate: number; bpm: number; beats: number }
-export type Project = { song: Song; take?: Take; name?: string }
+// The identifier belongs to this browser: files do not have one.
+export type Project = { song: Song; take?: Take; name?: string; id?: string }
 
 export const maxBars = 32
 export const swingsOf = (s: Song) => s.swings ?? styleInfo[s.style].swings
@@ -327,6 +328,12 @@ export function addTrack(song: Song, role: PlayedRole, patch: Partial<Channel> =
   }
   const next = { ...song, tracks: { ...song.tracks, [id]: channel } }
   return { song: setTrack(next, id, patch), id }
+}
+
+// The first track of a role is free as long as nobody has used it.
+export function isFree(song: Song, id: Role) {
+  const channel = song.tracks[id]
+  return (Object.keys(channel) as (keyof Channel)[]).every((key) => channel[key] === initial.tracks[id][key])
 }
 
 export function removeTrack(song: Song, id: TrackId): Song {

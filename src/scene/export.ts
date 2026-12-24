@@ -12,14 +12,11 @@ import {
   canEncodeAudio,
   canEncodeVideo,
 } from "mediabunny"
-import { loopSize } from "../audio/bounce.ts"
 import { score } from "../music/score.ts"
 import { secondsPerBeat, type Project } from "../music/session.ts"
 import { webgl } from "./webgl.ts"
 import { canvasView } from "./canvas.ts"
-
-const width = 1920,
-  height = 1080
+import { pictures, type Picture } from "./picture.ts"
 
 // Mediabunny 1.66.8 counts Opus CodecDelay when writing Segment.Duration.
 // Preserve the complete last audio packet. Correct only the time displayed
@@ -46,7 +43,7 @@ function webmClock() {
     },
   }
 }
-async function codecs(sampleRate: number) {
+async function codecs(sampleRate: number, width: number, height: number) {
   const audio = { numberOfChannels: 2, sampleRate, quality: new Quality({ bitrate: 256000 }) }
   const video = { width, height, frameRate: 60, quality: new Quality({ bitrate: 14000000 }) }
   if ((await canEncodeVideo("avc", video)) && (await canEncodeAudio("aac", audio))) {
@@ -149,16 +146,9 @@ async function opusPackets(mix: AudioBuffer, quality: Quality, signal: AbortSign
   }))
 }
 
-function audioTrack(
-  codec: "aac" | "opus",
-  quality: Quality,
-  bounce: Promise<AudioBuffer>,
-  signal: AbortSignal,
-) {
+function audioTrack(codec: "aac" | "opus", quality: Quality, mix: AudioBuffer, signal: AbortSignal) {
   const source = new EncodedAudioPacketSource(codec)
   async function write() {
-    const mix = await bounce
-    signal.throwIfAborted()
     const packets =
       codec === "opus"
         ? await opusPackets(mix, quality, signal)
@@ -174,21 +164,26 @@ function audioTrack(
   }
   return { source, write }
 }
+export type VideoOptions = {
+  picture?: Picture
+  // How many times a song that ends is played. Without a number the video is a
+  // loop, whose last frame leads to the first one.
+  laps?: number
+  signal: AbortSignal
+  progress: (fraction: number) => void
+}
+
 // All frame timestamps come from the length of the offline mix. No screen
 // capture, device permissions or real-time scheduling is involved, even on a
-// slow GPU. Pass a mix still in progress to draw while it renders.
+// slow GPU.
 export async function renderVideo(
   project: Project,
-  mix: AudioBuffer | Promise<AudioBuffer>,
-  progress: (percent: number) => void,
-  signal: AbortSignal,
+  mix: AudioBuffer,
+  { picture = "landscape", signal, progress }: VideoOptions,
 ) {
-  const bounce = Promise.resolve(mix)
-  // A failed mix is reported by the audio track, or not at all once cancelled.
-  bounce.catch(() => {})
-  const { frames: samples, rate } = loopSize(project.song)
-  const seconds = samples / rate
-  const media = await codecs(rate)
+  const [width, height] = pictures[picture].size
+  const seconds = mix.duration
+  const media = await codecs(mix.sampleRate, width, height)
   signal.throwIfAborted()
   const canvas = document.createElement("canvas")
   const context = canvas.getContext("webgl2", {
@@ -203,7 +198,7 @@ export async function renderVideo(
     view.resize(width, height, 1)
     const { codec, quality, frameRate } = media.video
     const video = new CanvasSource(canvas, { codec, quality, keyFrameInterval: 1 })
-    const audio = audioTrack(media.audio.codec, media.audio.quality, bounce, signal)
+    const audio = audioTrack(media.audio.codec, media.audio.quality, mix, signal)
     output.addVideoTrack(video)
     output.addAudioTrack(audio.source)
     const notes = score(project.song)
@@ -225,7 +220,7 @@ export async function renderVideo(
         })
         await video.add(time, Math.min(seconds - time, 1 / frameRate))
         if (performance.now() - checkpoint > 65) {
-          progress(Math.floor(((i + 1) * 99) / frames))
+          progress(((i + 1) / frames) * 0.99)
           await new Promise((resolve) => setTimeout(resolve, 0))
           checkpoint = performance.now()
         }

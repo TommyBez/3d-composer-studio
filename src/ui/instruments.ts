@@ -3,14 +3,11 @@ import {
   instruments,
   isExtra,
   roleOf,
-  session,
   styleInfo,
   tracks,
-  type Channel,
   type Instrument,
   type PlayedRole,
   type Role,
-  type Song,
   type Style,
   type TrackId,
 } from "../music/session.ts"
@@ -74,13 +71,6 @@ export function soundGroups(role: Role, style: Style) {
     menus.set(key, menu)
   }
   return menu
-}
-
-// The first track of a role is free as long as nobody has used it.
-const blank = session().tracks
-export function isFree(song: Song, role: PlayedRole) {
-  const channel = song.tracks[role]
-  return (Object.keys(channel) as (keyof Channel)[]).every((key) => channel[key] === blank[role][key])
 }
 
 export const bandNames = (style: Style) =>

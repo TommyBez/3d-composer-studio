@@ -1,8 +1,13 @@
-import { Engine, renderLoop } from "./audio/engine.ts"
-import { asWave } from "./audio/encoding.ts"
+import { Engine } from "./audio/engine.ts"
+import { renderMix, renderStems } from "./audio/bounce.ts"
+import { asWave, zip } from "./audio/encoding.ts"
+import { loopDelivery, type Delivery, type Depth } from "./audio/delivery.ts"
 import { encodeMidi } from "./audio/midi.ts"
-import { maxFile, named, parseProject, projectText, saveProject } from "./music/project.ts"
+import { maxFile, named, parseProject, projectText } from "./music/project.ts"
+import { deleteSong, loadProject, saveProject } from "./music/library.ts"
 import { exampleSong, type ExampleName } from "./music/examples.ts"
+import { removeBar, repeatBar } from "./music/bars.ts"
+import { catalog, type SynthSound } from "./music/catalog.ts"
 import {
   addTrack,
   session,
@@ -11,6 +16,8 @@ import {
   audible,
   trackIds,
   loopBeats,
+  isExtra,
+  isFree,
   isNewProject,
   roleOf,
   type Project,
@@ -51,6 +58,7 @@ import { pianoPattern } from "./voice/rhythm.ts"
 import { quantize, type MelodyTrack } from "./voice/melody.ts"
 import { analysePhrase, evidence, type Articulation } from "./voice/analysis.ts"
 import { noteName, plural } from "./music/theory.ts"
+import type { Picture } from "./scene/picture.ts"
 
 export type LogEntry = {
   text: string
@@ -65,7 +73,8 @@ export type LogEntry = {
   audioSeconds?: number
 }
 type Notice = { message: string; error?: boolean; detail?: string }
-type Download = "wav" | "midi" | "project" | "video"
+export type Download = "wav" | "stems" | "video" | "midi" | "project"
+export type ExportSettings = { delivery?: Delivery; depth?: Depth; picture?: Picture }
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -75,6 +84,26 @@ function download(blob: Blob, name: string) {
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 4000)
 }
+
+// The first track of each role is always in the song, but stays off the page
+// until somebody turns it on. It is then there even when it is turned off.
+const onPage = new WeakMap<Project, TrackId[]>()
+function tracksOnPage(project: Project, before: TrackId[] = []) {
+  const { song, take } = project
+  const ids = trackIds(song).filter(
+    (id) =>
+      before.includes(id) ||
+      isExtra(id) ||
+      song.tracks[id].enabled ||
+      !isFree(song, id) ||
+      (id === "vocal" && take),
+  )
+  // The same list keeps its identity.
+  return ids.join() === before.join() ? before : ids
+}
+
+const identified = (project: Project): Project =>
+  project.id ? project : { ...project, id: crypto.randomUUID() }
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "The operation failed."
@@ -96,7 +125,10 @@ export class Studio {
   previous: Project[] = []
   future: Project[] = []
   projection = false
-  private last?: TrackId
+  // The track in front of the user, which "it" means in a request.
+  selected?: TrackId
+  // An empty song or an example, as long as nobody has changed it.
+  private untouched?: Project
   private lastEdit?: { key: string; time: number }
   private controller = new AbortController()
   private tasks = Promise.resolve()
@@ -106,7 +138,9 @@ export class Studio {
   private ready: Promise<void>
 
   constructor(initial?: Project) {
-    this.project = initial ?? { song: session() }
+    this.project = identified(initial ?? { song: session() })
+    if (!initial) this.untouched = this.project
+    onPage.set(this.project, tracksOnPage(this.project))
     this.engine = new Engine(this.project)
     this.engine.onState = this.changed
     this.engine.onError = this.error
@@ -140,6 +174,10 @@ export class Studio {
   }
   get playing() {
     return this.engine.playing
+  }
+  // The tracks to show, in order.
+  get tracks() {
+    return onPage.get(this.project)!
   }
   get isNew() {
     return isNewProject(this.project)
@@ -182,7 +220,7 @@ export class Studio {
     clearTimeout(this.toSave)
     this.toSave = undefined
     const { project } = this
-    saveProject(project).then(
+    saveProject(project, { draft: project === this.untouched }).then(
       () => {
         if (project !== this.project) return
         this.saved = "saved"
@@ -195,6 +233,8 @@ export class Studio {
     )
   }
   private update(next: Project) {
+    // The last edits of a song that makes way for another one.
+    if (this.toSave && next.id !== this.project.id) this.save()
     this.project = next
     this.engine.setProject(next)
     window.clearTimeout(this.toSave)
@@ -202,16 +242,19 @@ export class Studio {
     this.toSave = window.setTimeout(this.save, 250)
     this.changed()
   }
-  commit(next: Project, mergeKey?: string) {
+  commit(next: Project, mergeKey?: string, shown: TrackId[] | undefined = this.tracks) {
     if (this.locked) {
       this.error("Finish recording before changing the song.")
       return
     }
+    // Without an identifier it is still the same song.
+    if (!next.id) next = { ...next, id: this.project.id }
     const now = performance.now()
     const merge = this.lastEdit && this.lastEdit.key === mergeKey && now - this.lastEdit.time < 550
     if (!merge) this.previous = [...this.previous.slice(-39), this.project]
     this.lastEdit = mergeKey ? { key: mergeKey, time: now } : undefined
     this.future = []
+    onPage.set(next, tracksOnPage(next, shown))
     this.update(next)
   }
   edit(patch: Partial<Song>, mergeKey?: string) {
@@ -239,7 +282,7 @@ export class Studio {
     }
     // A panel may still show a track that has just been removed.
     if (!Object.hasOwn(this.song.tracks, id)) return
-    this.last = id
+    this.selected = id
     if (patch.instrument) patch = { ...changeSound(this.song, id, patch.instrument), ...patch }
     this.commit({ ...this.project, song: setTrack(this.song, id, patch) }, mergeKey)
   }
@@ -248,7 +291,7 @@ export class Studio {
       const { song, id } = addTrack(this.song, role, sound && { instrument: sound })
       this.commit({ ...this.project, song })
       if (this.locked) return
-      this.last = id
+      this.selected = id
       return id
     } catch (e) {
       this.error(message(e))
@@ -264,16 +307,31 @@ export class Studio {
       const { song, id: copy } = addTrack(this.song, role, Object.fromEntries(settings))
       this.commit({ ...this.project, song })
       if (this.locked) return
-      this.last = copy
+      this.selected = copy
       return copy
     } catch (e) {
       this.error(message(e))
     }
   }
+  select(id?: TrackId) {
+    if (this.selected === id) return
+    this.selected = id
+    this.changed()
+  }
   removeTrack(id: TrackId) {
     if (!Object.hasOwn(this.song.tracks, id)) return
-    if (this.last === id) this.last = undefined
-    this.commit({ ...this.project, song: dropTrack(this.song, id) })
+    if (this.selected === id) this.selected = undefined
+    const shown = this.tracks.filter((other) => other !== id)
+    if (id !== "vocal") this.commit({ ...this.project, song: dropTrack(this.song, id) }, undefined, shown)
+    else {
+      const { take: _, ...project } = this.project
+      const { vocal } = session().tracks
+      this.commit(
+        { ...project, song: { ...this.song, tracks: { ...this.song.tracks, vocal } } },
+        undefined,
+        shown,
+      )
+    }
   }
   applyStyle(style: Style) {
     this.commit({ ...this.project, song: applyStyle(this.song, style) })
@@ -282,6 +340,24 @@ export class Studio {
     const { take: _, ...project } = this.project
     this.commit({ ...project, song: setTrack(this.song, "vocal", { enabled: false }) })
     this.notify("Recording removed")
+  }
+  repeatBar(at: number) {
+    try {
+      this.commit({ ...this.project, song: repeatBar(this.song, at) })
+    } catch (e) {
+      this.error(message(e))
+    }
+  }
+  removeBar(at: number) {
+    this.commit({ ...this.project, song: removeBar(this.song, at) })
+  }
+  // A sound for a track, or a new track that plays it.
+  chooseSound(sound: SynthSound, role: PlayedRole, replace?: TrackId): TrackId | undefined {
+    if (replace) this.track(replace, { instrument: sound, enabled: true })
+    // The first track of a part comes before any other, if nobody plays it yet.
+    else if (isFree(this.song, role)) this.track(role, { instrument: sound, enabled: true })
+    else return this.addTrack(role, sound)
+    return replace ?? role
   }
   undo = (redo = false) => {
     if (this.locked) return
@@ -299,17 +375,39 @@ export class Studio {
     this.recorder.cancel()
     this.history = []
     this.engine.pause(true)
-    this.last = undefined
-    this.commit(project)
+    this.selected = undefined
+    this.commit(identified(project), undefined, [])
   }
+  // Another song takes the place of the open one, which stays among the others.
   newSession = () => {
     this.replaceProject({ song: session() })
-    this.notify("New session", "Add the first instrument with your voice or the mixer.")
+    this.untouched = this.project
   }
   example = (name: ExampleName = "Disco") => {
-    this.replaceProject({ song: exampleSong(name) })
+    this.replaceProject({ song: exampleSong(name), name })
+    this.untouched = this.project
     this.notify(name + " · " + this.song.bpm + " BPM", this.song.progression.join(" · "))
     void this.play()
+  }
+  open = async (id: string) => {
+    if (id === this.project.id) return
+    try {
+      const project = await loadProject(id)
+      if (!project) throw new Error()
+      this.replaceProject(project)
+    } catch {
+      this.error("This song could not be opened.")
+    }
+  }
+  // Resolves to the way back.
+  deleteSong = async (id: string) => {
+    const open = id === this.project.id
+    const project = open ? this.project : await loadProject(id).catch(() => undefined)
+    if (open) this.newSession()
+    await deleteSong(id)
+    return async () => {
+      if (project) await saveProject(project, { current: false })
+    }
   }
 
   async play() {
@@ -376,6 +474,7 @@ export class Studio {
       if (this.locked) this.recorder.finish()
       else void this.recorder.begin(key === "h" ? "lead" : "vocal")
     } else if (key === "f") this.toggleProjection()
+    else if (key === "c") this.setMetronome(!this.engine.metronome)
     else if (key === "home" && !this.locked) this.engine.seek()
     else return
     event.preventDefault()
@@ -424,7 +523,7 @@ export class Studio {
   private hear = (rate: number, cancelled: AbortSignal) =>
     listen(rate, AbortSignal.any([cancelled, this.controller.signal]))
   private request(raw: string, sung?: Articulation) {
-    let state = describe(this.song, this.last, !!this.project.take)
+    let state = describe(this.song, this.selected, !!this.project.take)
     if (sung)
       state +=
         "\n" +
@@ -495,8 +594,8 @@ export class Studio {
       return
     }
     if (labels.length) {
-      this.last = result.last ?? this.last
-      if (this.last && !Object.hasOwn(result.song.tracks, this.last)) this.last = undefined
+      this.selected = result.last ?? this.selected
+      if (this.selected && !Object.hasOwn(result.song.tracks, this.selected)) this.selected = undefined
       this.commit({ ...this.project, song: result.song })
     }
     if (control) labels.push(control)
@@ -589,7 +688,7 @@ export class Studio {
   private insertTake = (take: Take) => {
     const song = setTrack(this.song, "vocal", { enabled: true })
     this.commit({ ...this.project, take, song })
-    this.last = "vocal"
+    this.selected = "vocal"
     this.log({ text: "Recording", changes: ["Vocal loop"], source: "record" })
     this.notify("Voice recorded")
     if (!this.playing) void this.play()
@@ -622,37 +721,60 @@ export class Studio {
     }
   }
   cancelExport = () => this.exportController?.abort()
-  async export(kind: Download) {
+  async export(kind: Download, settings: ExportSettings = {}) {
     if (this.exporting) return
+    const { delivery = loopDelivery, depth = 24, picture } = settings
     const current = this.project
     // Characters that a file system may refuse.
     const title = current.name?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim()
     const name = title || "3d-composer-" + this.song.style + "-" + this.song.bpm
-    const controller = (this.exportController = new AbortController())
+    const { signal } = (this.exportController = new AbortController())
+    const progress = (fraction: number) => {
+      const percent = Math.floor(fraction * 100)
+      if (percent === this.progress) return
+      this.progress = percent
+      this.changed()
+    }
     this.exporting = true
-    if (kind === "video") this.progress = 0
+    if (kind !== "midi" && kind !== "project") this.progress = 0
     this.changed()
     try {
+      let file: Blob
+      let extension: string
       if (kind === "video") {
-        const audio = renderLoop(current)
-        audio.catch(() => {})
+        const { audio } = await renderMix(current, delivery, { signal, progress: (n) => progress(n * 0.1) })
         const { renderVideo } = await import("./scene/export.ts")
-        const { blob, extension } = await renderVideo(
-          current,
-          audio,
-          (n) => {
-            this.progress = n
-            this.changed()
-          },
-          controller.signal,
-        )
-        if (!controller.signal.aborted) download(blob, name + "." + extension)
-      } else if (kind === "wav") download(asWave(await renderLoop(current)), name + ".wav")
-      else if (kind === "midi")
-        download(new Blob([encodeMidi(current.song)], { type: "audio/midi" }), name + ".mid")
-      else download(new Blob([projectText(current)], { type: "application/json" }), name + ".composer")
+        const video = await renderVideo(current, audio, {
+          picture,
+          laps: delivery.ending === "ring" ? delivery.repeats : undefined,
+          signal,
+          progress: (n) => progress(0.1 + n * 0.9),
+        })
+        file = video.blob
+        extension = video.extension
+      } else if (kind === "wav") {
+        file = asWave((await renderMix(current, delivery, { signal, progress })).audio, depth)
+        extension = "wav"
+      } else if (kind === "stems") {
+        const stems = await renderStems(current, delivery, { signal, progress })
+        const files = stems.map(({ id, audio }, i) => {
+          const { instrument } = current.song.tracks[id]
+          const sound = instrument in catalog ? " - " + catalog[instrument as SynthSound].name : ""
+          const number = String(i + 1).padStart(2, "0")
+          return { name: number + " " + trackName(id) + sound + ".wav", data: asWave(audio, depth) }
+        })
+        file = await zip(files)
+        extension = "zip"
+      } else if (kind === "midi") {
+        file = new Blob([encodeMidi(current.song)], { type: "audio/midi" })
+        extension = "mid"
+      } else {
+        file = new Blob([projectText(current)], { type: "application/json" })
+        extension = "composer"
+      }
+      if (!signal.aborted) download(file, name + (kind === "stems" ? " - stems" : "") + "." + extension)
     } catch (error) {
-      if (!controller.signal.aborted) this.error(message(error))
+      if (!signal.aborted) this.error(message(error))
     } finally {
       this.exporting = false
       this.progress = undefined

@@ -6,6 +6,7 @@ import {
   setTrack,
   synthParams,
   trackIds,
+  type Instrument,
   type Note,
   type Project,
   type Song,
@@ -32,6 +33,7 @@ function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fa
     time: number,
     voice?: Voice,
     once = false,
+    own = song,
   ) {
     const bus: Bus = { input: ctx.createGain() }
     bus.input.connect(mixer.strip(id).input)
@@ -50,7 +52,7 @@ function graph(ctx: BaseAudioContext, module: WebAssembly.Module, song: Song, fa
       bus.control = ctx.createGain()
       bus.control.connect(mixer.strip(id).kick!)
     }
-    const events = lapEvents(song, id, notes, from, time * ctx.sampleRate, ctx.sampleRate)
+    const events = lapEvents(own, id, notes, from, time * ctx.sampleRate, ctx.sampleRate)
     const step = secondsPerBeat(song)
     const period = once ? 0 : loopBeats(song) * step * ctx.sampleRate
     send(bus, module, events, step, period, fail)
@@ -266,9 +268,66 @@ export class Engine {
   }
 
   // Measure for as long as somebody looks. Returns how to stop.
+  // TEMPORARY: rough figures until the new engine measures for real.
+  private watching = 0
+  private measuring = 0
   watch() {
-    return () => {}
+    if (!this.watching++) {
+      let split: AnalyserNode[] | undefined
+      let slow = -40
+      let held = 0
+      this.measuring = window.setInterval(() => {
+        const { output, meters, song } = this
+        if (output && !split) {
+          const splitter = output.context.createChannelSplitter(2)
+          output.connect(splitter)
+          split = [0, 1].map((c) => {
+            const node = new AnalyserNode(output.context, { fftSize: 2048 })
+            splitter.connect(node, c)
+            return node
+          })
+        }
+        const data = new Float32Array(2048)
+        const [left, right] = (split ?? []).map((node) => {
+          node.getFloatTimeDomainData(data)
+          return data.reduce((max, x) => Math.max(max, Math.abs(x)), 0)
+        })
+        meters.left = left ?? 0
+        meters.right = right ?? 0
+        const now = 20 * Math.log10(((meters.left + meters.right) / 2) * 0.32 || 1e-6)
+        slow += (now - slow) * 0.02
+        meters.momentary = this.playing ? now : -Infinity
+        meters.short = this.playing ? slow : -Infinity
+        if (this.playing) meters.integrated = slow - 0.4
+        meters.truePeak = Math.max(
+          meters.truePeak,
+          20 * Math.log10(Math.max(meters.left, meters.right) || 1e-6),
+        )
+        meters.limiter = -Math.max(0, now + 13) * 0.6
+        meters.glue = -Math.max(0, now + 18) * 0.3
+        meters.correlation = 0.6 + 0.3 * Math.sin(held++ / 20)
+        const beat = this.position
+        for (const id of trackIds(song)) {
+          const loud = this.playing && audible(song, id)
+          const loop = loopBeats(song)
+          const on = this.performance[id].filter((n) => {
+            const since = (((beat - n.at) % loop) + loop) % loop
+            return since < n.length + 0.2
+          })
+          const level = Math.max(0, ...on.map((n) => n.velocity)) * song.tracks[id].volume ** 2
+          const peak = loud && level ? 20 * Math.log10(level) - 5 + Math.random() * 2 : -Infinity
+          meters.tracks.set(id, { peak, reduction: loud && level ? -3 * level : 0 })
+        }
+      }, 33)
+    }
+    return () => {
+      if (!--this.watching) window.clearInterval(this.measuring)
+    }
   }
+  press(id: TrackId, pitch: number, velocity = 0.8) {
+    void this.audition(id, { at: 0, length: 1, pitch, velocity })
+  }
+  lift(_id: TrackId, _pitch?: number) {}
 
   get auditioning() {
     return this.auditionBus?.id
@@ -290,20 +349,24 @@ export class Engine {
   // Preview a new note, or the opening gesture of the part at the playhead.
   // Only the preview strip is temporarily opened. No score, solo, undo or
   // transport state is changed, even when the channel is switched off.
-  async audition(id: TrackId, note?: Note) {
+  async audition(id: TrackId, note?: Note, sound?: Instrument) {
     if (this.playing || id === "vocal") return
     this.stopAudition()
     const ticket = this.auditionRequest
     try {
       const ctx = await this.unlock()
       if (ticket !== this.auditionRequest || this.playing || !this.audio) return
-      const song = setTrack(this.song, id, { enabled: true, solo: true })
+      const song = setTrack(this.song, id, {
+        enabled: true,
+        solo: true,
+        ...(sound && { instrument: sound }),
+      })
       const step = secondsPerBeat(song)
       const notes = auditionNotes(song, id, this.pausedBeat, note)
       if (!notes.length) return
       const start = ctx.currentTime + 0.024
       const end = start + step * Math.max(...notes.map((n) => n.at + n.length)) + 0.82
-      const bus = this.audio.start(id, notes, 0, start, undefined, true)
+      const bus = this.audio.start(id, notes, 0, start, undefined, true, song)
       this.audio.mixer.strip(id).set(song, ctx.currentTime)
       // Fade in audio time even when the main thread is busy.
       bus.input.gain.setTargetAtTime(0, end - 0.18, 0.035)

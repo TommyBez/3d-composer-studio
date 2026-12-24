@@ -1,0 +1,107 @@
+import { memo, useRef, useState, type FormEvent } from "react"
+import { ArrowUp, LoaderCircle, Mic, Square, X } from "lucide-react"
+import { limits } from "../../music/edits.ts"
+import { IconButton, Keys } from "../controls.tsx"
+import { useApp, useStore } from "../workspace.ts"
+import { MicLevel } from "./MicLevel.tsx"
+
+// Where one asks for music, typing or speaking, from anywhere in the studio.
+export const CommandBar = memo(function CommandBar({ large }: { large?: boolean }) {
+  const { studio: s } = useApp()
+  const { listening, opening, hasSound, working, locked } = useStore(s, (s) => ({
+    listening: s.recorder.listening,
+    opening: s.recorder.opening,
+    hasSound: !!s.hasSound,
+    working: s.working || (s.recorder.analysing ? "Finding the notes…" : ""),
+    locked: s.locked,
+  }))
+  const [text, setText] = useState("")
+  const field = useRef<HTMLTextAreaElement>(null)
+  function submit(e?: FormEvent) {
+    e?.preventDefault()
+    if (!text.trim()) return
+    s.submit(text)
+    setText("")
+    field.current?.blur()
+  }
+  return (
+    <form className={"command" + (large ? " large" : "") + (listening ? " listening" : "")} onSubmit={submit}>
+      <button
+        type="button"
+        className="speak"
+        aria-label={listening ? "Stop listening" : "Turn on voice commands"}
+        aria-keyshortcuts="M"
+        data-tip={listening ? "Stop listening" : "Speak your request"}
+        data-keys="M"
+        disabled={locked}
+        onClick={() => void s.listen()}
+      >
+        {opening ? (
+          <LoaderCircle size={17} className="spin" />
+        ) : listening ? (
+          <Square size={12} fill="currentColor" />
+        ) : (
+          <Mic size={large ? 21 : 17} />
+        )}
+      </button>
+      {/* The copy of the text in the attribute gives the field its height. */}
+      <div className="grow" data-text={text}>
+        {listening && !text && !working && (
+          <span className="hearing">
+            <MicLevel count={14} />
+            Listening. Ask for a change or hum a part.
+          </span>
+        )}
+        <textarea
+          ref={field}
+          id="request"
+          rows={1}
+          aria-label="Music request"
+          spellCheck="false"
+          autoComplete="off"
+          enterKeyHint="send"
+          maxLength={limits.prompt}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") e.currentTarget.blur()
+            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            submit()
+          }}
+          placeholder={
+            listening || working
+              ? ""
+              : hasSound
+                ? "Ask for any change, like a muted trumpet that answers the melody"
+                : "Describe any music, like two cellos over a slow marimba"
+          }
+        />
+        {working && !text && (
+          <span className="hearing" role="status">
+            <LoaderCircle size={15} className="spin" />
+            {working}
+          </span>
+        )}
+      </div>
+      {text.length > limits.prompt - 300 && (
+        <small className="count digits">
+          {text.length} / {limits.prompt}
+        </small>
+      )}
+      {working && !text && (
+        <IconButton icon={X} size={15} label="Cancel request" onClick={() => s.abortCommands()} />
+      )}
+      {!text && !working && !large && <Keys>⌘K</Keys>}
+      <button
+        type="submit"
+        className="send"
+        aria-label="Send request"
+        data-tip="Send"
+        disabled={!text.trim()}
+      >
+        <ArrowUp size={large ? 19 : 16} strokeWidth={2.4} />
+      </button>
+    </form>
+  )
+})

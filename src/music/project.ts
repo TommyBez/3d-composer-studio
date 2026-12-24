@@ -119,6 +119,7 @@ const songSchema = z
     ),
   )
 export const maxName = 80
+export const validateSong = (song: unknown): Song => songSchema.parse(song)
 // A name that cannot be used is not worth losing the song.
 export function named(name: unknown): Pick<Project, "name"> {
   const clean = typeof name === "string" && name.trim().slice(0, maxName).trim()
@@ -126,7 +127,7 @@ export function named(name: unknown): Pick<Project, "name"> {
 }
 const header = z.object({ sampleRate: integer(8000, 96000), bpm, beats: integer(1, maxBeats) })
 
-function validateTake(take: Take) {
+export function validateTake(take: Take) {
   header.parse(take)
   if (
     !(take.samples instanceof Float32Array) ||
@@ -155,87 +156,11 @@ export function parseProject(text: string): Project {
   if (text.length > maxFile) throw new Error("The file is too large.")
   const data = JSON.parse(text)
   if (data?.format !== "helium-1") throw new Error("Unrecognized project format.")
-  const song: Song = songSchema.parse(data.song)
+  const song = validateSong(data.song)
   if (!data.vocal) return { song, ...named(data.name) }
   const info = header.parse(data.vocal)
   const raw = atob(data.vocal.base64)
   const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0))
   const take = validateTake({ ...info, samples: new Float32Array(bytes.buffer) })
   return { song, take, ...named(data.name) }
-}
-
-let open: Promise<IDBDatabase> | undefined
-function database() {
-  open ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("helium-3d-composer", 1)
-    request.onupgradeneeded = () => request.result.createObjectStore("session")
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
-  })
-  return open
-}
-
-// A take weighs megabytes and never changes, while the song is saved after each
-// edit. Keep them in separate records and write the take only when the store
-// holds another one. The identifier is compared inside the same transaction:
-// a second tab may have replaced the take since our last save.
-const takeIds = new WeakMap<Take, string>()
-
-export async function saveProject({ song, take, name }: Project) {
-  const db = await database()
-  let takeId: string | undefined
-  const fresh = !!take && !takeIds.has(take)
-  if (take) {
-    takeId = takeIds.get(take) ?? crypto.randomUUID()
-    takeIds.set(take, takeId)
-  }
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("session", "readwrite")
-    const store = tx.objectStore("session")
-    store.put({ song, takeId, name }, "current")
-    if (fresh) {
-      // Often the last save of a page that is closing: queue everything now, as
-      // the answer to a read would come too late.
-      store.put(take, "take")
-      store.put(takeId, "takeId")
-      tx.commit()
-    } else if (take) {
-      const stored = store.get("takeId")
-      stored.onsuccess = () => {
-        if (stored.result === takeId) return
-        store.put(take, "take")
-        store.put(takeId, "takeId")
-      }
-    } else {
-      store.delete("take")
-      store.delete("takeId")
-    }
-    tx.oncomplete = () => resolve()
-    tx.onabort = () => reject(tx.error)
-  })
-}
-export async function loadProject() {
-  const db = await database()
-  return new Promise<Project | undefined>((resolve, reject) => {
-    const tx = db.transaction("session", "readonly")
-    const store = tx.objectStore("session")
-    const current = store.get("current")
-    const recording = store.get("take")
-    tx.onabort = () => reject(tx.error)
-    tx.oncomplete = () => {
-      try {
-        const data = current.result
-        if (!data) return resolve(undefined)
-        const song = songSchema.parse(data.song)
-        // Projects saved by earlier versions carry the take inside.
-        const saved = data.takeId ? recording.result : data.take
-        if (data.takeId && !saved) throw new Error("Invalid recording.")
-        const take = saved ? validateTake(saved) : undefined
-        if (take && data.takeId) takeIds.set(take, data.takeId)
-        resolve({ song, take, ...named(data.name) })
-      } catch (error) {
-        reject(error)
-      }
-    }
-  })
 }

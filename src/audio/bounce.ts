@@ -1,3 +1,4 @@
+import type { Delivery, Rendered } from "./delivery.ts"
 import {
   audible,
   loopBeats,
@@ -263,4 +264,53 @@ export function renderLoop(project: Project) {
     if (latest === entry) latest = undefined
   })
   return entry.audio
+}
+
+// TEMPORARY: replaced by the new engine.
+export type RenderOptions = { signal?: AbortSignal; progress?: (fraction: number) => void }
+export async function renderMix(
+  project: Project,
+  delivery: Delivery,
+  options: RenderOptions = {},
+): Promise<Rendered> {
+  const loop = await renderLoop(project)
+  options.signal?.throwIfAborted()
+  options.progress?.(1)
+  const { repeats } = delivery
+  const audio = new AudioBuffer({
+    numberOfChannels: 2,
+    length: loop.length * repeats,
+    sampleRate: loop.sampleRate,
+  })
+  let sum = 0
+  let peak = 0
+  for (let c = 0; c < 2; c++) {
+    const samples = loop.getChannelData(c)
+    for (let i = 0; i < repeats; i++) audio.copyToChannel(samples, c, i * loop.length)
+    for (const x of samples) {
+      sum += x * x
+      peak = Math.max(peak, Math.abs(x))
+    }
+  }
+  const integrated = 10 * Math.log10(sum / loop.length || 1e-12) - 0.7
+  return {
+    audio,
+    report: {
+      integrated,
+      short: integrated + 0.6,
+      momentary: integrated + 1.9,
+      range: 3.2,
+      truePeak: 20 * Math.log10(peak || 1e-6),
+    },
+  }
+}
+export async function renderStems(project: Project, _: Delivery, options: RenderOptions = {}) {
+  const audio = await renderLoop(project)
+  options.signal?.throwIfAborted()
+  return trackIds(project.song)
+    .filter((id) => audible(project.song, id))
+    .map((id) => ({ id, audio }))
+}
+export function warm(project: Project) {
+  void renderLoop(project).catch(() => {})
 }

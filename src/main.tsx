@@ -1,10 +1,11 @@
 import "@fontsource-variable/manrope"
 import "@fontsource/ibm-plex-mono/latin-500.css"
-import "./ui/studio.css"
-import "./ui/panels.css"
+import "./ui/tokens.css"
+import "./ui/controls.css"
 import { createRoot } from "react-dom/client"
 import { App } from "./ui/App.tsx"
-import { loadProject } from "./music/project.ts"
+import { Workspace } from "./ui/workspace.ts"
+import { loadProject } from "./music/library.ts"
 import { Studio } from "./studio.ts"
 
 let invalid = false
@@ -14,7 +15,7 @@ const previous = await loadProject().catch(() => {
 })
 const studio = new Studio(previous)
 const root = createRoot(document.getElementById("root")!)
-root.render(<App studio={studio} />)
+root.render(<App studio={studio} ui={new Workspace()} />)
 if (invalid) studio.error("The saved project could not be loaded.")
 if (import.meta.hot)
   import.meta.hot.dispose(() => {

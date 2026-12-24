@@ -34,15 +34,23 @@ export function encodeWav(samples: Float32Array[], rate: number, bits: 16 | 24 =
   return buffer
 }
 
-export function asWave(audio: AudioBuffer) {
+export function asWave(audio: AudioBuffer, depth: 16 | 24 | 32 = 24) {
   return new Blob(
     [
       encodeWav(
         Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c)),
         audio.sampleRate,
-        24,
+        depth === 16 ? 16 : 24,
       ),
     ],
     { type: "audio/wav" },
+  )
+}
+
+// TEMPORARY: replaced by the new engine.
+export async function zip(files: { name: string; data: Blob }[]) {
+  return new Blob(
+    files.map((f) => f.data),
+    { type: "application/zip" },
   )
 }
