@@ -3,7 +3,8 @@ import { renderMix, renderStems } from "./audio/bounce.ts"
 import { asWave, zip } from "./audio/encoding.ts"
 import { loopDelivery, type Delivery, type Depth } from "./audio/delivery.ts"
 import { encodeMidi } from "./audio/midi.ts"
-import { maxFile, named, parseProject, projectText } from "./music/project.ts"
+import { kindOf } from "./files.ts"
+import { maxFile, named, parseProject, projectText, validateSong } from "./music/project.ts"
 import { deleteSong, loadProject, saveProject } from "./music/library.ts"
 import { exampleSong, type ExampleName } from "./music/examples.ts"
 import { removeBar, repeatBar } from "./music/bars.ts"
@@ -704,22 +705,14 @@ export class Studio {
     this.notify("Voice recorded")
     if (!this.playing) void this.play()
   }
+  // A song, or the sound of a voice. Without a target the voice is sung as it is.
   async openFile(file: File, target?: CaptureTarget) {
+    if (this.locked) return
+    const kind = target ? "audio" : kindOf(file)
     try {
-      if (this.locked) return
-      if (target) {
-        if (file.size > 60_000_000) throw new Error("Choose a shorter audio file.")
-        const context = await this.engine.unlock()
-        const audio = await context.decodeAudioData(await file.arrayBuffer())
-        const mono = new Float32Array(
-          Math.min(audio.length, Math.round((audio.sampleRate * loopBeats(this.song) * 60) / this.song.bpm)),
-        )
-        for (let i = 0; i < audio.numberOfChannels; i++) {
-          const samples = audio.getChannelData(i)
-          for (let j = 0; j < mono.length; j++) mono[j] += samples[j] / audio.numberOfChannels
-        }
-        await this.recorder.insert(mono, audio.sampleRate, target)
-      } else {
+      if (kind === "audio") await this.openAudio(file, target ?? "vocal")
+      else if (kind === "midi") await this.openMidi(file)
+      else {
         if (file.size > maxFile) throw new Error()
         const project = parseProject(await file.text())
         this.replaceProject(project)
@@ -727,9 +720,42 @@ export class Studio {
       }
     } catch {
       this.error(
-        target ? "This audio could not be read. Use a WAV or MP3 file." : "Choose a valid .composer project.",
+        {
+          audio: "This audio could not be read. Use a WAV or MP3 file.",
+          midi: "This MIDI file has no music that can be read.",
+          project: "Choose a .composer project or a MIDI file.",
+        }[kind],
       )
     }
+  }
+  private async openAudio(file: File, target: CaptureTarget) {
+    if (file.size > 60_000_000) throw new Error("Choose a shorter audio file.")
+    const context = await this.engine.unlock()
+    const audio = await context.decodeAudioData(await file.arrayBuffer())
+    const mono = new Float32Array(
+      Math.min(audio.length, Math.round((audio.sampleRate * loopBeats(this.song) * 60) / this.song.bpm)),
+    )
+    for (let i = 0; i < audio.numberOfChannels; i++) {
+      const samples = audio.getChannelData(i)
+      for (let j = 0; j < mono.length; j++) mono[j] += samples[j] / audio.numberOfChannels
+    }
+    await this.recorder.insert(mono, audio.sampleRate, target)
+  }
+  private async openMidi(file: File) {
+    if (file.size > 20_000_000) throw new Error("Choose a smaller MIDI file.")
+    const { readMidi } = await import("./audio/midi-reader.ts")
+    const { song, bars, parts, left, meter } = readMidi(new Uint8Array(await file.arrayBuffer()))
+    const name = file.name.replace(/\.midi?$/i, "")
+    this.replaceProject({ song: validateSong(song), ...named(name) })
+    const kept = song.progression.length
+    const about = [
+      plural(parts - left, "track"),
+      song.bpm + " BPM",
+      bars > kept ? `first ${kept} of ${bars} bars` : plural(kept, "bar"),
+      left > 0 && plural(left, "part") + " left out",
+      meter && `written in ${meter}, counted in 4/4`,
+    ]
+    this.notify("MIDI file opened", about.filter(Boolean).join(" · "))
   }
   cancelExport = () => this.exportController?.abort()
   async export(kind: Download, settings: ExportSettings = {}) {

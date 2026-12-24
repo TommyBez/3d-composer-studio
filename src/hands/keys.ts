@@ -1,4 +1,4 @@
-import { entry, kitHits, type SynthSound } from "../music/catalog.ts"
+import { entry, kitAlias, kitHits, type SynthSound } from "../music/catalog.ts"
 import { swung } from "../music/score.ts"
 import { isPitched, loopBeats, roleOf, type Note, type Song, type TrackId } from "../music/session.ts"
 import { clamp, mod } from "../music/theory.ts"
@@ -31,10 +31,8 @@ export function noteUnder(code: string, song: Song, id: TrackId, base: number): 
   return step >= 0 && base + step <= highest ? base + step : undefined
 }
 
-// General MIDI has several numbers for the same piece of a kit.
-const alike: Record<number, number> = {
-  ...{ 35: 36, 40: 38, 43: 41, 47: 45, 50: 48, 52: 49, 55: 49, 57: 49, 59: 51, 54: 42, 31: 37, 69: 42 },
-}
+// What a kit does not have is played on the piece that comes closest.
+const alike: Record<number, number> = { ...kitAlias, 54: 42, 31: 37, 69: 42 }
 // The note a MIDI keyboard asks for. Percussion answers from any key: its few
 // strokes have numbers that no small keyboard reaches.
 export function noteFrom(midi: number, song: Song, id: TrackId): number | undefined {

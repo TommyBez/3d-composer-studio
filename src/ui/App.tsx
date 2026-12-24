@@ -8,6 +8,7 @@ import { Dock } from "./dock/Dock.tsx"
 import { Inspector } from "./inspector/Inspector.tsx"
 import { KeysBar } from "./keys/KeysBar.tsx"
 import { CommandBar } from "./shell/CommandBar.tsx"
+import { DropArea } from "./shell/DropArea.tsx"
 import { Monitor } from "./shell/Monitor.tsx"
 import { Notices } from "./shell/Notices.tsx"
 import { PaneBar } from "./shell/PaneBar.tsx"
@@ -130,6 +131,7 @@ function Page() {
         />
       )}
       <Suspense>{Shown && <Shown />}</Suspense>
+      <DropArea />
       <Tooltips />
     </main>
   )

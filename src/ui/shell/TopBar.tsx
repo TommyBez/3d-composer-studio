@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from "react"
+import { memo, useEffect, useRef, useState } from "react"
 import {
   ChevronDown,
   Circle,
@@ -18,6 +18,7 @@ import {
   Square,
   Undo2,
 } from "lucide-react"
+import { openable } from "../../files.ts"
 import { clock, lengthOf, place } from "../../music/bars.ts"
 import { changeKey, loopBeats } from "../../music/session.ts"
 import { keyName, mod, pitchNames } from "../../music/theory.ts"
@@ -110,7 +111,7 @@ function ProjectMenu() {
         className="unseen"
         tabIndex={-1}
         aria-label="Open a project file"
-        accept=".composer,.helium,.json"
+        accept={openable}
         onChange={(e) => {
           const chosen = e.target.files?.[0]
           e.target.value = ""
@@ -135,6 +136,9 @@ function ProjectName() {
   }))
   const [text, setText] = useState<string>()
   const shown = text ?? name
+  useEffect(() => {
+    document.title = name ? name + " · 3D Composer Studio" : "3D Composer Studio"
+  }, [name])
   return (
     <div className="project-name">
       <input
