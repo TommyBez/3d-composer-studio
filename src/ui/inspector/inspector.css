@@ -116,29 +116,6 @@
 .effects {
   padding-top: 10px;
 }
-.toggle {
-  flex: 1;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius);
-  background: var(--control);
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 620;
-  white-space: nowrap;
-  transition:
-    background var(--quick),
-    color var(--quick);
-}
-.toggle:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
-}
-.toggle[aria-pressed="true"],
-.toggle[aria-checked="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
 .part {
   display: flex;
   align-items: center;

@@ -98,6 +98,20 @@ export function Lamp({
   )
 }
 
+// A word that is on or off.
+export function Toggle({
+  on,
+  children,
+  className = "",
+  ...props
+}: Native & { on: boolean; children: ReactNode }) {
+  return (
+    <button type="button" className={"toggle " + className} aria-pressed={on} {...props}>
+      {children}
+    </button>
+  )
+}
+
 export function Segmented<T extends string>({
   label,
   value,

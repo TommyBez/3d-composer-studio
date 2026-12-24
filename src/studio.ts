@@ -130,6 +130,8 @@ export class Studio {
   // An empty song or an example, as long as nobody has changed it.
   private untouched?: Project
   private lastEdit?: { key: string; time: number }
+  // Since when a pointer is held down: all that a drag changes is one edit.
+  private pressed = Infinity
   private controller = new AbortController()
   private tasks = Promise.resolve()
   private hide?: number
@@ -163,7 +165,13 @@ export class Studio {
     idle(() => this.engine.prepare())
     window.addEventListener("pagehide", this.pageHidden)
     window.addEventListener("keydown", this.shortcuts)
+    window.addEventListener("pointerdown", this.press, true)
+    window.addEventListener("pointerup", this.press, true)
+    window.addEventListener("pointercancel", this.press, true)
     document.addEventListener("fullscreenchange", this.syncFullscreen)
+  }
+  private press = ({ type }: PointerEvent) => {
+    this.pressed = type === "pointerdown" ? performance.now() : Infinity
   }
 
   get song() {
@@ -250,7 +258,8 @@ export class Studio {
     // Without an identifier it is still the same song.
     if (!next.id) next = { ...next, id: this.project.id }
     const now = performance.now()
-    const merge = this.lastEdit && this.lastEdit.key === mergeKey && now - this.lastEdit.time < 550
+    const last = this.lastEdit?.key === mergeKey ? this.lastEdit?.time : undefined
+    const merge = last !== undefined && (now - last < 550 || last >= this.pressed)
     if (!merge) this.previous = [...this.previous.slice(-39), this.project]
     this.lastEdit = mergeKey ? { key: mergeKey, time: now } : undefined
     this.future = []
@@ -791,6 +800,9 @@ export class Studio {
     if (this.toSave) this.save()
     window.removeEventListener("pagehide", this.pageHidden)
     window.removeEventListener("keydown", this.shortcuts)
+    window.removeEventListener("pointerdown", this.press, true)
+    window.removeEventListener("pointerup", this.press, true)
+    window.removeEventListener("pointercancel", this.press, true)
     document.removeEventListener("fullscreenchange", this.syncFullscreen)
   }
 }

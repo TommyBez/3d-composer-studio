@@ -28,7 +28,7 @@ import {
   type TrackId,
 } from "../../music/session.ts"
 import { mod } from "../../music/theory.ts"
-import { Button, IconButton, Knob } from "../controls.tsx"
+import { Button, IconButton, Knob, Toggle } from "../controls.tsx"
 import { soundGroups, trackColor } from "../instruments.ts"
 import { showPan } from "../levels.ts"
 import { shownTrack, useApp, useStore } from "../workspace.ts"
@@ -164,16 +164,14 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
       {roleOf(id) === "harmony" && (
         <div className="effects" role="group" aria-label="Chord effects">
           {(["leslie", "phaser"] as const).map((effect) => (
-            <button
+            <Toggle
               key={effect}
-              type="button"
-              className="toggle"
-              aria-pressed={song[effect]}
+              on={song[effect]}
               disabled={locked}
               onClick={() => s.edit({ [effect]: !song[effect] })}
             >
               {effect === "leslie" ? "Rotary speaker" : "Phaser"}
-            </button>
+            </Toggle>
           ))}
         </div>
       )}

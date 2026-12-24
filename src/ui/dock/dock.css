@@ -46,6 +46,17 @@
   gap: 8px;
   min-width: 0;
 }
+.dock-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+}
 .dock-page {
   position: relative;
   display: flex;
