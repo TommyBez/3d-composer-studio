@@ -83,6 +83,7 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
   const name = trackName(id)
   const voice = id === "vocal"
   const usual: Partial<Record<Param, number>> = {
+    tone: 0.8,
     comp: compOf({ ...song, tracks: { ...song.tracks, [id]: { ...c, comp: undefined } } }, id),
     drive: driveOf({ ...song, tracks: { ...song.tracks, [id]: { ...c, drive: undefined } } }, id),
   }
@@ -93,7 +94,7 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
       name={label}
       value={c[param] ?? usual[param] ?? 0.5}
       min={param === "pan" ? -1 : 0}
-      neutral={param === "pan" ? 0 : param === "tone" ? 0.8 : (usual[param] ?? (param in sends ? 0 : 0.5))}
+      neutral={param === "pan" ? 0 : (usual[param] ?? (param in sends ? 0 : 0.5))}
       show={
         param === "pan"
           ? showPan
@@ -105,10 +106,13 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
       change={(value) => s.track(id, { [param]: value }, id + "-" + param)}
     />
   )
+  // Every knob of a group goes back to what suits the track, if any is elsewhere.
   const reset = (params: Param[]) => {
-    const changed = params.some((param) => c[param] !== undefined && c[param] !== 0.5)
-    const blank = Object.fromEntries(params.map((param) => [param, undefined])) as Partial<Channel>
-    return changed ? () => s.track(id, blank) : undefined
+    const percent = (param: Param, value = usual[param] ?? 0.5) => Math.round(100 * value)
+    const moved = params.some((param) => percent(param, c[param]) !== percent(param))
+    const { tone } = usual
+    const blank = Object.fromEntries(params.map((param) => [param, param === "tone" ? tone : undefined]))
+    return moved ? () => s.track(id, blank as Partial<Channel>) : undefined
   }
   const bands = Object.keys(strip) as (keyof typeof strip)[]
   const shared = s.tracks.filter((other) => plugged(song, other)).length > 1
@@ -132,7 +136,7 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
       </header>
       {voice ? <VoicePicker /> : <InstrumentPicker id={id} />}
       {!voice && (
-        <Group title="Shape" reset={reset(["attack", "release", "touch", "motion"])}>
+        <Group title="Shape" reset={reset(Object.keys(shape) as Param[])}>
           {(Object.keys(shape) as (keyof typeof shape)[]).map((param) => knob(param, shape[param]))}
         </Group>
       )}

@@ -201,6 +201,22 @@ test("gli effetti degli accordi si vedono solo sulle tracce che ci passano", asy
   expect(errors).toEqual([])
 })
 
+test("il ripristino di un gruppo riguarda tutto quello che il gruppo mostra", async ({ page }) => {
+  const { errors, saved } = await openDesk(page)
+  const reset = page.getByRole("button", { name: "Reset shape" })
+  await page.getByRole("button", { name: "Select Arpeggio", exact: true }).click()
+  await expect(reset).toHaveCount(0)
+  for (const knob of ["filter", "release"]) {
+    await page.getByLabel("Arpeggio " + knob, { exact: true }).focus()
+    await page.keyboard.press("ArrowDown")
+  }
+  await reset.click()
+  await expect(reset).toHaveCount(0)
+  const { tone, release } = (await saved()).song.tracks.arp
+  expect([tone, release]).toEqual([0.8, undefined])
+  expect(errors).toEqual([])
+})
+
 test("un canale che sparisce sotto la mano non rompe nulla e non torna", async ({ page }) => {
   const { errors, saved } = await openDesk(page)
   await strip(page, "Piano").hover()
