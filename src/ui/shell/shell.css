@@ -358,8 +358,8 @@
   }
 }
 @media (max-width: 1160px) {
-  .master-meter .bars {
-    width: 44px;
+  .master-meter .level-bars {
+    max-width: 44px;
   }
   .master-meter small {
     display: none;
