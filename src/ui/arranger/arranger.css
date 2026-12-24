@@ -167,11 +167,15 @@
   .cycle-band span::after {
     position: absolute;
     top: 0;
+    left: calc(50% - 5.5px);
     width: 11px;
     height: 13px;
     border-radius: 3px;
-    background: inherit;
+    background: var(--text-3);
     content: "";
+  }
+  .cycle-band.on span::after {
+    background: var(--accent);
   }
   .cycle-band span:first-child {
     left: -17px;

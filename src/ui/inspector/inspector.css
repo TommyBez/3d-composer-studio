@@ -172,6 +172,19 @@
     height: 34px;
   }
 }
+/* A long song stays within the panel. */
+.bars-played.crowded {
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+}
+.bars-played.crowded button {
+  height: 11px;
+  border-radius: 2px;
+}
+@media (pointer: coarse) {
+  .bars-played.crowded button {
+    height: 26px;
+  }
+}
 .button.wide {
   width: 100%;
   margin-top: 8px;

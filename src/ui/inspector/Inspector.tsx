@@ -345,7 +345,7 @@ function Bars({ id }: { id: TrackId }) {
           </button>
         )}
       </h3>
-      <div className="bars-played" onPointerDown={press}>
+      <div className={count > 32 ? "bars-played crowded" : "bars-played"} onPointerDown={press}>
         {song.progression.map((_, bar) => {
           const plays = !isResting(song, id, bar)
           return (
