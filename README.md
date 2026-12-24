@@ -40,7 +40,7 @@ Both servers listen on the local interface. Browser storage is separate for each
 
 **Add instrument** opens the catalog, from keyboards, guitars and orchestra to synthesizers, drum kits and percussion from many traditions. Moving to a sound plays the part of the track with it while the song is stopped. Each choice becomes a new track, even when another track already has the same part. A double click on its name gives it a name of your own, which stems and MIDI files use too.
 
-A **style** decides how the automatic parts play, from House and Drill to Bebop, Samba and Baroque. It never touches notes you or the composer have written, and new songs start on **Free**, with no style at all. **Add the band** also brings in the usual instruments of the style. The first note you edit turns an automatic part into a written one, and the editor can always go back.
+A **style** decides how the automatic parts play, from House and Drill to Bebop, Samba and Baroque. It never touches notes you or the composer have written, and new songs start on **Free**, with no style at all. **Add the band**, or **Switch to its band** when there is one already, brings in the usual instruments of the style. The first note you edit turns an automatic part into a written one, and the editor can always go back.
 
 In **Sound**, **Attack** sets how quickly the note emerges, **Release** decides how much remains after it is let go, and **Touch** changes the energy and color of the attack. **Motion** acts differently on each instrument, for example on the flute's vibrato, the beating of the strings or the variability of the hits. These changes are heard from the next attack. A double click on any control brings it back to its usual value.
 
