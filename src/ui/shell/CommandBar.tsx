@@ -1,13 +1,15 @@
 import { memo, useRef, useState, type FormEvent } from "react"
-import { ArrowUp, LoaderCircle, Mic, Square, X } from "lucide-react"
+import { ArrowUp, LoaderCircle, Mic, Piano, Square, X } from "lucide-react"
 import { limits } from "../../music/edits.ts"
 import { IconButton, Keys } from "../controls.tsx"
 import { useApp, useStore } from "../workspace.ts"
 import { MicLevel } from "./MicLevel.tsx"
 
-// Where one asks for music, typing or speaking, from anywhere in the studio.
+// Where one asks for music, speaking, playing or typing, from anywhere in the
+// studio.
 export const CommandBar = memo(function CommandBar({ large }: { large?: boolean }) {
-  const { studio: s } = useApp()
+  const { studio: s, ui } = useApp()
+  const { keys } = useStore(ui, ({ keys }) => ({ keys }))
   const { listening, opening, hasSound, working, locked } = useStore(s, (s) => ({
     listening: s.recorder.listening,
     opening: s.recorder.opening,
@@ -44,6 +46,17 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
           <Mic size={large ? 21 : 17} />
         )}
       </button>
+      {!large && (
+        <IconButton
+          icon={Piano}
+          label="Play by hand"
+          keys="K"
+          active={keys}
+          aria-pressed={keys}
+          disabled={locked}
+          onClick={() => ui.set({ keys: !keys })}
+        />
+      )}
       {/* The copy of the text in the attribute gives the field its height. */}
       <div className="grow" data-text={text}>
         {listening && !text && !working && (

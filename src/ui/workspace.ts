@@ -2,6 +2,7 @@ import { createContext, use, useRef, useSyncExternalStore } from "react"
 import { audible, trackIds, type Song, type TrackId } from "../music/session.ts"
 import { clamp } from "../music/theory.ts"
 import type { Studio } from "../studio.ts"
+import type { Hands } from "../hands/hands.ts"
 
 export type View = "studio" | "stage"
 // The sound of a track has its own column where there is room for it.
@@ -21,6 +22,8 @@ export class Workspace {
   inspector = true
   // Width of a bar in the arrangement. Zero fits the whole loop.
   zoom = 0
+  // The keys to play the selected track by hand.
+  keys = false
   dialog?: DialogName
   browsing: Browsing = {}
   // An empty song opens on the start page until somebody begins to work on it.
@@ -79,7 +82,7 @@ function watchLayout(changed: () => void) {
 }
 export const useLayout = () => useSyncExternalStore(watchLayout, layoutNow)
 
-export type App = { studio: Studio; ui: Workspace }
+export type App = { studio: Studio; ui: Workspace; hands: Hands }
 export const AppContext = createContext<App>(undefined!)
 export const useApp = () => use(AppContext)
 

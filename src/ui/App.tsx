@@ -1,10 +1,12 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { Minimize } from "lucide-react"
+import type { Hands } from "../hands/hands.ts"
 import type { Studio } from "../studio.ts"
 import { Arranger } from "./arranger/Arranger.tsx"
 import { IconButton, Tooltips } from "./controls.tsx"
 import { Dock } from "./dock/Dock.tsx"
 import { Inspector } from "./inspector/Inspector.tsx"
+import { KeysBar } from "./keys/KeysBar.tsx"
 import { CommandBar } from "./shell/CommandBar.tsx"
 import { Monitor } from "./shell/Monitor.tsx"
 import { Notices } from "./shell/Notices.tsx"
@@ -24,8 +26,8 @@ const dialogs = {
   help: lazy(() => import("./dialogs/Help.tsx")),
 } satisfies Record<DialogName, unknown>
 
-export function App({ studio, ui }: { studio: Studio; ui: Workspace }) {
-  const [app] = useState({ studio, ui })
+export function App({ studio, ui, hands }: { studio: Studio; ui: Workspace; hands: Hands }) {
+  const [app] = useState({ studio, ui, hands })
   return (
     <AppContext value={app}>
       <Page />
@@ -43,7 +45,12 @@ function Page() {
     projection: s.projection,
     busy: !!s.working || s.exporting,
   }))
-  const { view, begun, dialog } = useStore(ui, ({ view, begun, dialog }) => ({ view, begun, dialog }))
+  const { view, begun, keys, dialog } = useStore(ui, ({ view, begun, keys, dialog }) => ({
+    view,
+    begun,
+    keys,
+    dialog,
+  }))
   const layout = useLayout()
   // The first change to an empty song opens the studio, where the start page
   // would otherwise come back after an undo.
@@ -59,7 +66,7 @@ function Page() {
     if (projection || locked) ui.close()
   }, [projection, locked, ui])
   useEffect(() => {
-    function keys(e: KeyboardEvent) {
+    function shortcut(e: KeyboardEvent) {
       if (e.defaultPrevented || e.isComposing) return
       const command = e.metaKey || e.ctrlKey
       if (command && e.key.toLowerCase() === "k") {
@@ -71,13 +78,14 @@ function Page() {
       if (command || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName) || target.isContentEditable)
         return
       if (e.key === "?") ui.open("help")
+      else if (e.key.toLowerCase() === "k") ui.set({ keys: !ui.keys })
       else if (e.key === "Escape" && !ui.dialog && ui.view === "stage" && !s.projection && !s.locked)
         ui.set({ view: "studio" })
       else return
       e.preventDefault()
     }
-    window.addEventListener("keydown", keys)
-    return () => window.removeEventListener("keydown", keys)
+    window.addEventListener("keydown", shortcut)
+    return () => window.removeEventListener("keydown", shortcut)
   }, [s, ui])
 
   const Shown = dialog && dialogs[dialog]
@@ -107,6 +115,7 @@ function Page() {
       {!stage && <Panes />}
       {!starting && (
         <div className="bottom" inert={hidden}>
+          {keys && !locked && <KeysBar />}
           <CommandBar />
           {layout === "narrow" && <PaneBar />}
         </div>

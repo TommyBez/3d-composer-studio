@@ -181,6 +181,8 @@
   min-width: 0;
 }
 .select select {
+  /* As wide as the choice it shows, not as the longest one. */
+  field-sizing: content;
   width: 100%;
   height: 30px;
   padding: 0 26px 0 10px;

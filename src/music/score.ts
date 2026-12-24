@@ -203,7 +203,7 @@ function perform(song: Song, id: TrackId) {
 
 // Where the swing takes a point of the beat. It delays the sixteenths between
 // the eighths, or stretches the first half of the beat, up to a triplet.
-function swung(song: Song, at: number) {
+export function swung(song: Song, at: number) {
   if (swingsOf(song) === 16) return at + (Math.round(at * 4) % 2 ? song.swing * 0.14 : 0)
   const beat = Math.floor(at)
   const half = 0.5 + song.swing / 6

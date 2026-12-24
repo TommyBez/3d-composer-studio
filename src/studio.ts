@@ -259,7 +259,9 @@ export class Studio {
     if (!next.id) next = { ...next, id: this.project.id }
     const now = performance.now()
     const last = this.lastEdit?.key === mergeKey ? this.lastEdit?.time : undefined
-    const merge = last !== undefined && (now - last < 550 || last >= this.pressed)
+    // What is played by hand is one edit too, whatever the rests in it.
+    const take = mergeKey?.startsWith("take-")
+    const merge = last !== undefined && (take || now - last < 550 || last >= this.pressed)
     if (!merge) this.previous = [...this.previous.slice(-39), this.project]
     this.lastEdit = mergeKey ? { key: mergeKey, time: now } : undefined
     this.future = []
