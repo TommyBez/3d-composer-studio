@@ -24,10 +24,12 @@ import {
   deliveryOf,
   fileName,
   fileSize,
+  isMp3,
   keepSettings,
   lastSettings,
   loopSeconds,
   mostRepeats,
+  mp3Rates,
   showSize,
   showTime,
   stems,
@@ -65,6 +67,7 @@ const depthHints: Record<Depth, string> = {
   24: "Studio quality, right for archives and distributors.",
   32: "For more work in another program: it cannot clip.",
 }
+const mp3Hint = "320 kbit/s: a small file to send, which plays anywhere. For more work, WAV is better."
 const rateHints: Partial<Record<Rate, string>> = {
   48000: "48 kHz is the rate of video.",
   88200: "A high rate is for further work, in larger files.",
@@ -95,7 +98,8 @@ export default function Export() {
     isNew: s.isNew,
   }))
   const [settings, setSettings] = useState(lastSettings)
-  const { kind, target, depth, rate, ending, picture } = settings
+  const { kind, target, format, depth, ending, picture } = settings
+  const mp3 = isMp3(settings)
   function change(patch: Partial<Settings>) {
     const next = { ...settings, ...patch }
     setSettings(next)
@@ -150,20 +154,39 @@ export default function Export() {
           </Row>
         )}
         {(kind === "wav" || kind === "stems") && (
-          <Row name="Format" hint={[depthHints[depth], rateHints[rate]].filter(Boolean).join(" ")}>
-            <Segmented
-              label="Bit depth"
-              value={String(depth)}
-              options={depths.map((value) => ({
-                value: String(value),
-                name: value === 32 ? "32 bit float" : value + " bit",
-              }))}
-              change={(depth) => change({ depth: +depth as Depth })}
-            />
+          <Row
+            name="Format"
+            hint={[mp3 ? mp3Hint : depthHints[depth], rateHints[delivery.rate]].filter(Boolean).join(" ")}
+          >
+            {kind === "wav" && (
+              <Segmented
+                label="File"
+                value={format}
+                options={[
+                  { value: "wav", name: "WAV" },
+                  { value: "mp3", name: "MP3" },
+                ]}
+                change={(format) => change({ format })}
+              />
+            )}
+            {!mp3 && (
+              <Segmented
+                label="Bit depth"
+                value={String(depth)}
+                options={depths.map((value) => ({
+                  value: String(value),
+                  name: value === 32 ? "32 bit float" : value + " bit",
+                }))}
+                change={(depth) => change({ depth: +depth as Depth })}
+              />
+            )}
             <Segmented
               label="Sample rate"
-              value={String(rate)}
-              options={rates.map((value) => ({ value: String(value), name: value / 1000 + " kHz" }))}
+              value={String(delivery.rate)}
+              options={(mp3 ? mp3Rates : rates).map((value) => ({
+                value: String(value),
+                name: value / 1000 + " kHz",
+              }))}
               change={(rate) => change({ rate: +rate as Rate })}
             />
           </Row>
@@ -240,14 +263,14 @@ function Footer({
     exporting: s.exporting,
     progress: s.progress,
   }))
-  const { kind, picture } = settings
+  const { kind, format, depth, picture } = settings
   // Notes and projects are ready at once, whatever else is being written.
   const atOnce = kind === "midi" || kind === "project"
   // It follows the settings until somebody writes another.
   const [written, setWritten] = useState<string>()
   const usual = fileName(title, settings, project.song)
   const name = written || usual
-  const extension = useExtension(kind, picture)
+  const extension = useExtension(settings)
   const [outcome, setOutcome] = useState<Outcome>()
   useEffect(() => setOutcome(undefined), [settings, project, name])
   useEffect(() => {
@@ -263,7 +286,7 @@ function Footer({
       since: performance.now(),
       cancelled: false,
       outcome: s
-        .export(kind, { name, delivery: deliveryOf(settings, project.song), depth: settings.depth, picture })
+        .export(kind, { name, delivery: deliveryOf(settings, project.song), format, depth, picture })
         .then(() => {
           if (own.cancelled) return
           return s.notice?.error && s.notice !== notice ? { problem: s.notice.message } : { done: true }
@@ -360,8 +383,8 @@ function Footer({
   )
 }
 // What a video will be depends on the browser, which takes a moment to say.
-const extensions = { wav: "wav", stems: "zip", video: undefined, midi: "mid", project: "composer" }
-function useExtension(kind: Download, picture: Picture) {
+const extensions = { stems: "zip", video: undefined, midi: "mid", project: "composer" }
+function useExtension({ kind, format, picture }: Settings) {
   const [video, setVideo] = useState<string>()
   useEffect(() => {
     if (kind !== "video") return
@@ -369,7 +392,7 @@ function useExtension(kind: Download, picture: Picture) {
       .then(({ videoExtension }) => videoExtension(picture))
       .then(setVideo, () => setVideo(undefined))
   }, [kind, picture])
-  return extensions[kind] ?? video
+  return kind === "wav" ? format : (extensions[kind] ?? video)
 }
 const words: Record<Download, string> = {
   wav: "mix",

@@ -1,7 +1,7 @@
 import { Engine } from "./audio/engine.ts"
 import { renderMix, renderStems, warm, waveOf } from "./audio/bounce.ts"
 import { zip } from "./audio/encoding.ts"
-import { loopDelivery, type Delivery, type Depth } from "./audio/delivery.ts"
+import { loopDelivery, type Delivery, type Depth, type Format } from "./audio/delivery.ts"
 import { encodeMidi } from "./audio/midi.ts"
 import { kindOf } from "./files.ts"
 import { maxFile, named, parseProject, projectText, validateSong } from "./music/project.ts"
@@ -86,7 +86,14 @@ export type Notice = { message: string; error?: boolean; detail?: string; action
 // How long one that asks for nothing stays, in milliseconds.
 export const noticeTime = 2900
 export type Download = "wav" | "stems" | "video" | "midi" | "project"
-export type ExportSettings = { name?: string; delivery?: Delivery; depth?: Depth; picture?: Picture }
+export type ExportSettings = {
+  name?: string
+  delivery?: Delivery
+  // Of the mix. The depth is of a WAV.
+  format?: Format
+  depth?: Depth
+  picture?: Picture
+}
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -947,7 +954,7 @@ export class Studio {
   }
   cancelExport = () => this.exportController?.abort()
   async export(kind: Download, settings: ExportSettings = {}) {
-    const { delivery = loopDelivery, depth = 24, picture } = settings
+    const { delivery = loopDelivery, format = "wav", depth = 24, picture } = settings
     const current = this.project
     const name = fileTitle(settings.name ?? this.title)
     // Ready at once, whatever else is being made.
@@ -988,8 +995,15 @@ export class Studio {
         file = video.blob
         extension = video.extension
       } else if (kind === "wav") {
-        file = await waveOf((await renderMix(current, delivery, { signal, progress })).audio, depth)
-        extension = "wav"
+        const mp3 = format === "mp3"
+        const part = mp3 ? (n: number) => progress(n / 2) : progress
+        const { audio } = await renderMix(current, delivery, { signal, progress: part })
+        if (mp3) {
+          const { mp3Of } = await import("./audio/mp3.ts")
+          const about = { title: this.title, song: current.song }
+          file = await mp3Of(audio, about, { signal, progress: (n) => progress(0.5 + n / 2) })
+        } else file = await waveOf(audio, depth)
+        extension = format
       } else {
         const stems = await renderStems(current, delivery, { signal, progress })
         const files = stems.map(async ({ id, audio }, i) => {

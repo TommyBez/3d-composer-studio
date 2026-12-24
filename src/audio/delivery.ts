@@ -4,6 +4,9 @@ export type Rate = (typeof rates)[number]
 // 32 bits are floating point. The others are dithered.
 export const depths = [16, 24, 32] as const
 export type Depth = (typeof depths)[number]
+export type Format = "wav" | "mp3"
+// Bits a second: the most that an MP3 can have.
+export const mp3Rate = 320000
 
 // Integrated loudness in LUFS, with the highest true peak in dBTP that suits
 // it. Without a loudness the file is exactly what the speakers play.

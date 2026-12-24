@@ -145,6 +145,31 @@ test("frequenza, virgola mobile, volume di consegna e finale arrivano nel file",
   expect(errors).toEqual([])
 })
 
+test("un MP3 dura come il loop, al campione, e dice titolo, tempo e tonalità", async ({ page }) => {
+  const project = short()
+  const { errors } = await openExport(page, project)
+  const panel = window(page)
+  await panel.getByRole("radio", { name: "96 kHz" }).click()
+  await panel.getByRole("radio", { name: "MP3" }).click()
+  await expect(panel.getByRole("radio", { name: "48 kHz" })).toBeChecked()
+  await expect(panel.getByRole("radio", { name: "96 kHz" })).toHaveCount(0)
+  await panel.getByRole("radio", { name: "44.1 kHz" }).click()
+  await expect(panel.getByText("0:01.5 · 60 KB")).toBeVisible()
+  const { name, data } = await exported(page, "Export mix")
+  expect(name).toBe("Night two - Loop.mp3")
+  const tags = data.toString("latin1", 0, 400)
+  for (const tag of ["TIT2", "Night/two", "TBPM", "TKEY"]) expect(tags).toContain(tag)
+  // Players leave out what the encoder adds at both ends.
+  const heard = await page.evaluate(async (bytes) => {
+    const audio = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(new Uint8Array(bytes).buffer)
+    const sum = audio.getChannelData(0).reduce((sum, value) => sum + value ** 2, 0)
+    return { frames: audio.length, level: 10 * Math.log10(sum / audio.length) }
+  }, Array.from(data))
+  expect(heard.frames).toBe(seconds(project) * 44100)
+  expect(heard.level).toBeGreaterThan(-60)
+  expect(errors).toEqual([])
+})
+
 test("gli stem sono un file per ogni traccia che si sente, con il nome dello strumento", async ({ page }) => {
   const project = short()
   const { errors } = await openExport(page, project)

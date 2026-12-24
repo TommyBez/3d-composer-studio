@@ -1,10 +1,12 @@
 import {
   depths,
   loopDelivery,
+  mp3Rate,
   rates,
   targets,
   type Delivery,
   type Depth,
+  type Format,
   type Rate,
   type Report,
   type Target,
@@ -21,6 +23,8 @@ import type { Download } from "../../studio.ts"
 export type Settings = {
   kind: Download
   target: Target
+  // Of the mix. Stems are always WAV.
+  format: Format
   depth: Depth
   rate: Rate
   ending: Delivery["ending"]
@@ -33,6 +37,7 @@ const key = "3d-composer-export"
 const usual: Settings = {
   kind: "wav",
   target: loopDelivery.target,
+  format: "wav",
   depth: 24,
   rate: loopDelivery.rate,
   ending: loopDelivery.ending,
@@ -42,6 +47,7 @@ const usual: Settings = {
 const allowed: { [K in keyof Settings]: (value: unknown) => boolean } = {
   kind: (value) => kinds.includes(value as Download),
   target: (value) => Object.hasOwn(targets, value as string),
+  format: (value) => value === "wav" || value === "mp3",
   depth: (value) => depths.includes(value as Depth),
   rate: (value) => rates.includes(value as Rate),
   ending: (value) => value === "loop" || value === "ring",
@@ -71,11 +77,16 @@ export const loopSeconds = (song: Song) => loopBeats(song) * secondsPerBeat(song
 // The whole render stays in memory, so a file lasts ten minutes at most.
 export const mostRepeats = (song: Song) => clamp(Math.floor(600 / loopSeconds(song)), 1, 64)
 
+export const isMp3 = ({ kind, format }: Settings) => kind === "wav" && format === "mp3"
+export const mp3Rates = rates.filter((rate) => rate <= 48000)
+
 export function deliveryOf(settings: Settings, song: Song): Delivery {
   const { kind, target, rate, ending, repeats } = settings
+  // An MP3 goes no higher than 48 kHz: half of the rates that do.
+  const own = isMp3(settings) && !mp3Rates.includes(rate) ? ((rate / 2) as Rate) : rate
   return {
     // Players expect the sound of a video at 48 kHz.
-    rate: kind === "video" ? 48000 : rate,
+    rate: kind === "video" ? 48000 : own,
     // Stems leave the desk before the finishing, where the loudness is made.
     target: kind === "stems" ? "mix" : target,
     ending,
@@ -103,7 +114,8 @@ function version(settings: Settings, song: Song) {
   const times = repeats > 1 ? " x" + repeats : ""
   if (ending === "ring") about.push("with ending" + times)
   else if (times || !about.length) about.push("loop" + times)
-  if (kind !== "video" && depth !== usual.depth) about.push(depth === 32 ? "32 bit float" : depth + " bit")
+  if (kind !== "video" && !isMp3(settings) && depth !== usual.depth)
+    about.push(depth === 32 ? "32 bit float" : depth + " bit")
   if (kind !== "video" && rate !== usual.rate) about.push(rate / 1000 + " kHz")
   const text = about.join(", ")
   return text[0].toUpperCase() + text.slice(1)
@@ -119,7 +131,7 @@ export function fileSize(project: Project, settings: Settings, seconds: number) 
   const wave = seconds * deliveryOf(settings, project.song).rate * 2 * (depth / 8)
   switch (kind) {
     case "wav":
-      return wave
+      return isMp3(settings) ? (seconds * mp3Rate) / 8 : wave
     case "stems":
       return wave * stems(project).length
     case "video":
