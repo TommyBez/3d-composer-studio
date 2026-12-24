@@ -39,7 +39,8 @@ test("un pannello che si rompe non porta via il resto, e si riapre", async ({ pa
 })
 
 test("se si rompe la pagina il brano si può ancora salvare", async ({ page }) => {
-  await openStudio(page, { project })
+  const { saved } = await openStudio(page, { project })
+  await saved()
   // Il guasto arriva con la barra dei tasti, che si apre con K.
   await breaks(page, "shell/CommandBar.tsx", "CommandBar")
   await page.reload()

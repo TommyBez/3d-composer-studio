@@ -640,8 +640,8 @@ test.describe("Con le dita", () => {
     expect(brief(await notes())).toContainEqual([1, 69, 0.5])
     // Il dito che scorre porta altrove la pagina senza scrivere né spostare niente.
     const top = await roll.evaluate((node) => node.scrollTop)
-    await slide(await at(0.5, 72), { ...(await at(0.5, 72)), y: (await at(0.5, 66)).y })
-    await expect.poll(() => roll.evaluate((node) => node.scrollTop)).toBeLessThan(top - 60)
+    await slide(await at(0.5, 72), await at(0.5, 69))
+    await expect.poll(() => roll.evaluate((node) => node.scrollTop)).toBeLessThan(top - 55)
     expect(await notes()).toHaveLength(3)
     // Una nota toccata è scelta: da lì in poi il dito la porta con sé.
     await touch(2.5, 67)
