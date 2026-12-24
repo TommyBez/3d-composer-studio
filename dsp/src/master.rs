@@ -335,6 +335,7 @@ impl Limiter {
 /// The limiter alone, for whoever has a mix without it. The two channels
 /// follow each other in the buffer, `count` frames each.
 struct Output {
+    gain: f32,
     limiter: Limiter,
     buffer: [f32; BLOCK * 2],
 }
@@ -343,30 +344,40 @@ thread_local! {
 }
 
 #[no_mangle]
-pub extern "C" fn prepare_limiter(rate: f32, ceiling: f32) -> *mut f32 {
+pub extern "C" fn prepare_limiter(rate: f32, ceiling: f32, gain: f32) -> *mut f32 {
     OUTPUT.with(|cell| {
         let mut limiter = Limiter::new(rate);
         limiter.set(ceiling);
         let buffer = [0.; BLOCK * 2];
         cell.borrow_mut()
-            .insert(Output { limiter, buffer })
+            .insert(Output {
+                gain,
+                limiter,
+                buffer,
+            })
             .buffer
             .as_mut_ptr()
     })
 }
 #[no_mangle]
 pub extern "C" fn prepare_master(rate: f32) -> *mut f32 {
-    prepare_limiter(rate, CEILING)
+    prepare_limiter(rate, CEILING, 1.)
 }
 
 #[no_mangle]
 pub extern "C" fn limit(count: usize) {
     OUTPUT.with(|cell| {
         let mut slot = cell.borrow_mut();
-        let Some(Output { limiter, buffer }) = slot.as_mut() else {
+        let Some(Output {
+            gain,
+            limiter,
+            buffer,
+        }) = slot.as_mut()
+        else {
             return;
         };
         let count = count.min(BLOCK);
+        buffer.iter_mut().for_each(|x| *x *= *gain);
         let (left, right) = buffer[..2 * count].split_at_mut(count);
         limiter.render(left, right)
     })

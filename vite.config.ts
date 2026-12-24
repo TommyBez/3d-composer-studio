@@ -55,6 +55,9 @@ export default defineConfig(({ mode }) => ({
           groups: [
             { name: "interface", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
             { name: "project-format", test: /node_modules[\\/]zod[\\/]/ },
+            // What the first screen shares with the windows would otherwise
+            // arrive in dozens of tiny files.
+            { name: "studio", tags: ["$initial"] },
           ],
         },
       },

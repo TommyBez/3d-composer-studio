@@ -30,6 +30,7 @@ mod space;
 mod strike;
 mod sustained;
 mod synth;
+mod tally;
 use math::{pole, powers, Chunk, CHUNK};
 use std::cell::RefCell;
 

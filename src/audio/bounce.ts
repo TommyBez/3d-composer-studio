@@ -1,8 +1,8 @@
 import { audible, trackIds, type Project, type Song, type TrackId } from "../music/session.ts"
 import { score } from "../music/score.ts"
 import { clamp } from "../music/theory.ts"
-import { loopDelivery, targets, type Delivery, type Rendered } from "./delivery.ts"
-import { clockOf, finishingOf, modes, pack, part, stripOf, type Command } from "./desk.ts"
+import { loopDelivery, targets, type Delivery, type Depth, type Rendered } from "./delivery.ts"
+import { clockOf, finishingOf, modes, pack, panorama, part, stripOf, type Command } from "./desk.ts"
 import { bufferOf, channelsOf } from "./encoding.ts"
 import { compileSynth, kicksOf, lapEvents, type SynthEvent } from "./instruments.ts"
 import type { Finishing, Jobs, Pcm, Reply, Request, Span, Strip } from "./kernel.worker.ts"
@@ -63,8 +63,8 @@ class Kernel {
     const script = new URL("/synthesis.js", location.href).href
     this.post({ script, module, memory: shelves / cores })
   }
-  private post(request: Request) {
-    this.worker.postMessage(request)
+  private post(request: Request, transfer: ArrayBuffer[] = []) {
+    this.worker.postMessage(request, transfer)
   }
   private close() {
     this.worker.terminate()
@@ -74,8 +74,12 @@ class Kernel {
 
   // A worker does one thing after the other. What is no longer wanted stops
   // within a few milliseconds.
-  run<Name extends keyof Jobs>(name: Name, job: Parameters<Jobs[Name]>[0], options: Pace = {}) {
-    const { signal, progress, gentle = false } = options
+  run<Name extends keyof Jobs>(
+    name: Name,
+    job: Parameters<Jobs[Name]>[0],
+    { signal, progress, gentle = false }: Pace = {},
+    transfer?: ArrayBuffer[],
+  ) {
     const id = ++this.last
     const stop = () => {
       this.post({ cancel: id })
@@ -86,14 +90,14 @@ class Kernel {
       signal?.throwIfAborted()
       signal?.addEventListener("abort", stop)
       this.calls.set(id, { resolve, reject, progress })
-      this.post({ id, name, job, gentle })
+      this.post({ id, name, job, gentle }, transfer)
     }).finally(() => signal?.removeEventListener("abort", stop))
   }
 }
 const kernels: Kernel[] = []
 
 // A track, where it goes after its strip, and how heavy it is.
-type Strand = { id: TrackId; strip: Strip; sends: number[]; cost: number }
+type Strand = { id: TrackId; strip: Strip; sends: number[][]; cost: number }
 
 // Hands the tracks out. Every worker takes those that it has kept, then the
 // heaviest that nobody has. Returns the workers.
@@ -130,18 +134,24 @@ async function together<T>(
   const failed = new AbortController()
   const stop = AbortSignal.any(signal ? [signal, failed.signal] : [failed.signal])
   const sum = ++sums
-  let done = 0
+  let done = 0,
+    told = 0
   const piece = (cost = 0) => {
     let before = 0
     const report = (fraction: number) => {
       done += (fraction - before) * cost
       before = fraction
-      if (!stop.aborted) progress?.(Math.min(1, done / total))
+      // To draw it takes time as well.
+      if (stop.aborted || performance.now() - told < 80) return
+      told = performance.now()
+      progress?.(Math.min(1, done / total))
     }
     return { signal: stop, progress: report, gentle }
   }
   try {
-    return await work(piece, sum)
+    const result = await work(piece, sum)
+    progress?.(1)
+    return result
   } catch (error) {
     failed.abort(error)
     // Nobody will ask for what has been added up until now.
@@ -226,7 +236,8 @@ async function arrange({ song, take }: Project, { rate, lap, laps, loop }: Span)
     if (!events.length && !voice) return []
     // The fader and all that comes after it only scale the sound. Whoever moves
     // them does not have to wait for the strip.
-    const { gain, large, small, echo, bus, ...settings } = strip
+    const { gain, pan, large, small, echo, bus, ...settings } = strip
+    const sides = panorama(pan)
     const pushed = pump * strip.kick ? kicks : []
     const room = strip.voice && recording ? recording.key.getChannelData(0) : undefined
     const mix = pack({ pump: pushed.length ? pump : 0, key: room ? key : 0 }, [
@@ -251,7 +262,7 @@ async function arrange({ song, take }: Project, { rate, lap, laps, loop }: Span)
           room,
           end: lap * (laps - 1) + Math.max(0, ...released),
         },
-        sends: [1 - bus, bus, large, small, echo].map((send) => gain * send),
+        sends: [1 - bus, bus, large, small, echo].map((send) => sides.map((side) => gain * send * side)),
         cost: laps * events.reduce((sum, { duration }) => sum + duration + 0.5, 1),
       },
     ]
@@ -280,6 +291,38 @@ const weigh = ({ rate, lap, laps }: Span) => (24 * lap * laps) / rate
 // The latest files: sound and video of the same song share one.
 const files = new Map<string, Rendered>()
 
+// Those on their way. Who asks for a file that somebody is already waiting for
+// waits with them, and the last to give up stops the work.
+type Making = { waiting: Set<Pace>; stop: AbortController; file: Promise<Rendered> }
+const making = new Map<string, Making>()
+
+function wait(name: string, own: Pace, make: (options: Pace) => Promise<Rendered>) {
+  const { signal, gentle } = own
+  signal?.throwIfAborted()
+  let shared = making.get(name)
+  if (!shared) {
+    const waiting = new Set<Pace>()
+    const stop = new AbortController()
+    const progress = (fraction: number) => waiting.forEach(({ progress }) => progress?.(fraction))
+    shared = { waiting, stop, file: make({ signal: stop.signal, progress, gentle }) }
+    making.set(name, shared)
+  }
+  const { waiting, stop, file } = shared
+  waiting.add(own)
+  const leave = () => {
+    waiting.delete(own)
+    if (!waiting.size && making.get(name) === shared) making.delete(name)
+  }
+  return new Promise<Rendered>((resolve, reject) => {
+    signal?.addEventListener("abort", () => {
+      leave()
+      reject(signal.reason)
+      if (!waiting.size) stop.abort(signal.reason)
+    })
+    file.then(resolve, reject).finally(leave)
+  })
+}
+
 async function mix(project: Project, delivery: Delivery, options: Pace) {
   const { song } = project
   const span = spanOf(song, delivery)
@@ -288,9 +331,9 @@ async function mix(project: Project, delivery: Delivery, options: Pace) {
   const target = "loudness" in goal ? goal : undefined
   const last = finishing(song, span, target && bare)
   const tracks = strands.map(({ strip, sends }) => [strip.key, sends])
-  const name = JSON.stringify([delivery, digest(last.commands), tracks])
-  let file = files.get(name)
-  if (!file) {
+  const { rate, repeats, ending } = delivery
+  const name = JSON.stringify([rate, delivery.target, repeats, ending, digest(last.commands), tracks])
+  async function make(options: Pace) {
     const total = strands.reduce((sum, { cost }) => sum + cost, weigh(span))
     const { audio, report } = await together(options, total, async (piece, sum) => {
       const team = await share(strands, span, (kernel, { strip, sends, cost }) =>
@@ -298,10 +341,13 @@ async function mix(project: Project, delivery: Delivery, options: Pace) {
       )
       const sound = await Promise.all(team.map((kernel) => kernel.run("collect", { sum }, piece())))
       const parts = sound.map(({ audio }) => audio)
-      return team[0].run("mix", { span, finishing: last, parts, target }, piece(weigh(span)))
+      const job = { span, finishing: last, parts, target }
+      const buffers = parts.flat(2).map(({ buffer }) => buffer)
+      return team[0].run("mix", job, piece(weigh(span)), buffers)
     })
-    file = { audio: bufferOf(audio, span.rate), report }
+    return { audio: bufferOf(audio, span.rate), report }
   }
+  const file = files.get(name) ?? (await wait(name, options, make))
   // The one used last is the last to go.
   files.delete(name)
   files.set(name, file)
@@ -357,3 +403,13 @@ export async function renderStems(project: Project, delivery: Delivery, options:
   const length = Math.max(0, ...[...stems.values()].map(([channel]) => channel.length))
   return strands.map(({ id }) => ({ id, audio: bufferOf(stems.get(id)!, span.rate, length) }))
 }
+
+// A file to be saved. The page goes on while the workers write it.
+export async function waveOf(audio: AudioBuffer, depth: Depth = 24) {
+  if (!kernels.length) kernels.push(new Kernel(await compileSynth()))
+  const kernel = kernels[written++ % kernels.length]
+  const job = { audio: channelsOf(audio), rate: audio.sampleRate, depth }
+  const { file } = await kernel.run("encode", job)
+  return new Blob([file], { type: "audio/wav" })
+}
+let written = 0

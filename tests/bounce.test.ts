@@ -204,6 +204,20 @@ test("chi aspetta vede i progressi e può annullare, senza lasciare tracce nel f
   assert.equal(audio.length, clockOf(other, rate).lap)
 })
 
+test("chi chiede un file già in lavorazione lo aspetta, anche se l'altro ci rinuncia", async () => {
+  const project: Project = { song: { ...song, bpm: 129 } }
+  const { rate, target, repeats, ending } = loopDelivery
+  const before = jobs("mix").length
+  const controller = new AbortController()
+  const { signal } = controller
+  const measured = renderMix(project, { rate, target, repeats, ending }, { signal })
+  const exported = renderMix(project, { ending, repeats, target, rate })
+  setTimeout(() => controller.abort(), 50)
+  await assert.rejects(measured, { name: "AbortError" })
+  assert.equal((await exported).audio.length, clockOf(project.song, rate).lap)
+  assert.equal(jobs("mix").length, before + 1)
+})
+
 test("il file si prepara da solo mentre si lavora, e chi arriva dopo prende il posto", async () => {
   const [one, two, three, four] = [131, 133, 135, 137].map((bpm): Project => ({ song: { ...song, bpm } }))
   // As it does for whoever has already made a file.

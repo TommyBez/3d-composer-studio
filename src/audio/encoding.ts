@@ -77,10 +77,6 @@ export function encodeWav(channels: Float32Array[], rate: number, depth: Depth =
   return buffer
 }
 
-export function asWave(audio: AudioBuffer, depth: Depth = 24) {
-  return new Blob([encodeWav(channelsOf(audio), audio.sampleRate, depth)], { type: "audio/wav" })
-}
-
 const remainders = Uint32Array.from({ length: 256 }, (_, i) => {
   for (let bit = 0; bit < 8; bit++) i = i & 1 ? (i >>> 1) ^ 0xedb88320 : i >>> 1
   return i

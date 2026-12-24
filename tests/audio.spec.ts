@@ -16,7 +16,7 @@ test("the full arrangement renders to a stereo loop with signal in each bar", as
   const result = await page.evaluate(async (save) => {
     const { renderLoop } = await import("/src/audio/engine.ts")
     const { session } = await import("/src/music/session.ts")
-    const { asWave } = await import("/src/audio/encoding.ts")
+    const { waveOf } = await import("/src/audio/bounce.ts")
     const loop = await renderLoop({ song: session(true) })
     const data = loop.getChannelData(0)
     const rms = (samples: Float32Array) => Math.sqrt(samples.reduce((a, n) => a + n * n, 0) / samples.length)
@@ -25,7 +25,7 @@ test("the full arrangement renders to a stereo loop with signal in each bar", as
     )
     let wave = ""
     if (save) {
-      const bytes = new Uint8Array(await asWave(loop).arrayBuffer())
+      const bytes = new Uint8Array(await (await waveOf(loop)).arrayBuffer())
       for (let i = 0; i < bytes.length; i += 12000)
         wave += btoa(String.fromCharCode(...bytes.subarray(i, i + 12000)))
     }

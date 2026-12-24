@@ -132,6 +132,14 @@ export function squeeze(amount: number, level: number, role: Role) {
   return { threshold: level - over, ratio, knee, attack, release, makeup: taken * (1 - tail * amount) }
 }
 
+// What each side gives to each side: the far one moves over to the near one,
+// with equal power, as in dsp/src/desk/strip.rs.
+export function panorama(pan: number) {
+  const turn = (Math.PI / 2) * (1 - Math.abs(pan))
+  const [stay, cross] = [Math.sin(turn), Math.cos(turn)]
+  return pan > 0 ? [stay, 0, cross, 1] : [1, cross, 0, stay]
+}
+
 export function stripOf(song: Song, id: TrackId): Strip {
   const role = roleOf(id)
   const place = places[role]

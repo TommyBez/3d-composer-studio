@@ -95,13 +95,6 @@ function unzip(file: Buffer) {
   return files
 }
 
-// TEMPORARY: the stand-in of the new engine writes 24 bits when asked for 32.
-const standIn = (page: Page) =>
-  page.evaluate(async () => {
-    const { asWave } = await import("/src/audio/encoding.ts")
-    return asWave(new AudioBuffer({ length: 8, sampleRate: 44100 }), 32).size < 44 + 32
-  })
-
 test("il mix scritto ha durata, profondità e nome annunciati dalla finestra", async ({ page }) => {
   const project = short()
   const { errors } = await openExport(page, project)
@@ -128,7 +121,6 @@ test("il mix scritto ha durata, profondità e nome annunciati dalla finestra", a
 test("frequenza, virgola mobile, volume di consegna e finale arrivano nel file", async ({ page }) => {
   const project = short()
   const { errors } = await openExport(page, project)
-  test.skip(await standIn(page), "the engine of this checkout is a stand-in")
   const panel = window(page)
   await panel.getByRole("radio", { name: "32 bit float" }).click()
   await panel.getByRole("radio", { name: "96 kHz" }).click()
@@ -167,7 +159,6 @@ test("gli stem sono un file per ogni traccia che si sente, con il nome dello str
   const { name, data } = await exported(page, "Export stems")
   expect(name).toBe("Night two - stems.zip")
   expect(errors).toEqual([])
-  test.skip(await standIn(page), "the engine of this checkout is a stand-in")
   const files = unzip(data)
   expect([...files.keys()]).toEqual(names)
   const stems = [...files.values()].map(wave)

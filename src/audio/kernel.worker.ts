@@ -2,13 +2,14 @@
 // time. Until they reach the buses the tracks have nothing to do with each
 // other, so each worker plays some of them, keeps them for the next time and
 // adds them up. One of the workers then finishes the sum of all.
-import type { Report } from "./delivery.ts"
+import type { Depth, Report } from "./delivery.ts"
 import type { Command } from "./desk.ts"
+import { encodeWav } from "./encoding.ts"
 
 export type Pcm = Float32Array<ArrayBuffer>[]
-// Tracks added up, bus by bus, in whole numbers: which worker adds what, and
-// when, makes no difference, and the same song always gives the same file.
-export type Sum = Int32Array<ArrayBuffer>[]
+// Tracks added up, both sides of every bus, in the whole numbers of
+// dsp/src/tally.rs. A bus that nobody uses is a hole in the list.
+export type Sum = Int32Array<ArrayBuffer>[][]
 // What to render, in frames. A loop begins with the tails of its own end. A
 // song begins from silence, and goes on after its last lap until it has faded.
 // The file has as many laps, and more that are copies. Nothing rings for longer
@@ -45,7 +46,11 @@ type Desk = {
     desk_tracks(frame: number, count: number): void
     desk_finish(frame: number, count: number): void
     desk_latency(): number
-    prepare_limiter(rate: number, ceiling: number): number
+    tally_open(): number
+    tally_add(count: number, ...gains: number[]): void
+    tally_join(count: number): void
+    tally_read(count: number): void
+    prepare_limiter(rate: number, ceiling: number, gain: number): number
     limit(count: number): void
     meter_open(rate: number): number
     meter_push(count: number): void
@@ -59,7 +64,6 @@ const quantum = 128
 const voiceInput = 2
 const keyInput = 4
 const buses = 5
-const busChannels = 10
 
 // A sound is over, or one lap is like the one before, once they stay within
 // -120 dB for a while.
@@ -69,10 +73,6 @@ const tolerance = 1e-6
 const calm = 2
 // What has not ended by itself, like an echo without end, fades out in seconds.
 const farewell = 4
-// What a sum counts as one. Its steps are at -156 dB, and it has room for 30 dB
-// above full scale.
-const unit = 2 ** 26
-const top = 2 ** 31 - 1
 // Milliseconds of work between one look at the messages and the next.
 const turn = 25
 
@@ -185,18 +185,46 @@ async function play(span: Span, { commands, voice, room, end }: Strip, pace: Pac
   return record(span, end, calm, render, pace)
 }
 
-function add(total: Sum, c: number, channel: Float32Array | Int32Array, gain: number) {
-  const known = total[c]
+// Sums are made by the module, so many frames at a time: a worker that has just
+// begun would interpret every step of a loop over the samples. The module has
+// room for two channels of sound, then for two of sums: `input` goes there, and
+// `output` comes back from there.
+const batch = 4096
+type Samples = Float32Array | Int32Array
+function tally(length: number, input: Samples[], work: (count: number) => void, output: Samples[]) {
+  const { dsp } = desk
+  const address = dsp.tally_open()
+  const place = (samples: Samples, i: number) => {
+    const View = samples.constructor as Float32ArrayConstructor
+    return { samples, area: new View(dsp.memory.buffer, address + 4 * batch * i, batch) }
+  }
+  const [from, to] = [input.map(place), output.map(place)]
+  for (let at = 0; at < length; at += batch) {
+    const count = Math.min(batch, length - at)
+    from.forEach(({ samples, area }) => area.set(samples.subarray(at, at + count)))
+    work(count)
+    to.forEach(({ samples, area }) => samples.set(area.subarray(0, count), at))
+  }
+}
+
+// Adds a sound to a bus, with what each side gives to each side, or the sums of
+// another worker.
+function add(total: Sum, bus: number, other: Pcm | Sum[number], gains?: number[]) {
+  const { dsp } = desk
+  const known = total[bus]
+  const { length } = other[0]
   // The tails of a song have different lengths.
-  if (!known || known.length < channel.length) {
-    total[c] = new Int32Array(channel.length)
-    if (known) total[c].set(known)
-  }
-  const target = total[c]
-  for (let i = 0; i < channel.length; i++) {
-    const sum = target[i] + Math.round(gain * channel[i])
-    target[i] = sum > top ? top : sum < -top ? -top : sum
-  }
+  if (!known || known[0].length < length)
+    total[bus] = [0, 1].map((ear) => {
+      // New memory that is read before it is written makes every other thread
+      // wait, at each of its pages.
+      const longer = new Int32Array(length).fill(0)
+      if (known) longer.set(known[ear])
+      return longer
+    })
+  const sums = total[bus]
+  const work = gains ? (count: number) => dsp.tally_add(count, ...gains) : dsp.tally_join
+  tally(length, [...other, ...sums], work, [, , ...sums] as Samples[])
 }
 
 // The strips used last stay here, as many as the memory allows.
@@ -215,36 +243,41 @@ async function hold(span: Span, strip: Strip, pace: Pace) {
 }
 
 // What a strip gives to music, drums, large and small room and echo.
-function spread(total: Sum, sound: Pcm, sends: number[]) {
-  for (const [bus, gain] of sends.entries())
-    if (gain) for (const [ear, channel] of sound.entries()) add(total, 2 * bus + ear, channel, gain * unit)
+function spread(total: Sum, sound: Pcm, sends: number[][]) {
+  for (const [bus, gains] of sends.entries()) if (gains.some(Boolean)) add(total, bus, sound, gains)
 }
 
 // From the buses to the end of the desk.
 export type Finishing = { commands: Command[]; calm: number }
 async function finish(span: Span, { commands, calm }: Finishing, total: Sum, pace: Pace) {
   const { lap, loop } = span
+  // The sums become sound again, in the same memory.
+  const sounds = total.map((sums) => {
+    const sound = sums.map(({ buffer }) => new Float32Array(buffer))
+    tally(sound[0].length, [, , ...sums] as Samples[], desk.dsp.tally_read, sound)
+    return sound
+  })
   desk.run(commands)
   const render = (frame: number, count: number) => {
     const at = loop ? frame % lap : frame
     const { channels } = desk
-    for (let c = 0; c < busChannels; c++) {
-      const input = channels[buses + c].fill(0)
-      const last = Math.min(count, (total[c]?.length ?? 0) - at)
-      for (let i = 0; i < last; i++) input[i] = total[c][at + i] / unit
-    }
+    sounds.forEach((sound, bus) =>
+      sound.forEach((channel, ear) => {
+        const input = channels[buses + 2 * bus + ear].fill(0)
+        input.set(channel.subarray(at, at + count))
+      }),
+    )
     desk.dsp.desk_finish(frame, count)
     return channels
   }
-  // A bus that nobody uses is a hole in the list.
-  const end = Math.max(0, ...Array.from(total, (channel) => channel?.length ?? 0))
+  const end = Math.max(0, ...sounds.flat().map(({ length }) => length))
   const recording = await record(span, end, calm, render, pace)
   return punctual(recording, desk.dsp.desk_latency(), loop)
 }
 
 const jobs = {
   // Adds a track to a sum.
-  async strip(job: { span: Span; strip: Strip; sends: number[]; sum: number }, pace: Pace) {
+  async strip(job: { span: Span; strip: Strip; sends: number[][]; sum: number }, pace: Pace) {
     const { span, strip, sends, sum } = job
     const sound = await hold(span, strip, pace)
     const total = sums.get(sum) ?? []
@@ -263,8 +296,8 @@ const jobs = {
   // The whole file, from the sums of all the workers.
   async mix(job: { span: Span; finishing: Finishing; parts: Sum[]; target?: Loudness }, pace: Pace) {
     const { span, finishing, parts, target } = job
-    const total: Sum = []
-    for (const part of parts) part.forEach((channel, c) => add(total, c, channel, 1))
+    const [total, ...others] = parts
+    for (const other of others) other.forEach((sums, bus) => add(total, bus, sums))
     const mix = await finish(span, finishing, total, pace)
     const last = () => pace(1)
     if (target) return master(mix, span, target, last)
@@ -273,12 +306,17 @@ const jobs = {
   },
 
   // A track on its own, with its share of the rooms.
-  async stem(job: { span: Span; strip: Strip; sends: number[]; finishing: Finishing }, pace: Pace) {
+  async stem(job: { span: Span; strip: Strip; sends: number[][]; finishing: Finishing }, pace: Pace) {
     const { span, strip, sends, finishing } = job
     const total: Sum = []
     spread(total, await hold(span, strip, (progress) => pace(progress / 2)), sends)
     const sound = await finish(span, finishing, total, (progress) => pace((1 + progress) / 2))
     return { audio: repeat(sound, span) }
+  },
+
+  // A file, ready to be saved.
+  async encode({ audio, rate, depth }: { audio: Float32Array[]; rate: number; depth: Depth }) {
+    return { audio: [], file: encodeWav(audio, rate, depth) }
   },
 }
 export type Jobs = typeof jobs
@@ -300,10 +338,9 @@ function repeat(sound: Pcm, { lap, laps, copies, loop }: Span) {
 // The limiter and the meter take blocks of this size at most, one channel
 // after the other.
 const block = 512
-function hand(address: number, audio: Pcm, at: number, count: number, gain = 1) {
-  const area = new Float32Array(desk.dsp.memory.buffer, address, 2 * count)
-  for (let ear = 0; ear < 2; ear++)
-    for (let i = 0; i < count; i++) area[ear * count + i] = gain * (audio[ear][at + i] ?? 0)
+function hand(address: number, audio: Pcm, at: number, count: number) {
+  const area = new Float32Array(desk.dsp.memory.buffer, address, 2 * count).fill(0)
+  for (const [ear, channel] of audio.entries()) area.set(channel.subarray(at, at + count), ear * count)
   return [area.subarray(0, count), area.subarray(count)]
 }
 
@@ -338,7 +375,7 @@ async function measure(audio: Pcm, rate: number, pace: Pace): Promise<Report> {
 // A sound below the ceiling goes through the limiter as it is, only later.
 function limiterDelay(rate: number) {
   const { dsp } = desk
-  const area = dsp.prepare_limiter(rate, 1)
+  const area = dsp.prepare_limiter(rate, 1, 1)
   const click = [Float32Array.of(0.5), Float32Array.of(0.5)]
   for (let delay = 0; ; delay += block) {
     const [left] = hand(area, delay ? [new Float32Array(), new Float32Array()] : click, 0, block)
@@ -364,9 +401,9 @@ async function master(mix: Pcm, span: Span, target: Loudness, pace: Pace) {
   const whole = loop ? span : { ...span, lap: mix[0].length, laps: 1 }
   let gain = Math.min(most, target.loudness - before.integrated)
   for (let pass = 1; ; pass++) {
-    const area = dsp.prepare_limiter(rate, 10 ** (target.ceiling / 20))
+    const area = dsp.prepare_limiter(rate, 10 ** (target.ceiling / 20), 10 ** (gain / 20))
     const render = (frame: number, count: number) => {
-      const sound = hand(area, mix, loop ? frame % lap : frame, count, 10 ** (gain / 20))
+      const sound = hand(area, mix, loop ? frame % lap : frame, count)
       dsp.limit(count)
       return sound
     }
@@ -396,10 +433,12 @@ async function run(request: Exclude<Request, { cancel: number }>) {
   if ("script" in request) return open(request)
   const { id, name, job, gentle } = request
   if (cancelled.delete(id)) return
-  const act = jobs[name as keyof Jobs] as (job: unknown, pace: Pace) => Promise<{ audio: Pcm | Sum }>
+  type Result = { audio: Pcm | Sum; file?: ArrayBuffer }
+  const act = jobs[name as keyof Jobs] as (job: unknown, pace: Pace) => Promise<Result>
   try {
     const result = await act(job, pacer(id, gentle))
-    const transfer = result.audio.flatMap(({ buffer }) => buffer)
+    const { audio, file } = result
+    const transfer = file ? [file] : audio.flat().map(({ buffer }) => buffer)
     self.postMessage({ id, result, kept: [...shelf.keys()] } satisfies Reply, { transfer })
   } catch (error) {
     if (!(error instanceof Cancelled)) throw error

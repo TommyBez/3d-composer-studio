@@ -1,6 +1,6 @@
 import { Engine } from "./audio/engine.ts"
-import { renderMix, renderStems, warm } from "./audio/bounce.ts"
-import { asWave, zip } from "./audio/encoding.ts"
+import { renderMix, renderStems, warm, waveOf } from "./audio/bounce.ts"
+import { zip } from "./audio/encoding.ts"
 import { loopDelivery, type Delivery, type Depth } from "./audio/delivery.ts"
 import { encodeMidi } from "./audio/midi.ts"
 import { kindOf } from "./files.ts"
@@ -194,8 +194,6 @@ export class Studio {
       this.models = status
       this.changed()
     })
-    const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 200))
-    idle(() => this.engine.prepare())
     this.unwatch = watchSongs(this.follow)
     window.addEventListener("pagehide", this.pageHidden)
     window.addEventListener("beforeunload", this.leaving)
@@ -900,17 +898,17 @@ export class Studio {
         file = video.blob
         extension = video.extension
       } else if (kind === "wav") {
-        file = asWave((await renderMix(current, delivery, { signal, progress })).audio, depth)
+        file = await waveOf((await renderMix(current, delivery, { signal, progress })).audio, depth)
         extension = "wav"
       } else {
         const stems = await renderStems(current, delivery, { signal, progress })
-        const files = stems.map(({ id, audio }, i) => {
+        const files = stems.map(async ({ id, audio }, i) => {
           const { instrument } = current.song.tracks[id]
           const sound = instrument in catalog ? " - " + catalog[instrument as SynthSound].name : ""
           const number = String(i + 1).padStart(2, "0")
-          return { name: number + " " + trackName(id) + sound + ".wav", data: asWave(audio, depth) }
+          return { name: number + " " + trackName(id) + sound + ".wav", data: await waveOf(audio, depth) }
         })
-        file = await zip(files)
+        file = await zip(await Promise.all(files))
         extension = "zip"
       }
       if (!signal.aborted) download(file, name + (kind === "stems" ? " - stems" : "") + "." + extension)

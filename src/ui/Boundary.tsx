@@ -32,8 +32,13 @@ export class Boundary extends Component<Props, { failed: boolean }> {
 // is asked for again the next time, and only after the error has been seen: until
 // then the page would go on asking.
 const missing = new Set<() => void>()
+const parts: (() => Promise<unknown>)[] = []
 export function later(load: () => Promise<{ default: ComponentType }>) {
   let Loaded: ComponentType | undefined
+  parts.push(async () => {
+    const { default: Part } = await load()
+    Loaded ??= Part
+  })
   return function Later() {
     Loaded ??= lazy(() =>
       load().catch((error) => {
@@ -43,6 +48,13 @@ export function later(load: () => Promise<{ default: ComponentType }>) {
     )
     return <Loaded />
   }
+}
+
+// Fetches them all while the page has nothing else to do. A part that is already
+// here opens at once: after a fallback, however short, React would hold it back
+// for 300 ms.
+export async function fetchParts() {
+  for (const fetch of parts) await fetch().catch(() => {})
 }
 
 export function PanelFault({ again }: { again: () => void }) {
