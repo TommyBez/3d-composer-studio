@@ -1,5 +1,6 @@
 .mixer {
-  --strip: 94px;
+  --least: 94px;
+  --master: 152px;
   --cap: 14px;
   display: flex;
   flex: 1;
@@ -7,6 +8,12 @@
   container: desk / size;
 }
 .console {
+  /* A few strips share the width there is, all of them with the same share. */
+  --strip: clamp(
+    var(--least),
+    round(down, (100cqw - var(--master)) / var(--strips), 1px),
+    calc(var(--least) + 34px)
+  );
   position: relative;
   display: flex;
   flex: 1;
@@ -348,7 +355,7 @@
   flex: none;
   flex-direction: column;
   gap: 8px;
-  width: 152px;
+  width: var(--master);
   padding: 11px 12px 7px;
   border-left: 1px solid var(--edge);
 }
@@ -409,7 +416,8 @@
 /* Fingers */
 @media (pointer: coarse) {
   .mixer {
-    --strip: 118px;
+    --least: 118px;
+    --master: 168px;
     --cap: 22px;
   }
   .strip-level {
@@ -417,9 +425,6 @@
   }
   .fader {
     grid-template-columns: 38px 12px;
-  }
-  .master-strip {
-    width: 168px;
   }
   .master-level {
     grid-template-columns: 50px auto;

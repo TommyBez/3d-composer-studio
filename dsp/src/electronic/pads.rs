@@ -1,5 +1,5 @@
 //! Slow synthesizers that breathe behind the other parts.
-use super::osc::{saws, Stack, Steep};
+use super::osc::{Stack, Steep, Voices};
 use super::{ease, fall, Key, Lanes};
 use crate::math::{sine, sines, Bank, Chunk, Filter};
 use crate::simd::F4;
@@ -9,7 +9,7 @@ use std::f32::consts::TAU;
 // delay lines. Each line is swept by a slow and a fast wave, a third of a turn
 // away from the others: the whole keyboard shimmers as one.
 pub struct Synthstrings {
-    lines: Stack<2>,
+    lines: Voices<7>,
     shape: Bank,
     thin: [f32; 2],
 }
@@ -24,12 +24,11 @@ impl Synthstrings {
             (2., four, 0.8),
             (2., four, -0.8),
             (2., four, 0.),
-            (1., 0., 0.),
         ];
         let high = Filter::new(210. + 0.25 * key.hz, 0.6, key.rate);
         let low = Filter::new((3300. + key.hz) * key.open(2.8), 0.62, key.rate);
         Self {
-            lines: Stack::new(key, 1., &voices),
+            lines: Voices::new(key, 1., voices),
             shape: Bank::new([high, high, low, low]),
             thin: [0.; 2],
         }
@@ -45,11 +44,12 @@ impl Synthstrings {
             let fast = 0.000052 * 5.9 * sine(t * 5.9 + line / 3. + 0.25);
             1. - TAU * depth * (slow + fast)
         };
-        let (a, b, c) = (bend(0.), bend(1.), bend(2.));
-        self.lines.detune(0, F4::new([a, b, c, 0.5]));
-        self.lines.detune(1, F4::new([2. * a, 2. * b, 2. * c, 1.]));
-        self.lines
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        for line in 0..3 {
+            let ratio = bend(line as f32);
+            self.lines.detune(line, ratio);
+            self.lines.detune(line + 4, 2. * ratio);
+        }
+        self.lines.saws(&key.pitch, left, right);
         // The highpass in the first lanes feeds the lowpass in the others.
         for (l, r) in left.iter_mut().zip(right) {
             let input = F4::new([*l, *r, self.thin[0], self.thin[1]]);
@@ -127,7 +127,7 @@ impl Glass {
 // A resonant filter that travels over the whole bed of saws and comes back,
 // with two notches walking the other way.
 pub struct Sweep {
-    saws: Stack<2>,
+    saws: Voices<8>,
     tone: Steep,
     notches: Bank,
     first: [f32; 2],
@@ -145,7 +145,7 @@ impl Sweep {
             (2.004, 0.14, 0.),
         ];
         Self {
-            saws: Stack::new(key, 1., &voices),
+            saws: Voices::new(key, 1., voices),
             tone: Steep::new(),
             notches: Bank::new([Filter::new(1000., 1., key.rate); 4]),
             first: [0.; 2],
@@ -153,8 +153,7 @@ impl Sweep {
     }
     pub fn render(&mut self, key: &mut Key, left: &mut Chunk, right: &mut Chunk) {
         key.tune(|k, t| k.slide(t, 0.06));
-        self.saws
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saws.saws(&key.pitch, left, right);
         // It starts on the way up, so that a short chord is not a dark one.
         let turn = 0.11 + key.time() * (0.1 + 0.16 * key.motion);
         let height = 0.5 - 0.5 * sine(turn + 0.25);
@@ -181,7 +180,7 @@ impl Sweep {
 // A chorus of saws speaking through four formants, one mouth on each side.
 // The vowel opens with the note, then wanders between "ah" and "ee".
 pub struct Vox {
-    saws: Stack<1>,
+    saws: Voices<4>,
     mouths: [Bank; 2],
 }
 // Centre and level of the formants of "oh", "ah" and "ee".
@@ -202,7 +201,7 @@ impl Vox {
         let closed = || Bank::new([Filter::new(1000., 1., key.rate); 4]);
         let mouths = [closed(), closed()];
         Self {
-            saws: Stack::new(key, 1., &voices),
+            saws: Voices::new(key, 1., voices),
             mouths,
         }
     }
@@ -210,8 +209,7 @@ impl Vox {
         key.tune(|k, t| {
             k.slide(t, 0.06) - 0.3 * fall(t, 0.06) + k.vibrato(t, 5.1, 0.24 * k.motion, 0.35)
         });
-        self.saws
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saws.saws(&key.pitch, left, right);
         let t = key.time();
         let breath = 0.05 + 0.12 * fall(t, 0.09) + 0.08 * (1. - key.touch);
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {

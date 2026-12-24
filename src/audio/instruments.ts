@@ -9,17 +9,17 @@ import {
   type TrackId,
 } from "../music/session.ts"
 import { catalog, entry, synthSounds, type SynthSound } from "../music/catalog.ts"
-import { mod } from "../music/theory.ts"
 import { occurrences } from "./timeline.ts"
 
 const registrations = new WeakMap<BaseAudioContext, Promise<void>>()
 let synth: Promise<WebAssembly.Module> | undefined
 
+// Compiled while it downloads, once for the speakers and all the exports.
 export function compileSynth() {
   return (synth ??= fetch("/instruments.wasm")
-    .then(async (response) => {
+    .then((response) => {
       if (!response.ok) throw new Error("The synthesizer could not be loaded.")
-      return WebAssembly.compile(await response.arrayBuffer())
+      return WebAssembly.compileStreaming(response)
     })
     .catch((e) => {
       synth = undefined
@@ -98,77 +98,38 @@ export function synthEvent(
 
 export type SynthEvent = ReturnType<typeof synthEvent>
 
-// One lap from the given beat, whose first instant falls on `origin`. All
-// starts are absolute in the audio clock. Fractional frame periods are
-// rounded only when a specific occurrence enters the render block.
+// One lap of a part from the given beat on. Its frames count from `origin`, the
+// first of the song, and are whole: wherever playback starts, every note falls
+// on the frame where it falls in an export. After an edit `known` is what the
+// track was playing until now.
 export function lapEvents(
   song: Song,
   id: TrackId,
   notes: Note[],
   from: number,
   origin: number,
-  sampleRate: number,
+  beat: number,
+  known: Note[] = [],
 ) {
   const size = loopBeats(song)
   const step = secondsPerBeat(song)
   const events: SynthEvent[] = []
   const channel = song.tracks[id]
-  const strokes = roleOf(id) === "drums" || roleOf(id) === "percussion"
+  // A stroke is never struck again when it is already under way.
+  const struck = roleOf(id) === "drums" || roleOf(id) === "percussion"
+  const ringing = (n: Note) => known.some(({ at, pitch }) => at === n.at && pitch === n.pitch)
   const before = new Map(joins(id, channel.instrument) ? notes.map((n, i) => [n, notes[i - 1]]) : [])
-  const head = mod(from, size)
-  occurrences(notes, size, head, head + size, true, (n, beat, offset) => {
-    if (strokes && offset > 0.034 / step) return
-    const frame = origin + (beat - head) * step * sampleRate
+  occurrences(notes, size, from, from + size, true, (n, at, offset) => {
+    if (struck && offset * step > 0.034 && !ringing(n)) return
+    const frame = origin + Math.round(at * beat)
     const length = (n.length - offset) * step
-    events.push(
-      synthEvent(channel, n, frame, length, offset * step, legato(before.get(n), n, channel.instrument)),
-    )
+    const glide = legato(before.get(n), n, channel.instrument)
+    events.push(synthEvent(channel, n, frame, length, offset * step, glide))
   })
   return events
 }
 
-// Only a track that plays the kick has something to say to the sidechain.
-export const hasKick = (id: TrackId, notes: Note[]) =>
-  roleOf(id) === "drums" && notes.some((n) => n.pitch === 36)
-
-export type Bus = {
-  input: GainNode
-  source?: AudioWorkletNode
-  control?: GainNode
-  clips?: AudioBufferSourceNode[]
-}
-
-export function send(
-  bus: Bus,
-  module: WebAssembly.Module,
-  events: SynthEvent[],
-  step: number,
-  period: number,
-  fail: (msg: string) => void,
-) {
-  if (!events.length) return
-  const node = new AudioWorkletNode(bus.input.context, "composer-instrument", {
-    numberOfInputs: 0,
-    numberOfOutputs: bus.control ? 2 : 1,
-    outputChannelCount: bus.control ? [2, 1] : [2],
-    processorOptions: { module, events, period, step },
-  })
-  node.onprocessorerror = () => fail("The synthesizer stopped. Stop and restart playback.")
-  node.connect(bus.input)
-  if (bus.control) node.connect(bus.control, 1, 0)
-  bus.source = node
-}
-
-export function disposeBus(bus: Bus) {
-  if (bus.source) {
-    bus.source.port.postMessage(null)
-    bus.source.disconnect()
-    bus.source.port.close()
-  }
-  for (const clip of bus.clips ?? []) {
-    clip.stop()
-    clip.disconnect()
-  }
-  bus.control?.disconnect()
-  bus.input.disconnect()
-}
+// Only a track that plays the kick has something to say to the ducking.
+const kick = 36
+export const kicksOf = (id: TrackId, events: SynthEvent[]) =>
+  roleOf(id) === "drums" ? events.filter((event) => event.midi === kick) : []

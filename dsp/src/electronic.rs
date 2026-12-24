@@ -1,7 +1,7 @@
 //! Oscillators, organs and electronic basses. Every envelope and slow movement
 //! is a function of the time since the attack, so a note resumed in the middle
 //! continues exactly where it would have been.
-use crate::math::{sine, Chunk, Noise, CHUNK};
+use crate::math::{sine, Bank, Chunk, Filter, Noise, CHUNK};
 use crate::simd::F4;
 use crate::{Driver, Gesture, Note, Sound};
 
@@ -15,6 +15,7 @@ pub use organs::Rotary;
 pub(crate) struct Electronic {
     key: Key,
     model: Model,
+    capacitor: Option<Bank>,
 }
 
 macro_rules! models {
@@ -219,13 +220,30 @@ impl Electronic {
         let model = Model::new(n.sound, &mut key);
         let octaves = (n.hz / 261.6).log2();
         let gain = level * n.v * (tilt * octaves / 6.02).exp2();
-        (Driver::Electronic(Self { key, model }), rise, release, gain)
+        use Sound::*;
+        let clips = matches!(
+            n.sound,
+            Acid | Hoover | Stab | Synthbrass | Reese | Eight | Fmbass | Wobble
+        );
+        let voice = Self {
+            key,
+            model,
+            capacitor: clips.then(|| Bank::new([Filter::capacitor(n.rate); 4])),
+        };
+        (Driver::Electronic(voice), rise, release, gain)
     }
 
     pub fn render(&mut self, left: &mut Chunk, right: &mut Chunk) {
         *left = [0.; CHUNK];
         *right = [0.; CHUNK];
         self.model.render(&mut self.key, left, right);
+        if let Some(capacitor) = &mut self.capacitor {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                let x = F4::new([*l, *r, 0., 0.]);
+                let out = capacitor.tick(x).2;
+                (*l, *r) = (out.first(), out.second());
+            }
+        }
         for i in 0..CHUNK {
             left[i] *= self.key.pressure[i];
             right[i] *= self.key.pressure[i];

@@ -1,12 +1,10 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { drySynth } from "../scripts/dry-synth.ts"
-import type { Engine } from "../src/audio/engine.ts"
-import { batchSize } from "../src/audio/bounce.ts"
-import { hasKick, lapEvents } from "../src/audio/instruments.ts"
+import { audioThread, browser, power, residual, type FakeContext } from "./audio-thread.ts"
+import { finishingOf, makeRoom, modes, pack, part, stripOf } from "../src/audio/desk.ts"
+import { kicksOf, lapEvents, synthEvent } from "../src/audio/instruments.ts"
 import { encodeMidi } from "../src/audio/midi.ts"
-import { createPump, createStrip, duckDepth, kickShare, makeRoom, sendLevels } from "../src/audio/mixer.ts"
 import { cutoffOf, places, timbreOf } from "../src/audio/timbres.ts"
 import { entry, synthSounds, type SynthSound } from "../src/music/catalog.ts"
 import {
@@ -21,91 +19,12 @@ import {
   type Note,
   type PlayedRole,
   type Song,
-  type TrackId,
 } from "../src/music/session.ts"
 
-// A stand-in for Web Audio that remembers the graph instead of rendering it.
-class Param {
-  value: number
-  owner: FakeNode
-  constructor(owner: FakeNode, value: number) {
-    this.owner = owner
-    this.value = value
-  }
-  setTargetAtTime(value: number) {
-    this.value = value
-  }
-  setValueAtTime(value: number) {
-    this.value = value
-  }
-  cancelScheduledValues() {}
-}
-class FakeNode {
-  context: FakeContext
-  kind: string
-  outputs = new Set<FakeNode | Param>()
-  port = { postMessage() {}, close() {} }
-  curve?: Float32Array
-  constructor(context: FakeContext, kind: string) {
-    this.context = context
-    this.kind = kind
-    const params = ["gain", "frequency", "Q", "detune", "pan", "delayTime", "playbackRate"]
-    for (const name of [...params, "threshold", "knee", "ratio", "attack", "release"])
-      Object.assign(this, { [name]: new Param(this, name === "gain" ? 1 : 0) })
-    context.nodes.push(this)
-  }
-  connect(target: FakeNode | Param) {
-    this.outputs.add(target)
-    return target
-  }
-  disconnect(target?: FakeNode) {
-    if (!target) this.outputs.clear()
-    else assert.ok(this.outputs.delete(target), "disconnesso due volte")
-  }
-  setPeriodicWave() {}
-  start() {}
-  stop() {}
-}
-class FakeContext {
-  nodes: FakeNode[] = []
-  sampleRate = 48000
-  currentTime = 0
-  state = "running"
-  destination = new FakeNode(this, "destination")
-  audioWorklet = { addModule: async () => {} }
-  addEventListener() {}
-  async resume() {}
-  async suspend() {}
-  async close() {}
-  createGain = () => new FakeNode(this, "gain")
-  createBiquadFilter = () => new FakeNode(this, "filter")
-  createStereoPanner = () => new FakeNode(this, "pan")
-  createDelay = () => new FakeNode(this, "delay")
-  createOscillator = () => new FakeNode(this, "oscillator")
-  createWaveShaper = () => new FakeNode(this, "shaper")
-  createConvolver = () => new FakeNode(this, "convolver")
-  createPeriodicWave = () => ({})
-  createDynamicsCompressor = () => new FakeNode(this, "compressor")
+browser()
+const { Engine } = await import("../src/audio/engine.ts")
+const { workersFor } = await import("../src/audio/bounce.ts")
 
-  // Everything that a connection, in either direction, ties to the speakers.
-  get alive() {
-    const links = new Map<FakeNode, FakeNode[]>(this.nodes.map((node) => [node, []]))
-    for (const node of this.nodes)
-      for (const output of node.outputs) {
-        const target = output instanceof Param ? output.owner : output
-        links.get(node)!.push(target)
-        links.get(target)!.push(node)
-      }
-    const found = new Set([this.destination])
-    for (const node of found) for (const next of links.get(node)!) found.add(next)
-    return [...found]
-  }
-}
-const asContext = (ctx: FakeContext) => ctx as unknown as BaseAudioContext
-const asNode = (node: FakeNode) => node as unknown as AudioNode
-
-const wasm = readFileSync(new URL("../public/instruments.wasm", import.meta.url))
-const module = new WebAssembly.Module(wasm)
 const everyone = roles.reduce((song, id) => setTrack(song, id, { enabled: true }), session(true))
 const line = (pitch: number): Note[] =>
   Array.from({ length: 16 }, (_, at) => ({ at, length: 1, pitch: pitch + (at % 3), velocity: 0.8 }))
@@ -119,24 +38,12 @@ function crowd(count: number, song = everyone) {
   return song
 }
 
-function strip(song: Song, id: TrackId) {
-  const ctx = new FakeContext()
-  const [kick, voice] = [ctx.createGain(), ctx.createGain()]
-  createStrip(asContext(ctx), id, song, asNode(kick), asNode(voice))
-  return ctx.nodes.map((node) => [
-    node.kind,
-    node.outputs.size,
-    ...Object.values(node).flatMap((value) => (value instanceof Param ? [value.value] : [])),
-  ])
-}
-
 test("ogni traccia aggiunta ha la stessa striscia di mixer del suo ruolo", () => {
   for (const role of roles) {
     if (role === "vocal") continue
     const { tracks } = everyone
     const { song, id } = addTrack(everyone, role, { ...tracks[role] })
-    assert.deepEqual(strip(song, id), strip(song, role), role)
-    assert.deepEqual(sendLevels(song, id), sendLevels(song, role), role)
+    assert.deepEqual(stripOf(song, id), stripOf(song, role), role)
   }
 })
 
@@ -232,19 +139,12 @@ test("i suoni e i ruoli di sempre conservano livello, taglio dei bassi e brillan
           volume: 1,
         })
         if (role === "bass" && !hasBass) continue
-        const ctx = new FakeContext()
-        const [kick, voice] = [ctx.createGain(), ctx.createGain()]
-        createStrip(asContext(ctx), role, song, asNode(kick), asNode(voice))
-        const value = (node: FakeNode, param: string) =>
-          (node as unknown as Record<string, Param>)[param].value
-        const filters = ctx.nodes.filter(({ kind }) => kind === "filter")
-        const shelf = filters.find((node) => (node as unknown as BiquadFilterNode).type === "highshelf")!
-        const [volume] = [...shelf.outputs] as FakeNode[]
-        assert.equal(value(volume, "gain"), level * trim, label)
-        assert.equal(value(shelf, "gain"), shine[instrument] ?? presence, label)
+        const strip = stripOf(song, role)
+        assert.equal(strip.gain, level * trim, label)
+        assert.equal(strip.high, shine[instrument] ?? presence, label)
         const keys = ["piano", "rhodes"].includes(name)
         const cut = keys ? [116, 43][i] : ((lows as Record<string, number[]>)[role]?.[i] ?? 95)
-        assert.equal(cutoffOf(role, instrument, hasBass), cut, label)
+        assert.equal(strip.lowcut, cut, label)
       }
     }
 })
@@ -279,24 +179,35 @@ test("un file MIDI scrive ogni colpo su una nota della mappa standard", () => {
 })
 
 test("due casse insieme spingono quanto la più forte", () => {
-  const ctx = new FakeContext()
-  createPump(asContext(ctx), 0.7)
-  const curve = ctx.nodes.find((node) => node.kind === "shaper")!.curve!
-  // As the specification defines a shaper, after the gain of one sixteenth.
-  const gate = (x: number) => {
-    const at = ((curve.length - 1) / 2) * (x / 16 + 1)
-    const k = Math.floor(at)
-    return x + curve[k] + (at - k) * (curve[k + 1] - curve[k])
+  // A held note, and the kicks of one or two tracks that nobody hears.
+  const held = { at: 0, length: 4, pitch: 60, velocity: 0.8 }
+  const kick = { at: 1, length: 0.25, pitch: 36, velocity: 1 }
+  const beat = 24000
+  const deepest = (shares: number[]) => {
+    const { tell, play } = audioThread()
+    const kicks = shares.map((share, i) => [i + 1, { share }] as const)
+    tell(["mix", pack({ sum: 1, pump: 0.6, loudness: 1, volume: 1 }, [[0, pad], ...kicks]), 1])
+    const event = (role: "harmony" | "drums", note: Note) =>
+      synthEvent(everyone.tracks[role], note, note.at * beat, note.length / 2, 0, 0)
+    const place = { frame: 0, period: 0, beat }
+    tell(part(0, [event("harmony", held)], { ...place, mode: modes.replace }))
+    for (const [slot] of kicks) tell(part(slot, [event("drums", kick)], { ...place, mode: modes.gate }))
+    const [left] = play(beat * 1.2)
+    const loudest = (from: number, to: number) =>
+      Math.max(...left.slice(from * beat, to * beat).map(Math.abs))
+    return loudest(1.05, 1.08) / loudest(0.9, 0.93)
   }
-  for (const x of [0, -0.001, -0.37, -1]) assert.equal(gate(x), x)
-  for (const x of [-1.2, -2, -7.5]) assert.ok(Math.abs(gate(x) + 1) < 1e-6)
+  const pad = { ...stripOf(everyone, "harmony"), kick: 1, large: 0, small: 0, echo: 0 }
+  const [none, one, two] = [[], [1], [1, 0.7]].map(deepest)
+  assert.ok(one < none * 0.6, `${none} → ${one}`)
+  assert.ok(Math.abs(two / one - 1) < 0.05, `${one} → ${two}`)
 
   const { song, id } = addTrack({ ...everyone, duck: 0.8 }, "drums", { volume: 0.4 })
   const { volume } = song.tracks.drums
-  assert.equal(duckDepth(song), 0.8 * volume)
-  assert.equal(kickShare(song, "drums"), 1)
-  assert.equal(kickShare(song, id), 0.4 / volume)
-  assert.equal(duckDepth(setTrack(song, "drums", { enabled: false })), 0.8 * 0.4)
+  assert.equal(finishingOf(song).pump, 0.8 * volume)
+  assert.equal(stripOf(song, "drums").share, 1)
+  assert.equal(stripOf(song, id).share, 0.4 / volume)
+  assert.equal(finishingOf(setTrack(song, "drums", { enabled: false })).pump, 0.8 * 0.4)
 })
 
 test("melodie aggiunte, archi, fiati e bassi scorrevoli legano le note, gli altri le ribattono", () => {
@@ -310,178 +221,136 @@ test("melodie aggiunte, archi, fiati e bassi scorrevoli legano le note, gli altr
   assert.equal(glides("bass", { instrument: "analog" }), 0)
   assert.equal(glides("harmony", { instrument: "violin" }), 0)
   const { song, id } = addTrack(everyone, "drums", { notes: line(36) })
-  assert.ok(hasKick(id, line(36)) && !hasKick(id, line(41)) && !hasKick("bass", line(36)))
-  // A stroke already under way is never struck again by a seek.
-  assert.equal(lapEvents(song, id, line(36), 2.5, 0, 48000)[0].offset, 0)
+  const lap = (notes: Note[], from = 0, known?: Note[]) => lapEvents(song, id, notes, from, 0, 24000, known)
+  assert.equal(kicksOf(id, lap(line(36))).length, 6)
+  assert.ok(!kicksOf(id, lap(line(41))).length && !kicksOf("bass", lap(line(36))).length)
+  // A stroke already under way is never struck again by a seek, but goes on
+  // ringing when something else is edited.
+  assert.equal(lap(line(36), 2.5)[0].offset, 0)
+  assert.ok(lap(line(36), 2.5, line(36))[0].offset > 0)
 })
 
 test("trentadue battute lente restano sul fotogramma esatto, anche dopo un salto", () => {
   const notes = Array.from({ length: 512 }, (_, i) => ({ at: i / 4, length: 0.2, pitch: 60, velocity: 0.8 }))
   const song = { ...setTrack(session(), "lead", { enabled: true, notes }), bpm: 55 }
   song.progression = Array(32).fill("C")
-  const step = (60 / 55) * 48000
-  const all = lapEvents(song, "lead", notes, 0, 1000, 48000)
+  const beat = (60 / 55) * 48000
+  const all = lapEvents(song, "lead", notes, 0, 1000, beat)
   assert.equal(all.length, 512)
-  assert.ok(Math.abs(all[511].frame - 1000 - 127.75 * step) < 1e-3)
-  const late = lapEvents(song, "lead", notes, 127.8, 1000, 48000)
+  assert.equal(all[511].frame, 1000 + Math.round(127.75 * beat))
+  // From wherever it starts, a note falls on the same frame.
+  const late = lapEvents(song, "lead", notes, 127.8, 1000, beat)
   assert.equal(late.length, 513)
-  assert.ok(Math.abs(late[1].frame - 1000 - 0.2 * step) < 1e-3)
+  assert.equal(late[1].frame, 1000 + Math.round(128 * beat))
+  assert.equal(late[1].frame, all[0].frame + Math.round(128 * beat))
   assert.ok(late[0].offset > 0 && late[0].duration < 0.17)
 })
 
 test("il bounce occupa i processori disponibili, meno quando il brano è molto lungo", () => {
-  const frames = (seconds: number) => 2 * 44100 * seconds
-  assert.equal(batchSize(frames(8), 10), 10)
-  assert.equal(batchSize(frames(8), 2), 2)
-  assert.ok(batchSize(frames(64), 10) >= 4)
-  assert.equal(batchSize(frames(140), 16), 2)
+  const frames = (seconds: number) => 44100 * seconds
+  assert.equal(workersFor(frames(8), 6), 6)
+  assert.equal(workersFor(frames(8), 2), 2)
+  assert.ok(workersFor(frames(64), 10) >= 4)
+  assert.equal(workersFor(frames(140), 16), 2)
 })
 
-type Processor = {
-  dsp: WebAssembly.Exports
-  port: { onmessage: (event: { data: unknown }) => void }
-  process: (inputs: Float32Array[][], outputs: Float32Array[][]) => boolean
-}
-// The audio thread of a new context, whose pool of synthesizers is empty.
-function audioThread() {
-  const script = readFileSync(new URL("../public/synthesis.js", import.meta.url)).toString()
-  let Instrument!: new (options: object) => Processor
-  new Function("AudioWorkletProcessor", "registerProcessor", "sampleRate", "currentFrame", script)(
-    class {
-      port = { close() {} }
-    },
-    (name: string, processor: typeof Instrument) => {
-      if (name === "composer-instrument") Instrument = processor
-    },
-    48000,
-    0,
-  )
-  return (sound: SynthSound) => {
-    const { range, hits } = entry(sound)
-    const midi = range ? range[0] + 12 : (hits?.[0] ?? 38)
-    const note = { frame: 5, id: synthSounds.indexOf(sound), midi, velocity: 0.9, duration: 0.05, offset: 0 }
-    const event = { ...note, glide: 0, seed: 7, attack: 0.5, release: 0.5, touch: 0.5, motion: 0.5 }
-    return new Instrument({ processorOptions: { module, events: [event], period: 0, step: 0.5 } })
-  }
-}
-
 test("un sintetizzatore riusato da un’altra traccia suona come uno nuovo, uno che si è fermato non torna", () => {
-  let instances = 0
-  const { Instance } = WebAssembly
-  WebAssembly.Instance = class extends Instance {
-    constructor(module: WebAssembly.Module) {
-      super(module)
-      instances++
-    }
-  }
-  function render(play: ReturnType<typeof audioThread>, sound: SynthSound) {
-    const node = play(sound)
-    const outputs = [[new Float32Array(6000), new Float32Array(6000)]]
-    node.process([], outputs)
+  // Nothing but the player: a strip that does not touch the sound.
+  const open = { gain: 1, cutoff: 20000, ratio: 1 }
+  const mix = pack(
+    { sum: 1, loudness: 1, volume: 1 },
+    [0, 1].map((slot) => [slot, open] as const),
+  )
+  function render({ tell, play, scope }: ReturnType<typeof audioThread>, sound: SynthSound, slot: number) {
+    const { range, hits } = entry(sound)
+    const pitch = range ? range[0] + 12 : (hits?.[0] ?? 38)
+    const channel = { ...everyone.tracks.lead, instrument: sound }
+    const start = scope.currentFrame
+    const event = synthEvent(channel, { at: 0, length: 0.1, pitch, velocity: 0.9 }, start + 5, 0.05, 0, 0)
+    tell(["mix", mix, 1], part(slot, [event], { frame: start, period: 0, beat: 24000, mode: modes.replace }))
+    const heard = play(6000)
     // The note is still ringing when the track closes.
-    node.port.onmessage({ data: null })
-    assert.equal(node.process([], outputs), false)
-    return Buffer.concat(outputs[0].map((channel) => Buffer.from(channel.buffer)))
+    tell(["stop", slot, scope.currentFrame])
+    return Buffer.concat(heard.map((channel) => Buffer.from(channel.buffer)))
   }
-  try {
-    const shared = audioThread()
-    const reused = synthSounds.map((sound) => render(shared, sound))
-    assert.equal(instances, 1)
-    for (const [i, sound] of synthSounds.entries())
-      assert.ok(render(audioThread(), sound).equals(reused[i]), sound)
-
-    instances = 0
-    const thread = audioThread()
-    const failing = thread("sync")
-    failing.dsp = {
-      ...failing.dsp,
-      process() {
-        throw new WebAssembly.RuntimeError("unreachable")
-      },
-    }
-    assert.throws(() => failing.process([], [[new Float32Array(128), new Float32Array(128)]]), /unreachable/)
-    failing.port.onmessage({ data: null })
-    assert.ok(render(thread, "piano").equals(reused[synthSounds.indexOf("piano")]))
-    assert.equal(instances, 2)
-  } finally {
-    WebAssembly.Instance = Instance
+  const shared = audioThread(undefined, 48000, 1)
+  for (const [i, sound] of synthSounds.entries()) {
+    const reused = render(shared, sound, i % 2)
+    // Until the strip is at rest as well.
+    shared.play(48000)
+    assert.ok(render(audioThread(undefined, 48000, 1), sound, 0).equals(reused), sound)
   }
+  // A desk that fails says so at once, whatever it was doing, and is over.
+  const { processor, tell, play } = audioThread()
+  tell(["part", 0, 0, 0, 0, 0, new Float64Array(14), 2 ** 30] as never)
+  assert.throws(() => play(128))
+  processor.dsp = {
+    ...processor.dsp,
+    desk_render() {
+      throw new WebAssembly.RuntimeError("unreachable")
+    },
+  }
+  assert.throws(() => play(128))
 })
 
 test("tracce aggiunte, tolte e progetti cambiati mentre suona non lasciano nulla nel grafo", async () => {
-  Object.assign(globalThis, {
-    window: globalThis,
-    AudioContext: FakeContext,
-    AudioWorkletNode: class extends FakeNode {},
-    AudioBuffer: class {
-      samples: Float32Array
-      constructor({ length }: { length: number }) {
-        this.samples = new Float32Array(length)
-      }
-      getChannelData() {
-        return this.samples
-      }
-    },
-    fetch: async () => new Response(wasm),
-  })
-  const { Engine } = await import("../src/audio/engine.ts")
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
-  const contextOf = (engine: Engine) => engine.context as unknown as FakeContext
-  const census = (engine: Engine) => {
-    const kinds: Record<string, number> = {}
-    for (const { kind } of contextOf(engine).alive) kinds[kind] = (kinds[kind] ?? 0) + 1
-    return kinds
+  // One bar, so that it comes round soon.
+  const short = { ...crowd(8), progression: ["C"], bpm: 180, style: "House" } as Song
+  const small = setTrack(short, "vocal", { enabled: false })
+  const large = crowd(16, small)
+  const lap = Math.round((4 * 60 * 48000) / 180)
+  const contextOf = (engine: InstanceType<typeof Engine>) => engine.context as unknown as FakeContext
+  // What is played once rooms and compressors have forgotten the past, by
+  // somebody who has just arrived and by somebody who has been through all the
+  // changes.
+  function steady(engine: InstanceType<typeof Engine>) {
+    const ctx = contextOf(engine)
+    const laps = Math.ceil(engine.position / 4) + 5
+    ctx.play(engine.beatTime(4 * laps) - ctx.currentTime)
+    return ctx.play(lap / 48000)
   }
   async function fresh(song: Song) {
     const engine = new Engine({ song })
     await engine.play()
-    const result = census(engine)
+    const sound = steady(engine)
     engine.dispose()
-    return result
+    return sound
   }
-  const small = setTrack(everyone, "vocal", { enabled: false })
-  const large = crowd(24, small)
-  const engine = new Engine({ song: small })
+  const alike = (a: Float32Array[], b: Float32Array[], name: string) =>
+    assert.ok(power(a) > 1 && residual(a, b) < -90, `${name}: ${residual(a, b).toFixed(1)} dB`)
   const errors: string[] = []
+  const engine = new Engine({ song: small })
   engine.onError = (message) => errors.push(message)
   await engine.play()
-
+  const alone = await fresh(small)
   engine.setProject({ song: large })
-  await settle()
-  assert.deepEqual(census(engine), await fresh(large))
-  const fewer = removeTrack(removeTrack(large, "drums2"), "lead2")
-  engine.setProject({ song: fewer })
-  await settle()
-  assert.deepEqual(census(engine), await fresh(fewer))
+  alike(steady(engine), await fresh(large), "aggiunte")
   // Undo twice before the closed tracks have finished fading.
-  engine.setProject({ song: large })
   engine.setProject({ song: small })
   engine.setProject({ song: large })
-  await settle()
-  assert.deepEqual(census(engine), await fresh(large))
+  engine.setProject({ song: removeTrack(removeTrack(large, "drums2"), "lead2") })
+  contextOf(engine).play(0.01)
+  engine.setProject({ song: large })
   engine.setProject({ song: small })
-  await settle()
-  assert.deepEqual(census(engine), await fresh(small))
+  alike(steady(engine), alone, "tolte")
 
   // A preview belongs to its track, and closes with it.
   engine.setProject({ song: large })
-  engine.pause()
-  await settle()
+  engine.pause(true)
   await engine.audition("lead2")
   assert.equal(engine.auditioning, "lead2")
   engine.setProject({ song: small })
   assert.equal(engine.auditioning, undefined)
-  await settle()
   await engine.play()
-  assert.deepEqual(census(engine), await fresh(small))
+  alike(steady(engine), alone, "dopo un preascolto")
 
   // An edit that leaves the notes of a track as they are does not strike it again.
-  const sources = () => contextOf(engine).nodes.filter((node) => node instanceof AudioWorkletNode).length
-  const before = sources()
+  const { posted } = contextOf(engine).desk!
+  posted.length = 0
   engine.setProject({ song: setTrack(small, "bass", { volume: 0.3 }) })
-  assert.equal(sources(), before)
   engine.setProject({ song: setTrack(small, "bass", { octave: 1 }) })
-  assert.equal(sources(), before + 1)
+  const names = posted.map((commands) => commands.map(([name]) => name))
+  assert.deepEqual(names, [["mix"], ["mix", "part"]])
   assert.deepEqual(errors, [])
   engine.dispose()
 })

@@ -1,5 +1,6 @@
-//! Stereo instruments for the browser worklet and export renderer.
-//! No audio files, soundfonts or network imports are used by the kernel.
+//! The studio of the browser worklet and of the export renderer: instruments,
+//! mixing desk, rooms and finishing. No audio files, soundfonts or network
+//! imports are used by the kernel.
 mod amp;
 mod board;
 mod clock;
@@ -386,7 +387,11 @@ enum Driver {
 struct Voice {
     driver: Driver,
     midi: u32,
+    seed: u32,
+    // Samples left to play, and how many of them follow the release.
     remaining: u32,
+    tail: u32,
+    // Samples before the release, after the current chunk.
     duration: u32,
     // The rendered chunk and the position of the next sample to mix. The
     // envelope starts with its value just before the chunk.
@@ -399,20 +404,20 @@ struct Voice {
     gain: f32,
 }
 impl Voice {
-    fn new(n: Note, attack: f32) -> Self {
+    fn new(n: &Note, attack: f32) -> Self {
         use Sound::*;
         let (driver, rise, decay, gain) = match n.sound {
-            Grand | House | Tine | Electric | Pluck | Bell => mallet::Mallet::play(&n),
+            Grand | House | Tine | Electric | Pluck | Bell => mallet::Mallet::play(n),
             // The lanes added to the original kits have models of their own.
-            Acoustic | Machine if matches!(n.midi, 39 | 51 | 53 | 56) => kits::Kits::play(&n),
-            Acoustic | Machine | Tambourine | Shaker => kit::Kit::play(&n),
-            Flute => flute::Flute::play(&n),
-            s if s.within(Nylon, Timpani) => plucked::Plucked::play(&n),
-            s if s.within(Violin, Diva) => sustained::Sustained::play(&n),
-            s if s.within(Church, Wobble) => electronic::Electronic::play(&n),
-            s if s.within(Tr808, Industrial) => kits::Kits::play(&n),
-            s if s.within(Congas, Taiko) => hands::Hands::play(&n),
-            _ => synth::Synth::play(&n),
+            Acoustic | Machine if matches!(n.midi, 39 | 51 | 53 | 56) => kits::Kits::play(n),
+            Acoustic | Machine | Tambourine | Shaker => kit::Kit::play(n),
+            Flute => flute::Flute::play(n),
+            s if s.within(Nylon, Timpani) => plucked::Plucked::play(n),
+            s if s.within(Violin, Diva) => sustained::Sustained::play(n),
+            s if s.within(Church, Wobble) => electronic::Electronic::play(n),
+            s if s.within(Tr808, Industrial) => kits::Kits::play(n),
+            s if s.within(Congas, Taiko) => hands::Hands::play(n),
+            _ => synth::Synth::play(n),
         };
         let duration = (n.gate * n.rate).round() as u32;
         // The middle position is the instrument's own attack. Beyond it,
@@ -423,18 +428,21 @@ impl Voice {
             rise * 2.0_f32.powf(3.0 * (attack - 0.5))
                 + ((attack - 0.5).max(0.0) * 2.0).powi(3) * 0.46
         };
-        let tail = decay * n.length;
+        let ring = decay * n.length;
+        let tail = (ring * n.rate).ceil() as u32;
         Self {
             driver,
             midi: n.midi,
+            seed: n.seed,
             duration,
-            remaining: duration + (tail * n.rate).ceil() as u32,
+            remaining: duration + tail,
+            tail,
             left: [0.; CHUNK],
             right: [0.; CHUNK],
             envelope: [0.; CHUNK + 1],
             cursor: CHUNK,
             attack_pole: pole(rise.max(0.00005), n.rate),
-            release: powers(pole(tail * 0.154, n.rate)),
+            release: powers(pole(ring * 0.154, n.rate)),
             gain,
         }
     }
@@ -462,13 +470,24 @@ impl Voice {
         }
     }
 
-    // Closing the hi-hat cuts an open one short, even inside a chunk. So does
-    // the hand that stops a triangle or a surdo.
-    fn choke(&mut self, rate: f32) {
-        self.duration = 0;
-        self.release = powers(pole(0.004, rate));
-        self.remaining = self.remaining.min((0.031 * rate) as u32);
+    // Samples before the release, zero once the key is up.
+    fn held(&self) -> u32 {
+        self.remaining.saturating_sub(self.tail)
+    }
+
+    // The key goes up after so many samples from now, even inside a chunk.
+    fn hold(&mut self, samples: u32) {
+        self.duration = samples;
+        self.remaining = samples + self.tail;
         self.shape();
+    }
+
+    // Closing the hi-hat cuts an open one short. So does the hand that stops a
+    // triangle or a surdo.
+    fn choke(&mut self, rate: f32) {
+        self.release = powers(pole(0.004, rate));
+        self.tail = self.remaining.min((0.031 * rate) as u32);
+        self.hold(0);
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -507,6 +526,11 @@ impl Voice {
     }
 }
 
+// Silence, in seconds, after which nothing is left of the last note: neither
+// in the soundboard nor in the amplifier.
+const REST: f32 = 0.35;
+
+// A synthesizer, with everything that the notes of a track share.
 struct Engine {
     board: board::Board,
     amp: amp::Amp,
@@ -514,21 +538,41 @@ struct Engine {
     gesture: Gesture,
     rate: f32,
     voices: Vec<Voice>,
+    // Samples of silence so far, and how many of them are a rest.
+    still: usize,
+    rest: usize,
     output: [f32; BLOCK * 2],
 }
 impl Engine {
     fn new(rate: f32) -> Self {
+        Self::over(Vec::with_capacity(POLYPHONY), rate)
+    }
+    fn over(voices: Vec<Voice>, rate: f32) -> Self {
+        let rest = (REST * rate) as usize;
         Self {
             rate,
             board: board::Board::new(rate),
             amp: amp::Amp::new(rate),
             rotary: electronic::Rotary::new(rate),
-            voices: Vec::with_capacity(POLYPHONY),
+            voices,
             gesture: Gesture::default(),
+            still: rest,
+            rest,
             output: [0.0; BLOCK * 2],
         }
     }
+    // As good as new, with the same memory for the voices.
+    fn reset(&mut self, rate: f32) {
+        let mut voices = std::mem::take(&mut self.voices);
+        voices.clear();
+        *self = Self::over(voices, rate);
+    }
     fn add(&mut self, n: Note, attack: f32) {
+        let voice = Voice::new(&n, attack);
+        self.join(&n, voice);
+    }
+    // The voice of a note, starting with the next sample.
+    fn join(&mut self, n: &Note, voice: Voice) {
         if let Some(open) = n.sound.damps(n.midi) {
             for held in &mut self.voices {
                 if held.midi == open {
@@ -537,9 +581,9 @@ impl Engine {
             }
         }
         self.board.select(n.sound, n.length);
-        self.amp.select(&n);
-        self.rotary.select(&n);
-        let voice = Voice::new(n, attack);
+        self.amp.select(n);
+        self.rotary.select(n);
+        self.still = 0;
         if self.voices.len() == POLYPHONY {
             let victim = self
                 .voices
@@ -553,20 +597,47 @@ impl Engine {
             self.voices.push(voice);
         }
     }
-    fn render(&mut self, n: usize) {
-        self.output[..n * 2].fill(0.0);
-        let (l, r) = self.output[..n * 2].split_at_mut(n);
-        for voice in &mut self.voices {
-            voice.process(l, r);
+    // Whether the last note has died away.
+    fn rests(&self) -> bool {
+        self.voices.is_empty() && self.still >= self.rest
+    }
+    // Writes the next samples over two silent buses.
+    fn mix(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let mut done = 0;
+        while done < left.len() && !self.rests() {
+            // The rest begins at the same sample however the stream is split,
+            // because the rotary speaker stops turning there.
+            let ringing = self.voices.iter().map(|v| v.remaining as usize).max();
+            let rest = self.rest.saturating_sub(self.still);
+            let size = rest.max(ringing.unwrap_or(0)).min(left.len() - done);
+            let (l, r) = (&mut left[done..done + size], &mut right[done..done + size]);
+            for voice in &mut self.voices {
+                voice.process(l, r);
+            }
+            self.board.render(l, r);
+            self.amp.render(l, r);
+            self.rotary.render(l, r);
+            self.voices.retain(|v| v.remaining > 0);
+            let quiet = |(l, r): &(&f32, &f32)| l.abs().max(r.abs()) < 1e-9;
+            let still = l.iter().zip(&*r).rev().take_while(quiet).count();
+            self.still = if still == size {
+                self.still + size
+            } else {
+                still
+            };
+            done += size;
         }
-        self.board.render(l, r);
-        self.amp.render(l, r);
-        self.rotary.render(l, r);
-        self.voices.retain(|v| v.remaining > 0);
+    }
+    fn render(&mut self, n: usize) {
+        let mut output = self.output;
+        output[..n * 2].fill(0.0);
+        let (l, r) = output[..n * 2].split_at_mut(n);
+        self.mix(l, r);
+        self.output = output;
     }
 }
 
-// One WASM instance per track. Only init reserves heap storage.
+// The exports below drive a single synthesizer, for tests and dry renders.
 thread_local! {
     static ENGINE:RefCell<Engine>=RefCell::new(Engine::new(44100.0));
 }
@@ -575,12 +646,7 @@ thread_local! {
 pub extern "C" fn init(rate: f32) -> *const f32 {
     ENGINE.with(|state| {
         let mut engine = state.borrow_mut();
-        engine.rate = rate;
-        engine.board = board::Board::new(rate);
-        engine.amp = amp::Amp::new(rate);
-        engine.rotary = electronic::Rotary::new(rate);
-        engine.voices.clear();
-        engine.gesture = Gesture::default();
+        engine.reset(rate);
         engine.output.as_ptr()
     })
 }
@@ -588,6 +654,44 @@ pub extern "C" fn init(rate: f32) -> *const f32 {
 #[no_mangle]
 pub extern "C" fn expression(pitch: f32, pressure: f32) {
     ENGINE.with(|state| state.borrow_mut().gesture.push(pitch, pressure));
+}
+
+// A note as a score writes it. Times are in seconds, the controls go from zero
+// to one with the character of the instrument in the middle.
+#[derive(Clone, Copy)]
+struct Stroke {
+    sound: Sound,
+    midi: u32,
+    velocity: f32,
+    duration: f32,
+    // How long ago it started, for one resumed in the middle.
+    offset: f32,
+    glide: f32,
+    seed: u32,
+    attack: f32,
+    release: f32,
+    touch: f32,
+    motion: f32,
+}
+impl Stroke {
+    fn note(&self, mut gesture: Gesture, rate: f32) -> Note {
+        gesture.start(self.offset, self.duration, rate);
+        Note {
+            gesture,
+            sound: self.sound,
+            midi: self.midi,
+            hz: 440.0 * ((self.midi as f32 - 69.0) / 12.0).exp2(),
+            v: self.velocity.clamp(0.0, 1.0),
+            rate,
+            gate: self.duration.max(0.002),
+            elapsed: self.offset.max(0.0),
+            glide: self.glide,
+            seed: self.seed | 1,
+            touch: self.touch,
+            motion: self.motion,
+            length: 2.0_f32.powf((self.release - 0.5) * 2.8),
+        }
+    }
 }
 
 #[no_mangle]
@@ -601,33 +705,30 @@ pub extern "C" fn note(
     glide: f32,
     seed: u32,
     attack: f32,
-    length: f32,
+    release: f32,
     touch: f32,
     motion: f32,
 ) {
     let Some(&sound) = SOUNDS.get(id as usize) else {
         return;
     };
+    let stroke = Stroke {
+        sound,
+        midi,
+        velocity,
+        duration,
+        offset,
+        glide,
+        seed,
+        attack,
+        release,
+        touch,
+        motion,
+    };
     ENGINE.with(|state| {
         let mut engine = state.borrow_mut();
-        let hz = 440.0 * ((midi as f32 - 69.0) / 12.0).exp2();
-        let mut gesture = std::mem::take(&mut engine.gesture);
-        gesture.start(offset, duration, engine.rate);
-        let n = Note {
-            gesture,
-            sound,
-            midi,
-            hz,
-            v: velocity.clamp(0.0, 1.0),
-            rate: engine.rate,
-            gate: duration.max(0.002),
-            elapsed: offset.max(0.0),
-            glide,
-            seed: seed | 1,
-            touch,
-            motion,
-            length: 2.0_f32.powf((length - 0.5) * 2.8),
-        };
+        let gesture = std::mem::take(&mut engine.gesture);
+        let n = stroke.note(gesture, engine.rate);
         engine.add(n, attack)
     })
 }

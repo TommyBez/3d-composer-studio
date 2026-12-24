@@ -1,11 +1,11 @@
-import { loopBeats, secondsPerBeat, type Instrument, type Song, type Take } from "../music/session.ts"
-import { mod } from "../music/theory.ts"
+import type { Instrument, Song, Take } from "../music/session.ts"
+import { bufferOf, channelsOf, encodeWav } from "./encoding.ts"
 import { finish, keyRate, presenceKey } from "./polish.ts"
 import type { Part } from "./tuning.ts"
 import type { VocalJob } from "./vocal.worker.ts"
 
-// The voice, and where the backing leaves room for it.
-export type Voice = { audio: AudioBuffer; key: AudioBuffer }
+// The voice, where the backing leaves room for it, and its level in the mix.
+export type Voice = { audio: AudioBuffer; key: AudioBuffer; level: number }
 const cache = new WeakMap<Take, Map<string, Promise<Voice>>>()
 
 // Everything in the song that changes the rendered voice. The recording as it
@@ -15,16 +15,19 @@ export function voiceKey(song: Song) {
   return [sound, song.bpm, ...(sound === "original" ? [] : song.progression)].join(" ")
 }
 
-export function prepareVocal(take: Take, song: Song) {
+export function prepareVocal(take: Take, song: Song, rate = take.sampleRate): Promise<Voice> {
   let voices = cache.get(take)
   if (!voices) {
     voices = new Map()
     cache.set(take, voices)
   }
-  const key = voiceKey(song)
+  const key = voiceKey(song) + " " + rate
   const previous = voices.get(key)
   if (previous) return previous
-  const voice = renderTake(take, song)
+  const voice =
+    rate === take.sampleRate
+      ? renderTake(take, song)
+      : prepareVocal(take, song).then((voice) => resample(voice, rate))
   // A take of thirty-two bars weighs fifty megabytes in each version.
   const kept = take.beats > 32 ? 2 : 4
   if (voices.size >= kept) voices.delete(voices.keys().next().value!)
@@ -139,13 +142,16 @@ async function renderTake(take: Take, song: Song): Promise<Voice> {
     if (!finish(channels, sampleRate)) throw new Error(failure)
   }
   if (!channels.every((data) => data.every(Number.isFinite))) throw new Error(failure)
-  const audio = new AudioBuffer({ numberOfChannels: channels.length, length, sampleRate })
-  for (const [c, data] of channels.entries()) audio.copyToChannel(data, c)
-  const room = presenceKey(channels, sampleRate)
-  const key = new AudioBuffer({ length: room.length, sampleRate: keyRate })
-  key.copyToChannel(room, 0)
-  return { audio, key }
+  return {
+    audio: bufferOf(channels, sampleRate),
+    key: bufferOf([Float32Array.from(presenceKey(channels, sampleRate))], keyRate),
+    level: loudness[sound] ?? 0.86,
+  }
 }
+
+// The finished sounds share one loudness and sit in front of the backing. An
+// original take keeps whatever level it was recorded at.
+const loudness: Partial<Record<Instrument, number>> = { original: 0.68, bright: 0.74 }
 
 async function mixdown(layers: Layer[], voices: Float32Array[], length: number, sampleRate: number) {
   const offline = new OfflineAudioContext(2, length, sampleRate)
@@ -173,34 +179,44 @@ async function mixdown(layers: Layer[], voices: Float32Array[], length: number, 
   return [0, 1].map((c) => rendered.getChannelData(c).slice())
 }
 
-// The finished sounds share one loudness and sit in front of the backing. An
-// original take keeps whatever level it was recorded at.
-const loudness: Partial<Record<Instrument, number>> = { original: 0.68, bright: 0.74 }
-export const vocalLevel = (song: Song) => loudness[song.tracks.vocal.instrument] ?? 0.86
-
-export function loopVoice(ctx: BaseAudioContext, voice: AudioBuffer, song: Song, from: number, at: number) {
-  const size = loopBeats(song)
-  const seconds = size * secondsPerBeat(song)
-  const frames = Math.round(seconds * voice.sampleRate)
-  // Adapt differing take and loop lengths without touching the actual take.
-  const buffer = ctx.createBuffer(voice.numberOfChannels, frames, voice.sampleRate)
-  const ramp = Math.round(0.004 * voice.sampleRate)
-  for (let c = 0; c < voice.numberOfChannels; c++) {
-    const source = voice.getChannelData(c)
-    const target = buffer.getChannelData(c)
-    for (let start = 0; start < frames; start += source.length) {
-      const count = Math.min(source.length, frames - start)
-      target.set(source.subarray(0, count), start)
-      for (let j = 0; j < Math.min(ramp, count / 2); j++) {
-        target[start + j] *= j / ramp
-        target[start + count - j - 1] *= j / ramp
-      }
+// The decoder of the browser converts the rate with care and away from the page,
+// while its players would only draw lines between the samples.
+async function resample(voice: Voice, rate: number): Promise<Voice> {
+  const decoder = new OfflineAudioContext(1, 1, rate)
+  const file = encodeWav(channelsOf(voice.audio), voice.audio.sampleRate, 32)
+  return { ...voice, audio: await decoder.decodeAudioData(file) }
+}
+// One lap of the voice and of its key as they enter the desk: always as long as
+// the loop, in stereo and at the level of the voice. Takes of another length
+// are cut, or start again until the loop is over.
+export type VoiceLap = { audio: AudioBuffer; key: AudioBuffer }
+const laps = new WeakMap<Voice, VoiceLap>()
+export function loopVoice(voice: Voice, lap: number) {
+  const known = laps.get(voice)
+  if (known?.audio.length === lap) return known
+  const { sampleRate: rate, length } = voice.audio
+  const ramp = Math.round(0.004 * rate)
+  function tile(sample: (frame: number) => number) {
+    const target = new Float32Array(lap)
+    for (let start = 0; start < lap; start += length) {
+      const count = Math.min(length, lap - start)
+      for (let i = 0; i < count; i++)
+        target[start + i] = sample(i) * Math.min(1, i / ramp, (count - 1 - i) / ramp)
     }
+    return target
   }
-  const clip = ctx.createBufferSource()
-  clip.buffer = buffer
-  clip.loop = true
-  clip.playbackRate.value = buffer.duration / seconds
-  clip.start(at, (mod(from, size) / size) * buffer.duration)
-  return clip
+  const channels = channelsOf(voice.audio)
+  // One microphone feeds both sides with half of its power each.
+  const level = voice.level * (channels.length === 1 ? Math.SQRT1_2 : 1)
+  const [room] = channelsOf(voice.key)
+  const last = room.length - 1
+  const sides = [channels[0], channels.at(-1)!].map((samples) => tile((i) => samples[i] * level))
+  const follow = tile((i) => {
+    const at = Math.min(last, (i * keyRate) / rate)
+    const before = Math.floor(at)
+    return room[before] + (at - before) * (room[Math.min(last, before + 1)] - room[before])
+  })
+  const made = { audio: bufferOf(sides, rate), key: bufferOf([follow], rate) }
+  laps.set(voice, made)
+  return made
 }

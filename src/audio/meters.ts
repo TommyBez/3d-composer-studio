@@ -3,7 +3,7 @@ import type { TrackId } from "../music/session.ts"
 // What the desk measures while a view is watching. The object never changes:
 // read it in a frame loop, not in a render.
 export type Meters = {
-  // Peak after the fader and compression in dB of every track that sounds.
+  // Peak after the fader and compression, both in dB, of every track that sounds.
   tracks: Map<TrackId, { peak: number; reduction: number }>
   // Peaks of the output since the last update, as amplitudes.
   left: number

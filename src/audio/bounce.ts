@@ -1,316 +1,352 @@
-import type { Delivery, Rendered } from "./delivery.ts"
-import {
-  audible,
-  loopBeats,
-  roleOf,
-  secondsPerBeat,
-  trackIds,
-  type Project,
-  type Song,
-  type Take,
-  type TrackId,
-} from "../music/session.ts"
+import { audible, trackIds, type Project, type Song, type TrackId } from "../music/session.ts"
 import { score } from "../music/score.ts"
-import {
-  createCompressor,
-  createEcho,
-  createPump,
-  createRoom,
-  createStrip,
-  duckDepth,
-  kickShare,
-  makeRoom,
-  sendLevels,
-  reverbSeconds,
-  voiceDepth,
-} from "./mixer.ts"
-import { compileSynth, hasKick, lapEvents } from "./instruments.ts"
-import type { KernelJob } from "./kernel.worker.ts"
-import { places } from "./timbres.ts"
-import { loopVoice, prepareVocal, vocalLevel } from "./vocal.ts"
+import { clamp } from "../music/theory.ts"
+import { loopDelivery, targets, type Delivery, type Rendered } from "./delivery.ts"
+import { clockOf, finishingOf, modes, pack, part, stripOf, type Command } from "./desk.ts"
+import { bufferOf, channelsOf } from "./encoding.ts"
+import { compileSynth, kicksOf, lapEvents, type SynthEvent } from "./instruments.ts"
+import type { Finishing, Jobs, Pcm, Reply, Request, Span, Strip } from "./kernel.worker.ts"
+import { loopVoice, prepareVocal } from "./vocal.ts"
 
-const rate = 44100
-type Pcm = Float32Array<ArrayBuffer>[]
-type Levels = ReturnType<typeof sendLevels>
-type Inputs = Partial<Record<keyof Levels, AudioNode>>
-type Strip = { audio: AudioBuffer; levels: Levels }
+// Files are rendered by the desk of the speakers, faster than real time, in a
+// few workers that live as long as the page. Whatever has not changed since the
+// last export is not rendered again.
+export type Options = {
+  signal?: AbortSignal
+  // From 0 to 1.
+  progress?: (fraction: number) => void
+}
+// In the background, most of the time of the processors is left to the others.
+type Pace = Options & { gentle?: boolean }
 
-// Everything before the bus compressor is linear, so tracks and effects can
-// render on separate cores and only their sum goes through the dynamics.
-function runKernel(job: Omit<KernelJob, "script" | "rate">) {
-  return new Promise<Pcm[]>((resolve, reject) => {
-    const worker = new Worker(new URL("./kernel.worker.ts", import.meta.url), {
-      type: "module",
-      name: "Bounce",
-    })
-    worker.onmessage = (event: MessageEvent<Pcm[]>) => {
-      worker.terminate()
-      resolve(event.data)
+// Bytes for the strips that wait for the next export, and for the sums of the
+// present one.
+const shelves = 384e6
+const workspace = 1e9
+
+// Every worker takes a core, and sums of its own: ten channels of buses, and
+// the strip in the making. A very long song leaves room for fewer.
+const cores = clamp(navigator.hardwareConcurrency || 4, 1, 8)
+export const workersFor = (frames: number, cores: number) =>
+  clamp(Math.floor(workspace / (frames * 4 * 14)), 1, cores)
+
+type Call = {
+  resolve: (result: never) => void
+  reject: (reason: unknown) => void
+  progress?: Options["progress"]
+}
+
+class Kernel {
+  // Names of the strips that need not be rendered again.
+  kept: string[] = []
+  private calls = new Map<number, Call>()
+  private last = 0
+  private worker = new Worker(new URL("./kernel.worker.ts", import.meta.url), {
+    type: "module",
+    name: "Bounce",
+  })
+
+  constructor(module: WebAssembly.Module) {
+    this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+      const call = this.calls.get(data.id)
+      if ("progress" in data) return call?.progress?.(data.progress)
+      this.kept = data.kept
+      this.calls.delete(data.id)
+      call?.progress?.(1)
+      call?.resolve(data.result as never)
     }
-    worker.onerror = () => {
-      worker.terminate()
-      reject(new Error("The synthesizer stopped. Try exporting again."))
+    // What stops one is likely to stop the others: the next export starts anew,
+    // whatever a worker that has already been dismissed still has to say.
+    this.worker.onerror = () => {
+      if (kernels.includes(this)) for (const kernel of kernels.splice(0)) kernel.close()
     }
     const script = new URL("/synthesis.js", location.href).href
-    worker.postMessage(
-      { ...job, script, rate } satisfies KernelJob,
-      job.input.map((channel) => channel.buffer),
-    )
+    this.post({ script, module, memory: shelves / cores })
+  }
+  private post(request: Request) {
+    this.worker.postMessage(request)
+  }
+  private close() {
+    this.worker.terminate()
+    const error = new Error("The synthesizer stopped. Try exporting again.")
+    for (const { reject } of this.calls.values()) reject(error)
+  }
+
+  // A worker does one thing after the other. What is no longer wanted stops
+  // within a few milliseconds.
+  run<Name extends keyof Jobs>(name: Name, job: Parameters<Jobs[Name]>[0], options: Pace = {}) {
+    const { signal, progress, gentle = false } = options
+    const id = ++this.last
+    const stop = () => {
+      this.post({ cancel: id })
+      this.calls.get(id)?.reject(signal!.reason)
+      this.calls.delete(id)
+    }
+    return new Promise<Awaited<ReturnType<Jobs[Name]>>>((resolve, reject) => {
+      signal?.throwIfAborted()
+      signal?.addEventListener("abort", stop)
+      this.calls.set(id, { resolve, reject, progress })
+      this.post({ id, name, job, gentle })
+    }).finally(() => signal?.removeEventListener("abort", stop))
+  }
+}
+const kernels: Kernel[] = []
+
+// A track, where it goes after its strip, and how heavy it is.
+type Strand = { id: TrackId; strip: Strip; sends: number[]; cost: number }
+
+// Hands the tracks out. Every worker takes those that it has kept, then the
+// heaviest that nobody has. Returns the workers.
+async function share(
+  strands: Strand[],
+  { lap, laps }: Span,
+  work: (kernel: Kernel, strand: Strand) => Promise<unknown>,
+) {
+  const module = await compileSynth()
+  const width = workersFor(lap * laps, cores)
+  while (kernels.length < Math.min(width, strands.length || 1)) kernels.push(new Kernel(module))
+  const team = kernels.slice(0, width)
+  const rest = strands.toSorted((a, b) => b.cost - a.cost)
+  const lanes = team.map(async (kernel) => {
+    for (;;) {
+      const own = rest.findIndex(({ strip }) => kernel.kept.includes(strip.key))
+      const free = rest.findIndex(({ strip }) => !team.some(({ kept }) => kept.includes(strip.key)))
+      const next = own < 0 ? free : own
+      if (next < 0) return
+      await work(kernel, rest.splice(next, 1)[0])
+    }
   })
+  await Promise.all(lanes)
+  return team
 }
 
-function toBuffer(channels: Pcm) {
-  const buffer = new AudioBuffer({
-    numberOfChannels: channels.length,
-    length: channels[0].length,
-    sampleRate: rate,
-  })
-  for (const [c, samples] of channels.entries()) buffer.copyToChannel(samples, c)
-  return buffer
+// Runs a render made of many pieces. The progress of each counts as much as it
+// costs. When one fails, or nobody waits any more, the others stop as well.
+async function together<T>(
+  { signal, progress, gentle }: Pace,
+  total: number,
+  work: (piece: (cost?: number) => Pace, sum: number) => Promise<T>,
+) {
+  const failed = new AbortController()
+  const stop = AbortSignal.any(signal ? [signal, failed.signal] : [failed.signal])
+  const sum = ++sums
+  let done = 0
+  const piece = (cost = 0) => {
+    let before = 0
+    const report = (fraction: number) => {
+      done += (fraction - before) * cost
+      before = fraction
+      if (!stop.aborted) progress?.(Math.min(1, done / total))
+    }
+    return { signal: stop, progress: report, gentle }
+  }
+  try {
+    return await work(piece, sum)
+  } catch (error) {
+    failed.abort(error)
+    // Nobody will ask for what has been added up until now.
+    for (const kernel of kernels) kernel.run("collect", { sum }).catch(() => {})
+    throw error
+  }
+}
+let sums = 0
+
+// A name for what a desk has to do: the same notes, sounds and settings always
+// have the same one.
+function digest(commands: Command[]) {
+  let a = 0x811c9dc5,
+    b = 0x2545f491,
+    text = ""
+  for (const value of commands.flat()) {
+    if (typeof value !== "object") {
+      text += value + " "
+      continue
+    }
+    for (const word of new Uint32Array(value.buffer)) {
+      a = Math.imul(a ^ word, 0x9e3779b1)
+      b = Math.imul(b ^ word, 0x85ebca6b)
+      a ^= a >>> 15
+      b ^= b >>> 13
+    }
+  }
+  return text + a + " " + b
+}
+// A recording is known by the object that holds it.
+const recordings = new WeakMap<object, number>()
+let recorded = 0
+function nameOf(recording: object) {
+  if (!recordings.has(recording)) recordings.set(recording, ++recorded)
+  return " " + recordings.get(recording)
 }
 
-function clip(ctx: BaseAudioContext, buffer: AudioBuffer, from = 0) {
-  const source = ctx.createBufferSource()
-  source.buffer = buffer
-  source.start(0, from / rate)
-  return source
-}
-
-function render(length: number, build: (ctx: OfflineAudioContext) => void, channels = 2) {
-  const ctx = new OfflineAudioContext(channels, length, rate)
-  build(ctx)
-  return ctx.startRendering()
-}
-
-// Every track in flight holds about three stereo copies of the song: from the
-// synthesizer, in its buffer and after the strip.
-export const batchSize = (frames: number, cores: number) =>
-  Math.max(1, Math.min(cores, Math.floor(8e8 / (frames * 2 * 4 * 3))))
-
-// Sum the finished tracks into one for each destination, to let go of them.
-async function fold(strips: Strip[], length: number) {
-  const names = ["dry", "echo", "studio", "room"] as const
-  const buses = await Promise.all(
-    names.map(async (name) => {
-      const used = strips.filter(({ levels }) => levels[name])
-      if (!used.length) return
-      const audio = await render(length, (ctx) => {
-        for (const { audio, levels } of used) {
-          const send = ctx.createGain()
-          send.gain.value = levels[name]
-          clip(ctx, audio).connect(send).connect(ctx.destination)
-        }
-      })
-      return { audio, levels: { dry: 0, echo: 0, studio: 0, room: 0, [name]: 1 } }
-    }),
-  )
-  return buses.filter((bus) => !!bus)
-}
-
-export const loopSize = (song: Song) => ({
-  frames: Math.round(loopBeats(song) * secondsPerBeat(song) * rate),
+export const loopSize = (song: Song, rate: number = loopDelivery.rate) => ({
+  frames: clockOf(song, rate).lap,
   rate,
 })
 
-async function bounce({ song, take }: Project) {
-  const step = secondsPerBeat(song)
-  const period = loopBeats(song) * step * rate
-  const { frames } = loopSize(song)
-  // Render the previous lap to include reverb, delay and release tails over the seam.
-  const total = frames * 2 + Math.ceil(rate * 0.1)
-  const module = await compileSynth()
-  const part = score(song)
+// Nothing rings longer than this, in seconds. After a song has played for so
+// long, one lap is like the next: play one more and the last, and copy.
+const longest = 20
+function spanOf(song: Song, { rate, repeats, ending }: Delivery): Span {
+  const { lap } = clockOf(song, rate)
+  const loop = ending === "loop"
+  const laps = loop ? 1 : Math.min(repeats, 2 + Math.ceil((longest * rate) / lap))
+  return { rate, lap, laps, copies: repeats - laps, loop }
+}
 
-  async function synthesize(id: TrackId) {
-    const events = lapEvents(song, id, part[id], 0, 0, rate)
-    if (!events.length) return []
-    const pcm = await runKernel({
-      processor: "composer-instrument",
-      options: { module, events, period, step },
-      input: [],
-      outputs: hasKick(id, part[id]) ? [2, 1] : [2],
-      length: total,
+// What has to be rendered of every track that is heard.
+async function arrange({ song, take }: Project, { rate, lap, laps, loop }: Span) {
+  const { beat } = clockOf(song, rate)
+  const notes = score(song)
+  const sung = take && audible(song, "vocal") ? await prepareVocal(take, song, rate) : undefined
+  const recording = sung && loopVoice(sung, lap)
+  // The same recording always arrives in the same object.
+  const known = recording ? nameOf(recording) : ""
+  const { pump, key } = finishingOf(song)
+  const tracks = trackIds(song)
+    .filter((id) => audible(song, id))
+    .map((id) => ({ id, strip: stripOf(song, id), events: lapEvents(song, id, notes[id], 0, 0, beat) }))
+  const kicks = tracks
+    .map(({ id, strip, events }) => ({ share: strip.share, events: kicksOf(id, events) }))
+    .filter(({ events }) => events.length)
+
+  // A song has an end, and so its laps are written one after the other.
+  function play(slot: number, events: SynthEvent[], mode: number) {
+    const all = Array.from({ length: laps }, (_, n) =>
+      events.map((event) => ({ ...event, frame: event.frame + n * lap })),
+    )
+    return part(slot, all.flat(), { frame: 0, period: loop ? lap : 0, beat, mode })
+  }
+  return tracks.flatMap(({ id, strip, events }): Strand[] => {
+    const voice = id === "vocal" && recording ? channelsOf(recording.audio) : undefined
+    if (!events.length && !voice) return []
+    // The fader and all that comes after it only scale the sound. Whoever moves
+    // them does not have to wait for the strip.
+    const { gain, large, small, echo, bus, ...settings } = strip
+    const pushed = pump * strip.kick ? kicks : []
+    const room = strip.voice && recording ? recording.key.getChannelData(0) : undefined
+    const mix = pack({ pump: pushed.length ? pump : 0, key: room ? key : 0 }, [
+      [0, { ...settings, gain: 1, share: 0 }],
+      ...pushed.map(({ share }, i) => [i + 1, { share }] as const),
+    ])
+    const commands: Command[] = [
+      ["open", 1 + pushed.length, rate],
+      ["mix", mix, 1],
+      ["transport", 0, lap, beat, 1],
+      voice ? ["voice", 0, 0, 1] : play(0, events, modes.replace),
+      ...pushed.map(({ events }, i) => play(i + 1, events, modes.gate)),
+    ]
+    const released = events.map(({ frame, duration }) => frame + duration * rate)
+    return [
+      {
+        id,
+        strip: {
+          key: digest(commands) + (voice || room ? known : ""),
+          commands,
+          voice,
+          room,
+          end: lap * (laps - 1) + Math.max(0, ...released),
+        },
+        sends: [1 - bus, bus, large, small, echo].map((send) => gain * send),
+        cost: laps * events.reduce((sum, { duration }) => sum + duration + 0.5, 1),
+      },
+    ]
+  })
+}
+
+// What happens to the sum of the tracks, but for these settings.
+function finishing(song: Song, { rate, lap }: Span, settings: object = {}): Finishing {
+  const all = { ...finishingOf(song), ...settings }
+  const commands: Command[] = [
+    ["open", 0, rate],
+    ["mix", pack(all, []), 1],
+    ["transport", 0, lap, clockOf(song, rate).beat, 1],
+  ]
+  // The delay may be silent between one repeat and the next.
+  return { commands, calm: 0.5 + all.echo + all.answer }
+}
+// Gain and limiter come later for a file that has a loudness to reach. A stem
+// has no finishing at all.
+const bare = { loudness: 1, volume: 1, ceiling: 0 }
+const dry = { ...bare, low: 0, mid: 0, high: 0, glue: 0, warmth: 0, width: 1 }
+
+// The weight of finishing a file, next to that of its voices.
+const weigh = ({ rate, lap, laps }: Span) => (6 * lap * laps) / rate
+
+// The latest files: sound and video of the same song share one.
+const files = new Map<string, Rendered>()
+
+async function mix(project: Project, delivery: Delivery, options: Pace) {
+  const { song } = project
+  const span = spanOf(song, delivery)
+  const strands = await arrange(project, span)
+  const goal = targets[delivery.target]
+  const target = "loudness" in goal ? goal : undefined
+  const last = finishing(song, span, target && bare)
+  const tracks = strands.map(({ strip, sends }) => [strip.key, sends])
+  const name = JSON.stringify([delivery, digest(last.commands), tracks])
+  let file = files.get(name)
+  if (!file) {
+    const total = strands.reduce((sum, { cost }) => sum + cost, weigh(span))
+    const { audio, report } = await together(options, total, async (piece, sum) => {
+      const team = await share(strands, span, (kernel, { strip, sends, cost }) =>
+        kernel.run("strip", { span, strip, sends, sum }, piece(cost)),
+      )
+      const sound = await Promise.all(team.map((kernel) => kernel.run("collect", { sum }, piece())))
+      const parts = sound.map(({ audio }) => audio)
+      return team[0].run("mix", { span, finishing: last, parts, target }, piece(weigh(span)))
     })
-    return pcm.map(toBuffer)
+    file = { audio: bufferOf(audio, span.rate), report }
   }
-  const singer = take && audible(song, "vocal") ? prepareVocal(take, song) : undefined
-  // The gate of every kick, needed by the tracks that follow it.
-  const kicks: Promise<{ gate: AudioBuffer; share: number }>[] = []
-  async function synthesizeKick(id: TrackId) {
-    const stems = synthesize(id)
-    const kick = stems.then(([, gate]) => ({ gate, share: kickShare(song, id) }))
-    // The strip of this track reports the failure, once.
-    kick.catch(() => {})
-    kicks.push(kick)
-    return stems
-  }
-  async function strip(id: TrackId): Promise<Strip | undefined> {
-    const stems = hasKick(id, part[id]) ? synthesizeKick(id) : synthesize(id)
-    const performance = await singer
-    const voice = id === "vocal" && performance
-    const [stem] = await stems
-    if (!stem && !voice) return
-    const follows = places[roleOf(id)].kick ? await Promise.all(kicks) : []
-    const audio = await render(total, (ctx) => {
-      const pump = createPump(ctx, duckDepth(song))
-      for (const { gate, share } of follows) {
-        const level = ctx.createGain()
-        level.gain.value = share
-        clip(ctx, gate).connect(level).connect(pump.input)
-      }
-      const key = ctx.createGain()
-      key.gain.value = voiceDepth(song)
-      if (performance) loopVoice(ctx, performance.key, song, 0, 0).connect(key)
-      const { input, output } = createStrip(ctx, id, song, pump.output, key)
-      if (voice) input.gain.value = vocalLevel(song)
-      const source = voice ? loopVoice(ctx, voice.audio, song, 0, 0) : clip(ctx, stem)
-      source.connect(input)
-      output.connect(ctx.destination)
-    })
-    return { audio, levels: sendLevels(song, id) }
-  }
-
-  // One track per core at a time, and fewer when the song is so long that they
-  // would not fit in memory. The kicks go first, everything else follows them.
-  const heard = trackIds(song).filter((id) => audible(song, id) && (part[id].length || id === "vocal"))
-  heard.sort((a, b) => Number(hasKick(b, part[b])) - Number(hasKick(a, part[a])))
-  const width = batchSize(total, navigator.hardwareConcurrency)
-  let channels: Strip[] = []
-  for (let i = 0; i < heard.length; i += width) {
-    const strips = await Promise.all(heard.slice(i, i + width).map(strip))
-    channels.push(...strips.filter((strip) => !!strip))
-    if (i + width < heard.length) channels = await fold(channels, total)
-  }
-
-  // The effects hear only as much of the previous lap as they can remember.
-  // Whole render quanta keep the block-based compressor on the same grid.
-  const before = (frame: number, seconds: number) =>
-    Math.max(0, Math.floor((frame - seconds * rate) / 128) * 128)
-  const start = before(frames, 2)
-  async function effect(memory: number, build: (ctx: OfflineAudioContext) => Inputs, ear?: number) {
-    const from = before(start, memory)
-    const mix = (ctx: OfflineAudioContext) => {
-      const inputs = Object.entries(build(ctx)) as [keyof Levels, AudioNode][]
-      for (const { audio, levels } of channels) {
-        const source = clip(ctx, audio, from)
-        for (const [name, input] of inputs) {
-          if (!levels[name]) continue
-          const send = ctx.createGain()
-          send.gain.value = levels[name]
-          source.connect(send).connect(input)
-        }
-      }
-    }
-    const audio = await render(total - from, mix, ear === undefined ? 2 : 1)
-    return { audio, ear, skip: start - from }
-  }
-  function reverb(studio: boolean, ear: number) {
-    const build = (ctx: OfflineAudioContext) => {
-      const { input, output } = createRoom(ctx, studio, ear)
-      output.connect(ctx.destination)
-      const ears = ctx.createChannelSplitter(2)
-      ears.connect(input, ear)
-      return studio ? { studio: ears } : { room: ears }
-    }
-    return effect(reverbSeconds + 0.2, build, ear)
-  }
-  const returns = await Promise.all([
-    reverb(false, 0),
-    reverb(false, 1),
-    reverb(true, 0),
-    reverb(true, 1),
-    // A fractional delay rounds differently from another starting frame.
-    effect(Infinity, (ctx) => ({
-      dry: ctx.destination,
-      echo: createEcho(ctx, song, ctx.destination).input,
-    })),
-  ])
-  const bus = await render(total - start, (ctx) => {
-    const master = ctx.createGain()
-    master.gain.value = song.volume
-    const compressor = createCompressor(ctx)
-    const sum = ctx.createGain()
-    sum.gain.value = makeRoom(song)
-    sum.connect(compressor).connect(master).connect(ctx.destination)
-    const ears = ctx.createChannelMerger(2)
-    ears.connect(sum)
-    for (const { audio, ear, skip } of returns) {
-      const source = clip(ctx, audio, skip)
-      if (ear === undefined) source.connect(sum)
-      else source.connect(ears, 0, ear)
-    }
-  })
-  const [limited] = await runKernel({
-    processor: "composer-master",
-    options: { module },
-    input: [bus.getChannelData(0).slice(), bus.getChannelData(1).slice()],
-    outputs: [2],
-    length: bus.length,
-  })
-  // Keep both look-ahead stages aligned to the sample.
-  const first = frames - start + Math.floor(rate * 0.006) * 2
-  return toBuffer(limited.map((channel) => channel.subarray(first, first + frames)))
+  // The one used last is the last to go.
+  files.delete(name)
+  files.set(name, file)
+  for (const name of [...files.keys()].slice(0, -2)) files.delete(name)
+  return file
 }
 
-// Songs are immutable: the same object always gives the same loop. Keep only
-// the latest, so WAV and video of one arrangement share a single render.
-let latest: { song: Song; take?: Take; audio: Promise<AudioBuffer> } | undefined
-export function renderLoop(project: Project) {
-  const { song, take } = project
-  if (latest?.song === song && latest.take === take) return latest.audio
-  const entry = { song, take, audio: bounce(project) }
-  latest = entry
-  entry.audio.catch(() => {
-    if (latest === entry) latest = undefined
-  })
-  return entry.audio
-}
+// Rendering ahead of the next export, which will probably be like the last one.
+let ahead = new AbortController()
+let usual = loopDelivery
+const pause = 1200
 
-// TEMPORARY: replaced by the new engine.
-export type RenderOptions = { signal?: AbortSignal; progress?: (fraction: number) => void }
-export async function renderMix(
-  project: Project,
-  delivery: Delivery,
-  options: RenderOptions = {},
-): Promise<Rendered> {
-  const loop = await renderLoop(project)
-  options.signal?.throwIfAborted()
-  options.progress?.(1)
-  const { repeats } = delivery
-  const audio = new AudioBuffer({
-    numberOfChannels: 2,
-    length: loop.length * repeats,
-    sampleRate: loop.sampleRate,
-  })
-  let sum = 0
-  let peak = 0
-  for (let c = 0; c < 2; c++) {
-    const samples = loop.getChannelData(c)
-    for (let i = 0; i < repeats; i++) audio.copyToChannel(samples, c, i * loop.length)
-    for (const x of samples) {
-      sum += x * x
-      peak = Math.max(peak, Math.abs(x))
-    }
-  }
-  const integrated = 10 * Math.log10(sum / loop.length || 1e-12) - 0.7
-  return {
-    audio,
-    report: {
-      integrated,
-      short: integrated + 0.6,
-      momentary: integrated + 1.9,
-      range: 3.2,
-      truePeak: 20 * Math.log10(peak || 1e-6),
-    },
-  }
-}
-export async function renderStems(project: Project, _: Delivery, options: RenderOptions = {}) {
-  const audio = await renderLoop(project)
-  options.signal?.throwIfAborted()
-  return trackIds(project.song)
-    .filter((id) => audible(project.song, id))
-    .map((id) => ({ id, audio }))
-}
 export function warm(project: Project) {
-  void renderLoop(project).catch(() => {})
+  ahead.abort()
+  const { signal } = (ahead = new AbortController())
+  // Wait for whoever is moving a fader. An error will show up in the export.
+  setTimeout(() => {
+    if (!signal.aborted) mix(project, usual, { signal, gentle: true }).catch(() => {})
+  }, pause)
+}
+
+export function renderMix(project: Project, delivery: Delivery, options: Options = {}): Promise<Rendered> {
+  ahead.abort()
+  usual = delivery
+  return mix(project, delivery, options)
+}
+
+export async function renderLoop(project: Project) {
+  ahead.abort()
+  return (await mix(project, loopDelivery, {})).audio
+}
+
+// Every track on its own, with its share of the rooms and of the delay. All
+// together they are the mix before the finishing.
+export async function renderStems(project: Project, delivery: Delivery, options: Options = {}) {
+  ahead.abort()
+  const { song } = project
+  const span = spanOf(song, delivery)
+  const strands = await arrange(project, span)
+  const stems = new Map<TrackId, Pcm>()
+  const total = strands.reduce((sum, { cost }) => sum + cost + weigh(span), 0)
+  await together(options, total, (piece) =>
+    share(strands, span, async (kernel, { id, strip, sends, cost }) => {
+      const job = { span, strip, sends, finishing: finishing(song, span, dry) }
+      const { audio } = await kernel.run("stem", job, piece(cost + weigh(span)))
+      stems.set(id, audio)
+    }),
+  )
+  // As long as the one that rings longest, to be put side by side.
+  const length = Math.max(0, ...[...stems.values()].map(([channel]) => channel.length))
+  return strands.map(({ id }) => ({ id, audio: bufferOf(stems.get(id)!, span.rate, length) }))
 }

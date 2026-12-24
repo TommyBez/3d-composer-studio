@@ -1,7 +1,9 @@
 //! Lead synthesizers, from a silver box to a theremin.
-use super::osc::{chopped, pulses, saws, synced, Diode, Stack, Steep};
-use super::{ease, fall, Key, Lanes};
-use crate::math::{saturate, sine, sines, Bank, Chunk, Filter, Lowpass, CHUNK};
+use super::osc::{chopped, synced, Diode, Stack, Steep, Voice, Voices};
+use super::{ease, fall, Key};
+use crate::math::{
+    crossings, folded, resume, saturate, sine, sines, Bank, Chunk, Edges, Filter, Lowpass, CHUNK,
+};
 use crate::simd::F4;
 
 // The highpass that keeps detuned lows from rumbling below the note.
@@ -18,7 +20,7 @@ fn lift(filter: &mut Bank, left: &mut Chunk, right: &mut Chunk) {
 // Seven saws, unevenly spread around the note as on the first digital synth
 // that had them, with a thin octave that gives the hand its air.
 pub struct Supersaw {
-    saws: Stack<2>,
+    saws: Voices<8>,
     trim: Bank,
     tone: Lowpass,
 }
@@ -38,15 +40,14 @@ impl Supersaw {
             (2.002, 0.16, 0.),
         ];
         Self {
-            saws: Stack::new(key, 1., &voices),
+            saws: Voices::new(key, 1., voices),
             trim: trim(key.hz * 0.8, key.rate),
             tone: Lowpass::new(Filter::new(1000., 0.7, key.rate)),
         }
     }
     pub fn render(&mut self, key: &mut Key, left: &mut Chunk, right: &mut Chunk) {
         key.tune(|k, t| k.slide(t, 0.034) + k.vibrato(t, 5.2, 0.14 * k.motion, 0.45));
-        self.saws
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saws.saws(&key.pitch, left, right);
         lift(&mut self.trim, left, right);
         let opening = 0.72 + 0.5 * fall(key.time(), 0.16);
         let cutoff = (2600. + 4.5 * key.hz) * key.open(3.4) * opening;
@@ -59,22 +60,21 @@ impl Supersaw {
 // opens further and closes sooner. A connected one slides, without a new
 // attack of the filter.
 pub struct Acid {
-    saw: Stack<1>,
+    saw: Voices<1>,
     ladder: Diode,
     accent: f32,
 }
 impl Acid {
     pub fn new(key: &mut Key) -> Self {
         Self {
-            saw: Stack::new(key, 0., &[(1., 2.6, 0.)]),
+            saw: Voices::new(key, 0., [(1., 2.6, 0.)]),
             ladder: Diode::new(),
             accent: ease((key.velocity - 0.68) * 3.6),
         }
     }
     pub fn render(&mut self, key: &mut Key, left: &mut Chunk, right: &mut Chunk) {
         key.tune(|k, t| k.slide(t, 0.052));
-        self.saw
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saw.saws(&key.pitch, left, right);
         let t = key.time();
         let decay = 0.26 - 0.13 * self.accent;
         let struck = if key.tied { 0.4 } else { 1. };
@@ -97,8 +97,7 @@ impl Acid {
 // The slave oscillators start high and fall towards the master: the tearing
 // vowel follows the envelope while the pitch stays on the note.
 pub struct Sync {
-    pair: Stack<1>,
-    ratio: Lanes,
+    pair: Voices<3>,
     tone: Lowpass,
 }
 impl Sync {
@@ -106,8 +105,7 @@ impl Sync {
         let apart = 1. + 0.0022 + 0.0024 * key.motion;
         let voices = [(1., 0.75, 0.), (apart, 0.34, -0.8), (1. / apart, 0.34, 0.8)];
         Self {
-            pair: Stack::new(key, 0.3, &voices),
-            ratio: Lanes::default(),
+            pair: Voices::new(key, 0.3, voices),
             tone: Lowpass::new(Filter::new(1000., 0.7, key.rate)),
         }
     }
@@ -115,15 +113,17 @@ impl Sync {
         key.tune(|k, t| k.slide(t, 0.04) + k.vibrato(t, 5.6, 0.32 * k.motion, 0.3));
         // A note above a quarter of a low sample rate has room for no ratio but 1.
         let highest = (0.24 * key.rate / key.hz).clamp(1., 7.5);
-        let ratio = self.ratio.follow(key, |t| {
+        let ratio = key.line(|t| {
             let sweep = (1.1 + 3.1 * key.energy) * fall(t, 0.34);
             let wave = 0.75 * key.motion * sine(t * 0.43 + 0.06) * ease(t * 3.);
-            let at = |shift: f32| (1.62 + shift + sweep + wave).clamp(1., highest);
-            F4::new([at(0.), at(0.09), at(-0.07), 1.])
+            1.62 + sweep + wave
         });
-        self.pair.render(&key.pitch, left, right, |i, _, p, dx| {
-            synced(p, dx, ratio[i])
-        });
+        self.pair
+            .render(&key.pitch, left, right, |i, edges, voice, line| {
+                let apart = [0., 0.09, -0.07][i];
+                let ratio = ratio.map(|x| (x + apart).clamp(1., highest));
+                synced(edges, voice, line, &ratio)
+            });
         let cutoff = (3400. + 3. * key.hz) * key.open(2.6);
         self.tone.tune(Filter::new(cutoff, 0.9, key.rate));
         self.tone.render(left, right);
@@ -133,8 +133,7 @@ impl Sync {
 // Saws chopped by a width that never rests, in three octaves, swooping up into
 // the note and falling away from it when the key is released.
 pub struct Hoover {
-    saws: Stack<2>,
-    widths: [Lanes; 2],
+    saws: Voices<8>,
     trim: Bank,
     tone: Lowpass,
 }
@@ -152,8 +151,7 @@ impl Hoover {
             (2. - wide, 0.26, -0.5),
         ];
         Self {
-            saws: Stack::new(key, 1., &voices),
-            widths: Default::default(),
+            saws: Voices::new(key, 1., voices),
             trim: trim((key.hz * 0.4).max(45.), key.rate),
             tone: Lowpass::new(Filter::new(1000., 0.7, key.rate)),
         }
@@ -169,17 +167,14 @@ impl Hoover {
             swoop - drop + k.slide(t, 0.06)
         });
         let depth = 0.09 + 0.23 * key.motion;
-        let [low, high] = &mut self.widths;
-        let width = [(low, 0.), (high, 0.37)].map(|(lanes, shift)| {
-            lanes.follow(key, |t| {
-                let lane = |i: f32| t * (5.3 + 0.41 * i) + shift + 0.27 * i;
-                let turn = F4::new([lane(0.), lane(1.), lane(2.), lane(3.)]);
-                F4::splat(0.56) + F4::splat(depth) * sines(turn)
-            })
-        });
-        self.saws.render(&key.pitch, left, right, |i, k, p, dx| {
-            chopped(p, dx, width[k][i])
-        });
+        let width = |i: usize| {
+            let (lane, shift) = ((i % 4) as f32, if i < 4 { 0. } else { 0.37 });
+            key.line(|t| 0.56 + depth * sine(t * (5.3 + 0.41 * lane) + shift + 0.27 * lane))
+        };
+        self.saws
+            .render(&key.pitch, left, right, |i, edges, voice, line| {
+                chopped(edges, voice, line, &width(i))
+            });
         lift(&mut self.trim, left, right);
         let cutoff = (2300. + 4. * key.hz) * key.open(3.);
         self.tone.tune(Filter::new(cutoff, 1.25, key.rate));
@@ -195,8 +190,7 @@ impl Hoover {
 // The two pulses, the stepped triangle and the noise of a console. Everything
 // but the pitch moves in frames of a sixtieth of a second and in sixteen steps.
 pub struct Chip {
-    channels: Stack<1>,
-    volume: Lanes,
+    channels: Voices<3>,
     hold: f32,
     beat: f32,
 }
@@ -209,8 +203,7 @@ impl Chip {
             (1., 0.5, 0.),
         ];
         Self {
-            channels: Stack::new(key, 0., &voices),
-            volume: Lanes::default(),
+            channels: Voices::new(key, 0., voices),
             hold: 0.,
             beat: 0.,
         }
@@ -225,7 +218,7 @@ impl Chip {
         });
         // The second channel runs up and down the octave, two frames a step.
         let octave = if frame as u32 % 4 < 2 { 2. } else { 1. };
-        self.channels.detune(0, F4::new([1., octave, 1., 1.]));
+        self.channels.detune(1, octave);
         // A square opens the note, then a thinner pulse takes over.
         let duty = if frame < 2. {
             0.5
@@ -234,35 +227,22 @@ impl Chip {
         } else {
             0.25
         };
-        let duty = F4::new([duty, 0.25, 0.5, 0.5]);
         let step = |t: f32, floor: f32, frames: f32| {
             let frame = (t * FRAMES).floor();
             (15. * (floor + (1. - floor) * fall(frame, frames))).round() / 15.
         };
-        let volume = self.volume.follow(key, |t| {
-            F4::new([
-                step(t, 0.42 + 0.3 * key.touch, 9.),
-                step(t, 0.2, 14.),
-                1.,
-                0.,
-            ])
-        });
-        // The triangle climbs in sixteen stairs. The difference from a smooth
-        // one is a small saw, drawn only while its edges can be band-limited.
-        let ramp = 32. * key.hz / key.rate;
-        let stairs = F4::splat(((0.25 - ramp) * 20.).clamp(0., 1.) / 16.);
-        let kind = F4::new([0., 0., 1., 0.]);
-        let (one, two, many) = (F4::splat(1.), F4::splat(2.), F4::splat(32.));
+        let volumes = [
+            key.line(|t| step(t, 0.42 + 0.3 * key.touch, 9.)),
+            key.line(|t| step(t, 0.2, 14.)),
+        ];
         self.channels
-            .render(&key.pitch, left, right, |i, _, p, dx| {
-                let pulse = pulses(p, dx, duty);
-                let slope = p - F4::splat(0.5);
-                let smooth = one - F4::splat(4.) * slope.abs();
-                let fine = p * many - (p * many).floor();
-                let side = (slope * F4::splat(-1e9)).max(F4::splat(-1.)).min(one);
-                let stair = saws(fine, (dx * many).min(F4::splat(0.25)));
-                let triangle = two * (smooth * F4::splat(0.5) - stairs * side * stair);
-                (pulse + (triangle - pulse) * kind) * volume[i]
+            .render(&key.pitch, left, right, |i, edges, voice, line| match i {
+                0 | 1 => {
+                    let width = [if i == 0 { duty } else { 0.25 }; CHUNK];
+                    let last = [&mut voice.phase, &mut voice.inner];
+                    edges.pulse(last, line, &width, &volumes[i], voice.levels)
+                }
+                _ => triangle(edges, voice, line),
             });
         // The noise channel holds each value for a few samples of its clock.
         let burst = if key.tied {
@@ -281,6 +261,37 @@ impl Chip {
                 *l += self.hold * burst;
                 *r += self.hold * burst;
             }
+        }
+    }
+}
+
+// The triangle of a console climbs and falls in sixteen stairs. At a pitch that
+// makes them too fast to be heard, only its two corners are left.
+fn triangle(edges: &mut Edges, voice: &mut Voice, line: &Chunk) {
+    let levels = voice.levels;
+    let speed = (line[CHUNK - 1] - line[0]) / (CHUNK - 1) as f32;
+    let shape = |p: F4| F4::splat(1.) - F4::splat(4.) * (p - F4::splat(0.5)).abs();
+    let before = resume(&mut voice.phase, line);
+    if speed < 0.45 / 32. {
+        let fine = line.map(|p| 32. * p);
+        edges.draw(levels, |i| {
+            let middle = F4::load(&fine[i..]).floor() + F4::splat(0.5);
+            shape(folded(middle * F4::splat(1. / 32.)))
+        });
+        crossings(32. * before, &fine, |i, since| {
+            let height = match fine[i] as u32 % 32 {
+                0 | 16 => 0.,
+                1..=15 => 0.125,
+                _ => -0.125,
+            };
+            edges.jump(i, since, levels.map(|x| height * x))
+        });
+    } else {
+        edges.draw(levels, |i| shape(folded(F4::load(&line[i..]))));
+        for (shift, slope) in [(0., 8. * speed), (0.5, -8. * speed)] {
+            crossings(before + shift, &line.map(|p| p + shift), |i, since| {
+                edges.turn(i, since, levels.map(|x| slope * x))
+            });
         }
     }
 }
@@ -334,7 +345,7 @@ impl Theremin {
 // The orchestra hit of a sampler, without its third: octaves and fifths stand
 // under any chord. A transposed sample shifts its colour and its length.
 pub struct Stab {
-    saws: Stack<2>,
+    saws: Voices<8>,
     tone: Steep,
     stretch: f32,
 }
@@ -352,15 +363,14 @@ impl Stab {
             (1.4983 + loose, 0.24, -0.3),
         ];
         Self {
-            saws: Stack::new(key, 1., &voices),
+            saws: Voices::new(key, 1., voices),
             tone: Steep::new(),
             stretch: (key.hz / 261.6).powf(-0.35),
         }
     }
     pub fn render(&mut self, key: &mut Key, left: &mut Chunk, right: &mut Chunk) {
         key.tune(|k, t| 0.45 * k.motion * fall(t, 0.018) + k.slide(t, 0.03));
-        self.saws
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saws.saws(&key.pitch, left, right);
         let t = key.time();
         let hit = fall(t, 0.02) * (0.5 + 0.9 * key.energy);
         if hit > 0.0005 {
@@ -390,7 +400,7 @@ impl Stab {
 // Two banks of detuned saws. The filter opens after the key, like a lip that
 // needs a moment, overshoots with the force of the hand and settles.
 pub struct Synthbrass {
-    saws: Stack<1>,
+    saws: Voices<4>,
     tone: Steep,
 }
 impl Synthbrass {
@@ -403,7 +413,7 @@ impl Synthbrass {
             (1. + 0.4 * wide, 0.22, 0.2),
         ];
         Self {
-            saws: Stack::new(key, 1., &voices),
+            saws: Voices::new(key, 1., voices),
             tone: Steep::new(),
         }
     }
@@ -412,8 +422,7 @@ impl Synthbrass {
             let scoop = if k.tied { 0. } else { -0.55 * fall(t, 0.028) };
             scoop + k.slide(t, 0.036) + k.vibrato(t, 5., 0.2 * k.motion, 0.5)
         });
-        self.saws
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saws.saws(&key.pitch, left, right);
         let t = key.time();
         let lip = if key.tied { 1. } else { 1. - fall(t, 0.034) };
         let blast = 0.56 + (0.5 + 0.75 * key.energy) * fall(t, 0.34);

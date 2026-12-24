@@ -23,7 +23,10 @@ export const StripMeters = memo(function StripMeters({ tracks }: { tracks: reado
       const { offsetLeft: x, offsetTop: top, offsetHeight: height } = element
       setGroove({ x, top, height, strip: strip.offsetWidth })
     })
+    // The strip changes its width without the groove, and the groove its height
+    // without the strip.
     observer.observe(element)
+    observer.observe(strip)
     return () => observer.disconnect()
   }, [first])
   const { meters } = s.engine

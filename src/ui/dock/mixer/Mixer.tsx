@@ -1,4 +1,13 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react"
 import { Plus } from "lucide-react"
 import { isFree, maxTracks, roles, trackIds } from "../../../music/session.ts"
 import { Button } from "../../controls.tsx"
@@ -62,7 +71,12 @@ function Console() {
         </DockTools>
       )}
       <div ref={root} className="mixer" onKeyDown={keys}>
-        <div ref={scroller} className="console" onKeyDown={walk}>
+        <div
+          ref={scroller}
+          className="console"
+          style={{ "--strips": tracks.length + 1 } as CSSProperties}
+          onKeyDown={walk}
+        >
           {tracks.map((id) => (
             <Strip key={id} id={id} tall={tall} />
           ))}

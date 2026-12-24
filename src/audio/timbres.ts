@@ -4,10 +4,15 @@ import type { Instrument, Role } from "../music/session.ts"
 // Where a part sits in the mix, whatever instrument plays it.
 type Place = {
   level: number
+  // Its typical power in a finished mix, the whole band being one.
+  power: number
   body: { hz: number; q: number; db: number }
-  // A high shelf from this frequency, and its gain for a neutral timbre.
+  // A high shelf from this frequency, and its gain for a neutral timbre. The
+  // three bands of the channel are a low shelf, a bell and this same shelf.
   shelf: number
   presence: number
+  low: number
+  mid: { hz: number; q: number }
   // The low cut, next to a bass and without one.
   lows: [withBass: number, alone: number]
   // How much the part steps back under the kick and under the voice.
@@ -17,61 +22,111 @@ type Place = {
   wide: boolean
   studio: number
   hall: number
+  // How loud a typical note of the part reaches the compressor, in dB, which
+  // lets the attack through and is back before the next one.
+  arrival: number
+  attack: number
+  release: number
 }
 const middle: Place = {
   level: 1,
+  power: 0.06,
   body: { hz: 555, q: 0.85, db: 0 },
   shelf: 3800,
   presence: 0,
+  low: 240,
+  mid: { hz: 1100, q: 0.7 },
   lows: [95, 95],
   kick: 0,
   voice: 0,
   wide: false,
   studio: 1.09,
   hall: 1.01,
+  arrival: -10,
+  attack: 0.012,
+  release: 0.15,
 }
 // Tracks in the register of the words step back the most, the rhythm never.
 export const places: Record<Role, Place> = {
   harmony: {
     ...middle,
     level: 0.765,
+    power: 0.07,
     body: { ...middle.body, db: -2.15 },
+    mid: { hz: 900, q: 0.7 },
     lows: [163, 69],
     kick: 0.18,
     voice: 0.24,
     wide: true,
+    arrival: -10.5,
+    attack: 0.02,
+    release: 0.2,
   },
   bass: {
     ...middle,
     level: 0.969,
+    power: 0.48,
     body: { hz: 330, q: 0.85, db: -0.63 },
+    low: 90,
+    mid: { hz: 700, q: 0.7 },
     lows: [28, 28],
     kick: 0.29,
     studio: 1,
     hall: 0.55,
+    arrival: -6,
+    attack: 0.014,
+    release: 0.14,
   },
   piano: { ...middle, level: 0.944, shelf: 3300, lows: [221, 121], kick: 0.063, voice: 0.24, wide: true },
-  arp: { ...middle, level: 0.849, kick: 0.11, voice: 0.24, wide: true },
-  percussion: { ...middle, level: 1.04, lows: [460, 460], studio: 1.46 },
+  arp: {
+    ...middle,
+    level: 0.849,
+    power: 0.025,
+    kick: 0.11,
+    voice: 0.24,
+    wide: true,
+    arrival: -18,
+    release: 0.11,
+  },
+  percussion: {
+    ...middle,
+    level: 1.04,
+    power: 0.015,
+    low: 300,
+    mid: { hz: 1600, q: 0.7 },
+    lows: [460, 460],
+    studio: 1.46,
+    arrival: -14,
+    attack: 0.006,
+    release: 0.08,
+  },
   lead: {
     ...middle,
     level: 0.944,
+    power: 0.07,
     body: { hz: 670, q: 0.85, db: -1.6 },
     presence: 1.5,
+    mid: { hz: 1300, q: 0.7 },
     voice: 0.3,
     wide: true,
     hall: 1.47,
+    arrival: -16.5,
   },
   drums: {
     ...middle,
     level: 0.918,
+    power: 0.22,
     body: { hz: 1350, q: 1.5, db: 1.52 },
     presence: -0.7,
+    low: 90,
+    mid: { hz: 480, q: 0.8 },
     lows: [28, 28],
-    studio: 4.03,
+    studio: 4,
     hall: 0.65,
+    arrival: -7,
+    release: 0.09,
   },
-  vocal: middle,
+  vocal: { ...middle, low: 200, mid: { hz: 1700, q: 0.7 }, attack: 0.008, release: 0.12 },
 }
 
 // What an instrument asks of its channel. Loudness is calibrated in the
@@ -181,4 +236,9 @@ export function cutoffOf(role: Role, instrument: Instrument, hasBass: boolean) {
   // A cello or a tuba keeps its lowest string or note even on a melody.
   if (range && range[1] <= 77) return Math.max(28, 0.8 * 440 * 2 ** ((range[0] - 69) / 12))
   return hasBass ? withBass : alone
+}
+
+// How loud a note of this sound arrives where the compressor listens, in dB.
+export function levelOf(role: Role, instrument: Instrument) {
+  return places[role].arrival - 20 * Math.log10(timbreOf(instrument).trim?.[role] ?? 1)
 }
