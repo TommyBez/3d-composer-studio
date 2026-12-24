@@ -160,6 +160,7 @@ export function verdict({ integrated, truePeak }: Report, target: Target): Verdi
     }
   if (truePeak > -0.9)
     return { tone: "careful", text: "The peaks are close to 0 dB: an MP3 of this file may distort." }
+  if (turned < 0) return { tone: "good", text: `Within ${-turned} dB of the level of streaming services.` }
   return { tone: "good", text: "As loud as most music on streaming services." }
 }
 const ready = {

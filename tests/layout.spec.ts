@@ -76,7 +76,7 @@ test("chi scorre mentre la musica va resta dov’è, e ritrova il punto quando t
   await page.getByRole("button", { name: "Back to start" }).click()
   await scroller.evaluate((element) => (element.scrollLeft = 0))
   const width = await scroller.evaluate((element) => element.clientWidth)
-  await page.getByRole("slider", { name: "Position" }).click({ position: { x: width - 330, y: 10 } })
+  await page.getByRole("slider", { name: "Position" }).click({ position: { x: width - 330, y: 20 } })
   await expect.poll(left, { timeout: 8000 }).toBeGreaterThan(200)
   expect(errors).toEqual([])
 })
