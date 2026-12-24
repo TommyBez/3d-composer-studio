@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Connect, Plugin } from "vite"
-import { listen, speechModel } from "./speech.ts"
+import { listen } from "./speech.ts"
 import { cloudCompose, GatewayError } from "./cloud.ts"
 import { limits } from "../src/music/edits.ts"
 
@@ -130,7 +130,7 @@ function routes(key: string): Connect.NextHandleFunction {
           const text = await phrase.stream.finish()
           return json(res, 200, {
             text,
-            model: speechModel,
+            model: phrase.stream.model,
             elapsedMs: Math.round(performance.now() - start),
           })
         } finally {
