@@ -1,0 +1,341 @@
+.dialog.browser {
+  /* The keyboard of the footer, and above it the extent of every sound. */
+  --keys: clamp(180px, 100vw - 541px, 363px);
+  width: min(880px, calc(100vw - 24px));
+  height: min(720px, calc(100dvh - 24px));
+  max-height: none;
+}
+/* The two lists scroll, the page does not. */
+.browser .contents {
+  padding: 0;
+  overflow: visible;
+}
+.browser-page {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  height: 100%;
+}
+/* In the line of the title, over the sounds. */
+.browser-search {
+  position: absolute;
+  top: 10px;
+  right: 52px;
+  left: 212px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.browser-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 2px 0 11px 10px;
+}
+.browser-families {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 8px 0;
+  overflow: hidden auto;
+}
+.browser-families button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-s);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+/* Then the families, always in the same order. */
+.browser-families .last {
+  margin-bottom: 10px;
+}
+.browser-families button:hover {
+  background: var(--control);
+  color: var(--text);
+}
+.browser-families button[aria-selected="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.browser-families small {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.browser-voice {
+  align-self: start;
+}
+
+.browser-list {
+  min-height: 0;
+  padding: 2px 10px 10px 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.browser-list > .caption {
+  padding: 10px 10px 5px;
+}
+.browser-list > .caption:first-child {
+  padding-top: 5px;
+}
+.browser-sound {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) var(--keys) 74px;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-s);
+  scroll-margin: 34px 0;
+}
+.browser-sound:hover {
+  background: var(--control);
+}
+.browser-sound[aria-selected="true"] {
+  background: var(--hover);
+}
+.browser-list:focus-visible {
+  outline: none;
+}
+/* As the field, whose place it takes. */
+.browser-list:focus-visible .browser-sound[aria-selected="true"] {
+  outline: 1.5px solid var(--text-3);
+  outline-offset: -1.5px;
+}
+.browser-sound > svg {
+  color: var(--accent);
+}
+.browser-dot {
+  justify-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.browser-sound b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+}
+.browser-sound b svg {
+  display: block;
+  color: var(--text-3);
+}
+.browser-sound small {
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.browser-extent {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--control);
+}
+.browser-extent i {
+  position: absolute;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.45;
+}
+.browser-sound:hover .browser-extent {
+  background: var(--hover);
+}
+.browser-sound[aria-selected="true"] .browser-extent {
+  background: var(--pressed);
+}
+.browser-sound[aria-selected="true"] .browser-extent i {
+  opacity: 1;
+}
+.browser-nothing {
+  padding: 40px 10px;
+  text-align: center;
+}
+.browser-nothing span {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-3);
+}
+
+.browser footer {
+  height: 68px;
+  padding: 0 20px;
+  gap: 14px;
+}
+.browser-chosen {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.browser-chosen.hint {
+  color: var(--text-3);
+}
+.browser-chosen .icon-button {
+  margin-left: -8px;
+}
+.browser-chosen > span {
+  display: grid;
+  min-width: 0;
+}
+.browser-chosen b {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.browser-chosen small {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.browser-plays {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.browser-plays select {
+  width: 108px;
+}
+.browser footer > .button {
+  min-width: 70px;
+}
+
+.browser-reach {
+  flex: none;
+  width: var(--keys);
+  border-radius: 3px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.browser-reach svg {
+  display: block;
+  width: 100%;
+  height: 36px;
+}
+.browser-reach .white {
+  fill: var(--hover);
+}
+.browser-reach .white.lit {
+  fill: #c9c8c4;
+}
+.browser-reach .black {
+  fill: var(--raised);
+}
+.browser-reach .black.lit {
+  fill: #101013;
+}
+.browser-reach path.struck {
+  fill: var(--accent);
+  opacity: 0;
+}
+.browser-reach.down path.struck,
+.browser-reach:focus-visible path.struck {
+  opacity: 1;
+}
+.browser-pieces {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 3px;
+}
+.browser-pieces span {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  border-radius: 4px;
+  background: var(--control);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.browser-pieces.many span {
+  height: 21px;
+}
+.browser-pieces span:hover {
+  background: var(--hover);
+}
+.browser-pieces span:active,
+.browser-pieces:focus-visible .struck {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (max-height: 479px), (max-width: 759px) {
+  .dialog.browser {
+    width: 100vw;
+    height: 100dvh;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .browser footer {
+    height: 58px;
+  }
+}
+@media (max-width: 759px) {
+  .dialog.browser {
+    --keys: 76px;
+  }
+  .browser-page {
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .browser .dialog-page > header {
+    padding-left: 16px;
+  }
+  .browser-search {
+    position: static;
+    padding: 0 16px;
+  }
+  .browser-side {
+    padding: 8px 0 6px;
+  }
+  .browser-families {
+    display: flex;
+    gap: 6px;
+    padding: 0 16px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .browser-families button {
+    flex: none;
+    width: auto;
+    background: var(--control);
+  }
+  .browser-families button[aria-selected="true"] {
+    background: var(--text);
+    color: var(--on-accent);
+  }
+  .browser-families .last {
+    margin: 0;
+  }
+  .browser-families small {
+    display: none;
+  }
+  .browser-list {
+    padding: 2px 6px 10px;
+  }
+  .browser footer {
+    gap: 8px;
+    padding: 0 16px;
+  }
+  .browser footer .browser-reach,
+  .browser-plays .caption {
+    display: none;
+  }
+}
+/* Fingers need more room than a pointer. */
+@media (pointer: coarse) {
+  .browser-families button {
+    height: 36px;
+  }
+  .browser-sound {
+    height: 44px;
+  }
+}

@@ -1,0 +1,244 @@
+/* The page of an empty song, over the whole stage. */
+.start {
+  grid-area: main / main / bottom / main;
+  margin: 0 calc(-1 * var(--gap)) calc(-1 * var(--gap));
+  overflow: hidden auto;
+}
+.start-page {
+  display: flex;
+  flex-direction: column;
+  width: min(1248px, 100%);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 0 24px 16px;
+}
+
+/* The picture lives around the question. It is dimmed behind the words, and
+   fades out under what is below, wherever that begins. */
+.start::before,
+.start-below::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse 60% 32% at 50% 24%, rgb(8 8 10 / 0.72) 20%, transparent);
+  content: "";
+  pointer-events: none;
+}
+.start-below::before {
+  inset: -120px calc(50% - 50vw) -16px;
+  background: linear-gradient(transparent, rgb(8 8 10 / 0.92) 160px);
+}
+
+.start-ask {
+  width: min(760px, 100%);
+  margin: auto;
+  padding: 36px 0 44px;
+}
+.start-ask h1 {
+  margin-bottom: 26px;
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: -0.032em;
+  line-height: 1.1;
+  text-align: center;
+  text-wrap: balance;
+  word-spacing: 0.06em;
+}
+.start .command.large {
+  min-height: 64px;
+  padding: 11px 12px;
+  border-radius: 16px;
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    0 24px 60px rgb(0 0 0 / 0.5);
+}
+.start .command.large :is(.speak, .send) {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+}
+/* One line is as high as the buttons, which stay beside the last one. */
+.start .command.large .grow::after,
+.start .command.large textarea {
+  padding: 9px 4px;
+  font-size: 16px;
+  line-height: 24px;
+}
+.start .command.large .hearing {
+  top: auto;
+  height: 42px;
+  font-size: 16px;
+}
+.start .command.large .icon-button {
+  height: 42px;
+}
+.start-requests {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.start-requests button {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition:
+    background var(--quick),
+    color var(--quick);
+}
+.start-requests button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.start-requests button:active:not(:disabled) {
+  background: var(--pressed);
+}
+
+/* What one can begin with. It waits for the songs, so that nothing moves, but
+   not for a store that never answers. */
+.start-below {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.start-styles,
+.start-songs {
+  opacity: 0;
+  transition: opacity var(--calm);
+  animation: anyway 1ms 1.5s forwards;
+}
+@keyframes anyway {
+  to {
+    opacity: 1;
+  }
+}
+.ready :is(.start-styles, .start-songs) {
+  opacity: 1;
+}
+.start-songs {
+  display: flex;
+  gap: 28px;
+}
+.start-shelf {
+  flex: var(--count) 1 calc((var(--count) - 1) * 8px);
+  min-width: 0;
+}
+.start-shelf > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  margin-bottom: 6px;
+}
+.start-shelf h2 {
+  font-size: 13.5px;
+}
+.start-shelf > header .button {
+  margin-right: -11px;
+}
+.start-shelf > ul {
+  display: grid;
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  gap: 8px;
+}
+.start-others {
+  display: flex;
+  gap: 4px;
+  margin: 0 -11px;
+}
+.start-others .start-empty {
+  margin-left: auto;
+}
+
+.medium .start-styles ul {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.narrow .start-page {
+  padding: 0 16px 24px;
+}
+.narrow .start-below {
+  gap: 24px;
+}
+.narrow .start-below::before {
+  bottom: -24px;
+}
+.narrow .start::before {
+  background-size: 200% 100%;
+  background-position: 50%;
+}
+.narrow .start-ask {
+  padding: 40px 0 24px;
+}
+.narrow .start-ask h1 {
+  margin-bottom: 20px;
+  font-size: 28px;
+}
+.narrow .start .command.large {
+  padding: 10px;
+  border-radius: 14px;
+}
+.narrow .start-requests {
+  justify-content: start;
+  margin: 12px -16px 0;
+  padding: 0 16px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.narrow .start-others {
+  gap: 8px;
+  margin: 0;
+}
+.narrow .start-others .button {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 0 8px;
+  background: var(--surface);
+}
+.narrow .start-others .start-empty svg {
+  display: none;
+}
+.narrow .start-songs {
+  flex-direction: column;
+  gap: 20px;
+}
+.narrow .start-songs .start-shelf {
+  flex: none;
+}
+.narrow .start-songs ul {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.narrow .start-styles ul {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* As many lines as the suggestion in the field needs. */
+@media (max-width: 519px) {
+  .start .command.large .grow {
+    min-height: 66px;
+  }
+}
+@media (max-width: 379px) {
+  .start .command.large .grow {
+    min-height: 90px;
+  }
+  .narrow .start-others svg {
+    display: none;
+  }
+}
+/* The button of the small picture, which is nowhere to be seen here. */
+.starting .monitor .icon-button {
+  display: none;
+}
+@media (pointer: coarse) {
+  .start-requests button {
+    height: 38px;
+    border-radius: 19px;
+  }
+}

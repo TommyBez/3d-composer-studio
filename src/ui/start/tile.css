@@ -1,0 +1,54 @@
+.song-tile {
+  display: grid;
+  width: 100%;
+  padding: 8px 8px 9px;
+  border-radius: var(--tile);
+  background: var(--surface);
+  text-align: left;
+  transition: background var(--quick);
+}
+.song-tile:hover {
+  background: var(--control);
+}
+.song-tile:active {
+  background: var(--hover);
+}
+.song-tile b {
+  margin: 8px 2px 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.song-tile small {
+  margin: 0 2px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+/* The drawing beside the words, where a tile has more width than height. */
+.library-examples .song-tile,
+.narrow .start-songs .song-tile {
+  grid-template: "sketch title" 1fr "sketch detail" 1fr / minmax(0, 0.75fr) minmax(0, 1fr);
+  column-gap: 12px;
+}
+:is(.library-examples, .narrow .start-songs) .song-sketch {
+  grid-area: sketch;
+  height: 44px;
+}
+:is(.library-examples, .narrow .start-songs) :is(b, small) {
+  margin: 0;
+}
+:is(.library-examples, .narrow .start-songs) .song-tile b {
+  align-self: end;
+}
+@media (max-width: 759px) {
+  .library-examples .song-tile {
+    grid-template: "sketch" "title" "detail" / minmax(0, 1fr);
+    padding: 6px 6px 7px;
+  }
+  .library-examples .song-sketch {
+    height: 36px;
+    margin-bottom: 5px;
+  }
+  .library-examples small {
+    font-size: 11px;
+  }
+}
