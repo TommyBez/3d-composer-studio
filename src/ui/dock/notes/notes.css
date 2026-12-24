@@ -393,6 +393,9 @@
 .notes-scroll[data-cursor="grabbing"] {
   cursor: grabbing;
 }
+.notes-scroll[data-cursor="copy"] {
+  cursor: copy;
+}
 .notes-scroll[data-cursor="start"],
 .notes-scroll[data-cursor="end"] {
   cursor: ew-resize;

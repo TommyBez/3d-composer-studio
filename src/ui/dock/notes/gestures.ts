@@ -28,16 +28,20 @@ type Gesture = {
   cursor?: Cursor
   // Only the time counts: the page does not scroll up or down.
   flat?: boolean
-  move?: (point: Point, event: { altKey: boolean }) => void
+  move?: (point: Point, keys: Keys) => void
   click?: () => void
   end?: () => unknown
 }
 
+export type Keys = { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean }
 const mac = /Mac|iP(hone|ad)/.test(navigator.platform)
-// With these keys nothing moves: a click adds to the selection, a drag draws
-// the rectangle of a new one, wherever it starts.
-export const adds = (e: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean }) =>
-  !!(e.shiftKey || e.metaKey || (e.ctrlKey && !mac))
+// With these keys a click adds to the selection and nothing is written. A drag
+// draws the rectangle of a new one, with Shift even when it starts on a note.
+export const adds = (e: Keys) => e.shiftKey || e.metaKey || (e.ctrlKey && !mac)
+// While a drag lasts this one leaves the notes where they are and moves copies of
+// them, and the other forgets the grid.
+export const copies = (e: Keys) => (mac ? e.altKey : e.ctrlKey)
+const frees = (e: Keys) => (mac ? e.metaKey : e.altKey)
 // All that a gesture changes is one step of undo, and never more than one gesture.
 let count = 0
 const step = () => "notes-" + ++count
@@ -64,6 +68,8 @@ export function press(page: Page, e: Press<HTMLElement>) {
   if (rubbing) return run(page, e, () => erasing(page, point))
 
   const more = adds(e)
+  const copying = copies(e)
+  const hit = page.hit(point)
   const drawing = editor.tool === "draw" && !more
   // A finger also scrolls the page, except with the tool that selects.
   const wait = finger && editor.tool === "draw"
@@ -73,18 +79,20 @@ export function press(page: Page, e: Press<HTMLElement>) {
   const remember = (note?: Note, added = false) =>
     lasts.set(page, { time: e.timeStamp, x: e.clientX, y: e.clientY, note, added })
 
-  if (!editor.pitched && drawing) {
+  if (!editor.pitched && drawing && !(hit && copying)) {
     lasts.delete(page)
     return run(page, e, () => painting(page, point), wait)
   }
   const write = () => writing(page, point, (note) => remember(note, true))
-  const hit = page.hit(point)
+  // To copy a note one may take it by its edges too.
+  const grab = (hit: Hit) =>
+    hit.zone === "body" || copying ? moving(page, point, hit, copying) : resizing(page, point, hit)
   if (hit && !more) {
     const { note } = hit
     const again = twice && !last.added && !!last.note && editor.selected.has(note)
     remember(note)
     const take = (): Gesture => {
-      const gesture = hit.zone === "body" ? moving(page, point, hit) : resizing(page, point, hit)
+      const gesture = grab(hit)
       // Next to a note there is an empty place: a click writes there.
       if (hit.beside && drawing) return { ...gesture, click: () => void write() }
       if (!again) return gesture
@@ -105,7 +113,22 @@ export function press(page: Page, e: Press<HTMLElement>) {
   }
   if (drawing || (twice && !more && !last.note)) return run(page, e, write, wait)
   remember()
-  run(page, e, () => framing(page, point, more, hit?.note), wait)
+  const frame = () => framing(page, point, more, hit?.note)
+  if (!hit || e.shiftKey) return run(page, e, frame, wait)
+  // Whether it is a click, which chooses the note, or a drag is only known later.
+  const choose = (): Gesture => {
+    let gesture = frame()
+    return {
+      ...gesture,
+      cursor: copying ? "copy" : "grab",
+      move(at, keys) {
+        if (gesture.cursor === "frame") gesture = grab(hit)
+        gesture.move?.(at, keys)
+      },
+      end: () => gesture.end?.(),
+    }
+  }
+  run(page, e, choose, wait)
 }
 
 // Follows the pointer. A finger that may be about to scroll the page begins its
@@ -115,6 +138,8 @@ function run(page: Page, e: Press<HTMLElement>, begin: () => Gesture, wait = fal
   const { s, id } = editor
   const slack = finger ? 9 : 3
   let last: PointerEvent = e.nativeEvent
+  // They may change while the pointer is still.
+  let keys: Keys = last
   let moved = false
   let gesture: Gesture | undefined
   let rest = 0
@@ -131,10 +156,11 @@ function run(page: Page, e: Press<HTMLElement>, begin: () => Gesture, wait = fal
     part = editor.part
     page.cursor(gesture.cursor ?? "")
   }
-  const again = () => {
+  const again = (now = keys) => {
+    keys = now
     if (!gesture || !moved) return
     if (lost()) return stop()
-    gesture.move?.(page.point(last), last)
+    gesture.move?.(page.point(last), keys)
     part = editor.part
   }
   function stop() {
@@ -170,7 +196,7 @@ function run(page: Page, e: Press<HTMLElement>, begin: () => Gesture, wait = fal
       moved = true
       // It was the beginning of a scroll.
       if (!gesture) return stop()
-      again()
+      again(event)
     },
     end(event, cancelled) {
       if (page.gesture !== own) return
@@ -182,15 +208,20 @@ function run(page: Page, e: Press<HTMLElement>, begin: () => Gesture, wait = fal
   })
 }
 
-// Moves the note that was taken, with all the selection if it is part of it.
-function moving(page: Page, from: Point, { note }: Hit): Gesture {
+// Moves the note that was taken, or a copy of it, with all the selection if it is
+// part of it.
+function moving(page: Page, from: Point, { note }: Hit, copying: boolean): Gesture {
   const { editor } = page
   if (!editor.selected.has(note)) editor.select([note])
   editor.hear(note)
   page.name(note)
+  const carry = shift(page, from, note, step())
   return {
-    cursor: "grabbing",
-    move: shift(page, from, note, step()),
+    cursor: copying ? "copy" : "grabbing",
+    move(point, keys) {
+      page.cursor(copies(keys) ? "copy" : "grabbing")
+      carry(point, keys, copies(keys))
+    },
     click() {
       editor.select([note])
       editor.use(note)
@@ -202,16 +233,18 @@ function shift(page: Page, from: Point, note: Note, key: string) {
   const { editor } = page
   const { part, selected } = editor
   const place = part.filter((n) => selected.has(n)).indexOf(note)
-  let [lastBy, lastDown] = [0, 0]
-  return (point: Point, { altKey }: { altKey: boolean }) => {
+  let [lastBy, lastDown, lastCopying] = [0, 0, false]
+  return (point: Point, keys: Keys, copying = false) => {
     const { per } = page.look
     const { beats, rows } = page.view
-    const by = snap(note.at, note.at + point.beat - from.beat, altKey ? undefined : per) - note.at
+    const by = snap(note.at, note.at + point.beat - from.beat, frees(keys) ? undefined : per) - note.at
     const down = Math.round(point.row - from.row)
-    if (by === lastBy && down === lastDown) return
+    if (by === lastBy && down === lastDown && copying === lastCopying) return
     lastBy = by
-    const edit = move(part, selected, { by, down }, { beats, rows, least: Math.min(1 / per, 0.25) })
-    if (!editor.apply(edit, key)) return
+    lastCopying = copying
+    const moved = move(part, selected, { by, down }, { beats, rows, least: Math.min(1 / per, 0.25) })
+    const edit = copying && moved.notes !== part ? add(part, moved.selected) : moved
+    if (!edit || !editor.apply(edit, key)) return
     const copy = edit.selected[place]
     page.name(copy)
     if (down !== lastDown) editor.hear(copy)
@@ -231,12 +264,13 @@ function resizing(page: Page, from: Point, { note, zone }: Hit): Gesture {
   return {
     cursor: zone === "start" ? "start" : "end",
     flat: true,
-    move(point, { altKey }) {
+    move(point, keys) {
       const { per } = page.look
-      const by = snap(edge, edge + point.beat - from.beat, altKey ? undefined : per) - edge
+      const free = frees(keys)
+      const by = snap(edge, edge + point.beat - from.beat, free ? undefined : per) - edge
       if (by === last) return
       last = by
-      const least = altKey ? 0.05 : 1 / per
+      const least = free ? 0.05 : 1 / per
       const edit = (zone === "start" ? trim : stretch)(part, selected, by, beats, least)
       if (!editor.apply(edit, key)) return
       copy = edit.selected[place]
@@ -271,8 +305,8 @@ function writing(page: Page, from: Point, added: (note: Note) => void): Gesture 
   editor.say("Added " + editor.describe())
   let move: Gesture["move"]
   let copy: Note = note
-  function longer({ beat }: Point, { altKey }: { altKey: boolean }) {
-    const end = altKey ? beat : lineAfter(beat, per)
+  function longer({ beat }: Point, keys: Keys) {
+    const end = frees(keys) ? beat : lineAfter(beat, per)
     const length = Math.min(Math.max(note.length, end - note.at), beats - note.at)
     if (length === copy.length) return
     copy = { ...note, length }
@@ -280,11 +314,11 @@ function writing(page: Page, from: Point, added: (note: Note) => void): Gesture 
   }
   const gesture: Gesture = {
     cursor: "draw",
-    move(point, event) {
+    move(point, keys) {
       const [dx, dy] = [point.x - from.x, point.y - from.y]
       gesture.flat ??= Math.abs(dx) >= Math.abs(dy)
       move ??= gesture.flat ? longer : shift(page, from, note, key)
-      move(point, event)
+      move(point, keys)
     },
     end: () => editor.use(copy),
   }

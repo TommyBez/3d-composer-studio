@@ -13,17 +13,18 @@ import {
   type View,
 } from "./editing.ts"
 import type { Editor } from "./editor.ts"
-import { adds } from "./gestures.ts"
+import { adds, copies, type Keys } from "./gestures.ts"
 import { drawGround, drawLight, drawNotes, drawRuler, velocityAt, type Look } from "./paint.ts"
 
 // A place on the page: from the corner of the view, and in the music.
 export type Point = { x: number; y: number; beat: number; row: number }
-export type Cursor = "draw" | "erase" | "grab" | "grabbing" | "start" | "end" | "frame" | "level" | ""
+export type Cursor =
+  "draw" | "erase" | "grab" | "grabbing" | "copy" | "start" | "end" | "frame" | "level" | ""
 // What a gesture in progress lets others do with it.
 export type Running = {
   begun: boolean
-  // Follows the page that scrolls.
-  again: () => void
+  // Follows the page that scrolls, and the keys that are pressed on the way.
+  again: (keys?: Keys) => void
   stop: () => void
   // Puts back what it has changed.
   cancel: () => void
@@ -295,7 +296,7 @@ export class Page {
   }
 
   // What a press would do here is shown before it happens.
-  hover(event?: { clientX: number; clientY: number } & Parameters<typeof adds>[0]) {
+  hover(event?: { clientX: number; clientY: number } & Keys) {
     this.pointer = event
     const { editor, view, ghost } = this
     if (!event || editor.s.locked) {
@@ -318,9 +319,9 @@ export class Page {
     this.show()
     const hit = this.hit(point)
     const cell = this.cell(point)
-    const more = adds(event)
-    const drawing = editor.tool === "draw" && !more
-    const strokes = !editor.pitched && drawing ? this.strokes(point) : []
+    const copying = !!hit && copies(event)
+    const drawing = editor.tool === "draw" && !adds(event)
+    const strokes = !editor.pitched && drawing && !copying ? this.strokes(point) : []
     this.over(hit?.note ?? strokes[0])
     ghost.hidden = !!hit || !!strokes.length || !cell || !drawing
     if (hit || strokes.length) this.name(hit?.note ?? strokes[0])
@@ -332,16 +333,17 @@ export class Page {
       this.set(ghost, box.x, box.y, box.width - 1, view.row - 1)
     }
     if (strokes.length) this.cursor("erase")
-    else if (hit && !more) this.cursor(hit.zone === "body" ? "grab" : hit.zone)
+    else if (hit && !event.shiftKey) this.cursor(copying ? "copy" : hit.zone === "body" ? "grab" : hit.zone)
     else this.cursor(!cell ? "" : drawing ? "draw" : "frame")
   }
-  // A key like Shift changes what a press would do, before the pointer moves.
+  // A key like Shift changes what a press or a drag does, before the pointer moves.
   modified = (e: KeyboardEvent) => {
+    if (e.repeat || !/^(Shift|Control|Alt|Meta)$/.test(e.key)) return
     const { pointer, gesture } = this
-    if (!pointer || gesture || adds(e) === adds(pointer)) return
-    const { clientX, clientY } = pointer
-    const { shiftKey, metaKey, ctrlKey } = e
-    this.hover({ clientX, clientY, shiftKey, metaKey, ctrlKey })
+    const { shiftKey, metaKey, ctrlKey, altKey } = e
+    const keys = { shiftKey, metaKey, ctrlKey, altKey }
+    if (gesture) gesture.again(keys)
+    else if (pointer) this.hover({ clientX: pointer.clientX, clientY: pointer.clientY, ...keys })
   }
   newLength(at: number) {
     const { editor, view } = this

@@ -174,6 +174,36 @@ test("I bordi cambiano la durata, Alt ignora la griglia", async ({ page }) => {
   expect(free.at % 0.25).not.toBe(0)
 })
 
+test("Con Ctrl si trascinano copie, un clic sceglie e dal vuoto parte il rettangolo", async ({ page }) => {
+  const start = [note(0, 60), note(1, 64), note(4, 66)]
+  const { drag, press, go, click, notes, roll, says } = await openNotes(page, songWith("lead", start), "lead")
+  await click(0.5, 60)
+  await page.keyboard.down("Control")
+  await click(1.5, 64)
+  await says(/2 selected/)
+  await expect(roll).toHaveCSS("cursor", "copy")
+  await drag([0.5, 60], [2.5, 61], [8.5, 60])
+  await page.keyboard.up("Control")
+  await says(/2 selected/)
+  const copied = [...start, note(8, 60), note(9, 64)]
+  expect(await notes()).toEqual(copied)
+  await undo(page)
+  expect(await notes()).toEqual(start)
+  // Anche a metà strada: lasciando il tasto si torna a spostare.
+  await press(4.5, 66)
+  await go(12.5, 65)
+  await page.keyboard.down("Control")
+  await expect.poll(notes).toEqual([...start, note(12, 65)])
+  await page.keyboard.up("Control")
+  await expect.poll(notes).toEqual([...start.slice(0, 2), note(12, 65)])
+  await page.mouse.up()
+  await page.keyboard.down("Control")
+  await drag([2.4, 59], [0.4, 65])
+  await page.keyboard.up("Control")
+  await says(/3 selected/)
+  expect(await notes()).toHaveLength(3)
+})
+
 test("Doppio clic, tasto destro e Canc tolgono le note", async ({ page }) => {
   const start = [note(0, 60), note(1, 62), note(2, 64), note(3, 65), note(4, 67)]
   const { click, drag, notes, at } = await openNotes(page, songWith("lead", start), "lead")
@@ -287,6 +317,12 @@ test("Alla batteria si dipinge e si cancella trascinando sulla riga", async ({ p
   ])
   await undo(page)
   expect((await notes())!.filter((n) => n.pitch === 42)).toHaveLength(16)
+  await page.keyboard.down("Control")
+  await drag([2.1, 36], [6.1, 38])
+  await page.keyboard.up("Control")
+  hits = (await notes())!
+  expect(hits.filter((n) => n.pitch === 36)).toHaveLength(9)
+  expect(hits.filter((n) => n.pitch === 38).map((n) => n.at)).toEqual([6])
   await expect(page.getByRole("button", { name: "Cowbell" })).toHaveCount(0)
   await page.getByRole("button", { name: "All pieces" }).click()
   await click(5.1, 56)
@@ -434,8 +470,9 @@ test("Annulla, Esc, un altro brano o la traccia tolta nel mezzo di un trasciname
   await go(3.5, 66)
   await page.mouse.up()
   expect(brief(await notes())).toEqual(before)
+  // Il Ctrl di Ctrl+Z ne aveva appena fatto una copia.
   await page.keyboard.press("Control+Shift+z")
-  expect(brief(await notes())![0]).toEqual([2, 62, 1])
+  expect(brief(await notes())![1]).toEqual([2, 62, 1])
   await undo(page)
   // Esc rimette a posto solo ciò che il trascinamento ha cambiato, non ciò che è venuto prima.
   await press(0.5, 60)

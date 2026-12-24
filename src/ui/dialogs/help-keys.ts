@@ -3,6 +3,8 @@
 export type Shortcut = [what: string, keys: string]
 export type Shortcuts = { title: string; rows: Shortcut[]; note?: string }
 
+const apple = /Mac|iP(hone|ad|od)/.test(navigator.platform)
+
 export const studioKeys: Shortcuts[] = [
   {
     title: "Studio",
@@ -68,14 +70,14 @@ export const noteKeys: Shortcuts[] = [
       ["Change the length", "drag an edge"],
       ["Select an area", "⇧ drag"],
       ["Add to the selection", "⇧ click"],
-      ["Ignore the grid", "⌥ drag"],
+      ["Copy", apple ? "⌥ drag" : "⌘ drag"],
+      ["Ignore the grid", apple ? "⌘ drag" : "⌥ drag"],
       ["Zoom", "⌘ wheel"],
       ["Taller rows", "⌥ wheel"],
     ],
   },
 ]
 
-const apple = /Mac|iP(hone|ad|od)/.test(navigator.platform)
 const elsewhere: Record<string, string> = { "⌘": "Ctrl", "⇧": "Shift", "⌥": "Alt" }
 const words: Record<string, string> = {
   "⌘": apple ? "Command" : "Control",
