@@ -36,10 +36,27 @@ type Callbacks = {
   phrase: (data: Float32Array, rate: number, endAt: number, heard?: Promise<Transcript>) => void
   // Optional head start while listening. It may not change the session.
   listen?: (rate: number, signal: AbortSignal) => Listener
-  cancelSpeech: () => void
+  // What was heard after that moment, on the clock of the audio, is not speech.
+  cancelSpeech: (after: number) => void
+  // Until the song can be written: another recording may have begun meanwhile.
+  unlocked: (signal: AbortSignal) => Promise<void>
   take: (take: Take) => void
   piano: (phrase: PianoPattern) => void
   melody: (target: MelodyTrack, notes: Note[]) => void
+}
+
+// Some audio devices work at four times the usual rate. A voice has nothing up
+// there, and would weigh four times as much.
+const highestRate = 96000
+const usualRate = 48000
+async function resampled(data: Float32Array, from: number, to: number) {
+  const context = new OfflineAudioContext(1, Math.max(1, Math.round((data.length * to) / from)), to)
+  const source = context.createBufferSource()
+  source.buffer = context.createBuffer(1, data.length, from)
+  source.buffer.getChannelData(0).set(data)
+  source.connect(context.destination)
+  source.start()
+  return (await context.startRendering()).getChannelData(0)
 }
 
 // A take can start on any beat. Rotate it back to the timeline's origin so
@@ -55,7 +72,6 @@ function align(take: Float32Array, offset: number, beats: number) {
 
 export class Recorder {
   listening = false
-  analysing = false
   opening = false
   recording?: Recording
   level = 0
@@ -73,7 +89,8 @@ export class Recorder {
   private engine: Engine
   private detector = PitchDetector.forFloat32Array(2048)
   private window = new Float32Array(2048)
-  private analysis?: AbortController
+  // Recordings whose notes are being found, one beside the other.
+  private analyses = new Set<AbortController>()
   private recent: Chunk[] = []
   private live?: {
     controller: AbortController
@@ -87,6 +104,9 @@ export class Recorder {
     this.engine = engine
   }
 
+  get analysing() {
+    return this.analyses.size > 0
+  }
   get status() {
     const rec = this.recording
     if (!rec) return undefined
@@ -277,7 +297,7 @@ export class Recorder {
     if (this.recording || !(await this.open())) return
     this.gate?.reset()
     this.forget()
-    this.callbacks.cancelSpeech()
+    if (afterPhrase !== undefined) this.callbacks.cancelSpeech(afterPhrase)
     const ticket = this.revision
     try {
       const rolling = this.engine.playing
@@ -343,23 +363,29 @@ export class Recorder {
   }
 
   async insert(data: Float32Array, rate: number, target: CaptureTarget, offset = 0) {
-    this.analysis?.abort()
-    const controller = (this.analysis = new AbortController())
+    const controller = new AbortController()
+    const { signal } = controller
     try {
       const song = this.engine.song
       const beats = loopBeats(song)
+      if (rate > highestRate) {
+        data = await resampled(data, rate, usualRate)
+        rate = usualRate
+      }
       const length = Math.round(beats * secondsPerBeat(song) * rate)
       const samples = new Float32Array(length)
       samples.set(data.subarray(0, length))
       const clean = prepareRecording(samples, rate)
       if (target === "vocal") {
+        await this.callbacks.unlocked(signal)
         this.callbacks.take({ samples: align(clean, offset, beats), sampleRate: rate, bpm: song.bpm, beats })
         return
       }
-      this.analysing = true
+      this.analyses.add(controller)
       this.callbacks.changed()
-      const { notes: raw, strikes } = await analysePhrase(clean, rate, controller.signal)
-      if (controller.signal.aborted) return
+      const { notes: raw, strikes } = await analysePhrase(clean, rate, signal)
+      await this.callbacks.unlocked(signal)
+      if (signal.aborted) return
       if (target === "piano") {
         const chords = pianoPattern(strikes, song, offset)
         if (chords) {
@@ -371,15 +397,13 @@ export class Recorder {
       if (!notes.length) throw new Error("No steady notes detected. Try humming closer to the microphone.")
       this.callbacks.melody(target, placeInLoop(notes, offset, beats))
     } catch (error) {
-      if (!controller.signal.aborted)
-        this.callbacks.error(error instanceof Error ? error.message : "Invalid recording.")
+      if (!signal.aborted) this.callbacks.error(error instanceof Error ? error.message : "Invalid recording.")
     } finally {
-      if (this.analysis === controller) {
-        this.analysis = undefined
-        this.analysing = false
-        this.callbacks.changed()
-      }
+      if (this.analyses.delete(controller)) this.callbacks.changed()
     }
+  }
+  dropAnalyses() {
+    for (const analysis of this.analyses) analysis.abort()
   }
 
   private endRecording() {
@@ -391,12 +415,16 @@ export class Recorder {
     this.callbacks.changed()
   }
 
+  // The recording, or the microphone. What has been recorded before, and asked
+  // before, goes on.
   cancel(keepListening = false) {
     if (this.recording && !this.recording.rolling) this.engine.pause(true)
-    this.analysis?.abort()
     this.recent = []
-    this.callbacks.cancelSpeech()
     if (!keepListening) this.listening = false
     this.endRecording()
+  }
+  reset() {
+    this.dropAnalyses()
+    this.cancel()
   }
 }

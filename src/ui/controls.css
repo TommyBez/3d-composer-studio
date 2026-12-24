@@ -63,11 +63,11 @@
     background var(--quick),
     color var(--quick);
 }
-.icon-button:hover:not(:disabled) {
+.icon-button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--control);
   color: var(--text);
 }
-.icon-button:active:not(:disabled),
+.icon-button:active:not(:disabled, [aria-disabled="true"]),
 .icon-button[aria-expanded="true"] {
   background: var(--hover);
   color: var(--text);
@@ -733,5 +733,10 @@ optgroup {
   }
   .slider {
     height: 34px;
+  }
+  /* A telephone enlarges the page around any smaller text that is written in. */
+  .field,
+  .number-field input {
+    font-size: 16px;
   }
 }

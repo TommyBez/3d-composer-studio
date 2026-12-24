@@ -1,7 +1,7 @@
 import { memo, useRef, useState, type FormEvent } from "react"
 import { ArrowUp, LoaderCircle, Mic, Piano, Square, X } from "lucide-react"
 import { limits } from "../../music/edits.ts"
-import { IconButton, Keys } from "../controls.tsx"
+import { IconButton, Keys, shortcut } from "../controls.tsx"
 import { useApp, useStore } from "../workspace.ts"
 import { MicLevel } from "./MicLevel.tsx"
 
@@ -32,9 +32,8 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
         type="button"
         className="speak"
         aria-label={listening ? "Stop listening" : "Turn on voice commands"}
-        aria-keyshortcuts="M"
         data-tip={listening ? "Stop listening" : "Speak your request"}
-        data-keys="M"
+        {...shortcut("M")}
         disabled={locked}
         onClick={() => void s.listen()}
       >
@@ -105,7 +104,7 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
       {working && !text && (
         <IconButton icon={X} size={15} label="Cancel request" onClick={() => s.abortCommands()} />
       )}
-      {!text && !working && !large && <Keys>⌘K</Keys>}
+      {!text && !working && !large && <Keys>Mod+K</Keys>}
       <button
         type="submit"
         className="send"

@@ -118,6 +118,11 @@
 .chord.same {
   color: var(--text-3);
 }
+.chord.tight {
+  padding: 0 3px;
+  font-size: 11px;
+  letter-spacing: -0.02em;
+}
 .chord:hover:not(:disabled),
 .chord[aria-expanded="true"] {
   background: var(--hover);

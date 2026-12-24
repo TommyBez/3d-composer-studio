@@ -176,6 +176,14 @@ function Ruler({ bars, bar }: { bars: number; bar: number }) {
     playing: s.playing,
     locked: s.locked,
   }))
+  const ruler = useRef<HTMLDivElement>(null)
+  // It also tells the bar to those who listen to the page.
+  useFrames(() => {
+    const now = String(Math.floor(mod(playing ? s.engine.audiblePosition : at, total) / 4) + 1)
+    if (ruler.current!.getAttribute("aria-valuenow") === now) return
+    ruler.current!.setAttribute("aria-valuenow", now)
+    ruler.current!.setAttribute("aria-valuetext", "Bar " + now)
+  }, playing)
   // Bars that have no room for their number are left without one.
   const every = [1, 2, 4, 8].find((n) => n * bar >= 34) ?? 8
   const total = bars * 4
@@ -186,14 +194,13 @@ function Ruler({ bars, bar }: { bars: number; bar: number }) {
   }
   return (
     <div
+      ref={ruler}
       className="ruler"
       role="slider"
       tabIndex={0}
       aria-label="Position"
       aria-valuemin={1}
       aria-valuemax={bars}
-      aria-valuenow={Math.floor(mod(at, total) / 4) + 1}
-      aria-valuetext={"Bar " + (Math.floor(mod(at, total) / 4) + 1)}
       aria-disabled={locked}
       onKeyDown={(e) => {
         const step = { ArrowRight: 4, ArrowUp: 4, ArrowLeft: -4, ArrowDown: -4 }[e.key]

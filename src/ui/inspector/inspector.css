@@ -139,6 +139,39 @@
 .part .icon-button {
   width: 28px;
 }
+.bars-played {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 2px;
+  touch-action: pan-y;
+}
+.bars-played button {
+  height: 20px;
+  border-radius: 3px;
+  background: var(--control);
+  transition: background var(--quick);
+}
+.bars-played button[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--accent) 62%, var(--control));
+}
+/* Bars are counted by four. */
+.bars-played button:nth-child(4n + 1):not(:nth-child(16n + 1)) {
+  margin-left: 2px;
+}
+.bars-played button:hover:not(:disabled) {
+  background: var(--pressed);
+}
+.bars-played button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent);
+}
+@media (pointer: coarse) {
+  .bars-played {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .bars-played button {
+    height: 34px;
+  }
+}
 .button.wide {
   width: 100%;
   margin-top: 8px;

@@ -20,20 +20,21 @@ export const ChordLane = memo(function ChordLane({ span: { bar } }: { span: Span
         </button>
       </div>
       <div className="chords">
-        {progression.map((chord, i) => (
+        {progression.map((chord, i, { [i - 1]: before }) => (
           <Popover
             key={i}
             label={"Bar " + (i + 1)}
             className="padded chord-editor"
             button={(props) => (
               <button
-                className={"chord" + (i && progression[i - 1] === chord ? " same" : "")}
+                className={"chord" + (before === chord ? " same" : "") + (bar < 60 ? " tight" : "")}
                 aria-label={"Bar " + (i + 1) + ", " + chord}
+                data-tip={"Bar " + (i + 1) + " · " + chord}
                 disabled={locked}
                 {...props}
               >
-                {/* A chord that lasts is written once, unless it is alone. */}
-                <span className="cut">{bar < 34 && i % 2 ? "" : chord}</span>
+                {/* Without room, a chord that lasts is written once. */}
+                <span className="cut">{bar < 60 && before === chord ? "" : chord}</span>
               </button>
             )}
           >

@@ -144,15 +144,26 @@ export function validateTake(take: Take) {
   return take
 }
 
+// The browser does it many times faster, where it can.
+type Native = { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> }
+function toBase64(bytes: Uint8Array & { toBase64?: () => string }) {
+  if (bytes.toBase64) return bytes.toBase64()
+  let base64 = ""
+  for (let i = 0; i < bytes.length; i += 12000)
+    base64 += btoa(String.fromCharCode(...bytes.subarray(i, i + 12000)))
+  return base64
+}
+function fromBase64(text: string) {
+  const native = (Uint8Array as Native).fromBase64
+  return native ? native.call(Uint8Array, text) : Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+}
+
 export function projectText({ song, take, name }: Project) {
   let vocal
   if (take) {
     const { samples, ...meta } = take
     const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)
-    let base64 = ""
-    for (let i = 0; i < bytes.length; i += 12000)
-      base64 += btoa(String.fromCharCode(...bytes.subarray(i, i + 12000)))
-    vocal = { ...meta, base64 }
+    vocal = { ...meta, base64: toBase64(bytes) }
   }
   return JSON.stringify({ format: "helium-1", name, song, vocal })
 }
@@ -164,8 +175,6 @@ export function parseProject(text: string): Project {
   const song = validateSong(data.song)
   if (!data.vocal) return { song, ...named(data.name) }
   const info = header.parse(data.vocal)
-  const raw = atob(data.vocal.base64)
-  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0))
-  const take = validateTake({ ...info, samples: new Float32Array(bytes.buffer) })
+  const take = validateTake({ ...info, samples: new Float32Array(fromBase64(data.vocal.base64).buffer) })
   return { song, take, ...named(data.name) }
 }

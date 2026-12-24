@@ -61,7 +61,9 @@ export const grids = [
   { value: 0, name: "As played" },
 ]
 
-// When a line of the grid is heard, with the swing of the song.
+// When a line of the grid is heard, with the swing of the song. A note a hair
+// away from it is not on the line.
+const beside = 0.0026
 const heard = (song: Song, at: number) =>
   Math.abs(at * 4 - Math.round(at * 4)) < 0.01 ? swung(song, at) : at
 
@@ -107,6 +109,8 @@ export function noteOf(
   // Long notes end on a line as well. A short one stays as short as it was.
   const end = grid && to - from >= grid * 0.75 ? Math.max(start + grid, nearestLine(song, to, grid)) : 0
   const lasts = end ? end - start : grid ? to - from : to - start
+  // As played is as played: on a line, the swing would move it once more.
+  if (!grid && heard(song, at) !== at) at = round(Math.round(at * 4) / 4 + beside)
   const length = pitched ? round(clamp(lasts, shortest, loop - at)) : 0.24
   return {
     note: { pitch, at, length, velocity: +clamp(velocity, 0.01, 1).toFixed(3) },

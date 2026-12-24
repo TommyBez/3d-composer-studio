@@ -12,7 +12,7 @@ import { Cable, Circle, Minus, Plus, SlidersHorizontal, Square, X } from "lucide
 import { homeOf } from "../../hands/hands.ts"
 import { grids, highest, noteUnder, padKeys, pianoKeys, piecesOf } from "../../hands/keys.ts"
 import { hitNames } from "../../music/catalog.ts"
-import { arrangeTrack } from "../../music/score.ts"
+import { wholePart } from "../../music/score.ts"
 import { instruments, isPitched, loopBeats, trackName, type TrackId } from "../../music/session.ts"
 import { chordAt, clamp, mod, noteName } from "../../music/theory.ts"
 import { IconButton, Popover, Segmented, Select } from "../controls.tsx"
@@ -33,10 +33,11 @@ export const KeysBar = memo(function KeysBar() {
   }))
   // A take keeps its track, whatever is selected meanwhile.
   const { base } = useStore(hands, ({ base, track }) => ({ base, track }))
+  const letter = useLetters()
   useComputerKeys()
   // Every track is played where its notes are.
   useEffect(() => {
-    if (track) hands.set({ base: homeOf(arrangeTrack(s.song, track), track) })
+    if (track) hands.set({ base: homeOf(wholePart(s.song, track), track) })
   }, [track, hands, s])
   return (
     <section
@@ -57,7 +58,7 @@ export const KeysBar = memo(function KeysBar() {
               size={13}
               className="small"
               label="Lower keys"
-              keys="Z"
+              keys={letter("KeyZ")}
               disabled={base < 24}
               onClick={() => hands.set({ base: base - 12 })}
             />
@@ -67,7 +68,7 @@ export const KeysBar = memo(function KeysBar() {
               size={13}
               className="small"
               label="Higher keys"
-              keys="X"
+              keys={letter("KeyX")}
               disabled={base > 84}
               onClick={() => hands.set({ base: base + 12 })}
             />
@@ -395,7 +396,12 @@ const playing = new Set([...pianoKeys, ...padKeys])
 function useComputerKeys() {
   const { studio: s, ui, hands } = useApp()
   useEffect(() => {
+    // A Mac does not say which keys are let go while ⌘ is down.
+    function command({ key }: KeyboardEvent) {
+      if (key === "Meta") for (const code of [...hands.held.keys()]) if (playing.has(code)) hands.lift(code)
+    }
     function down(e: KeyboardEvent) {
+      command(e)
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || ui.dialog || s.locked) return
       if (takesLetters(e.target)) return
       const { track, base, velocity } = hands
@@ -407,14 +413,19 @@ function useComputerKeys() {
       } else if (e.code === "KeyC" || e.code === "KeyV") {
         hands.set({ velocity: velocity + (e.code === "KeyC" ? -0.1 : 0.1) })
         s.notify("Strength " + Math.round(hands.velocity * 100) + "%")
-      } else if (e.key === "Escape" && !s.recorder.listening && !s.working && !s.projection) {
-        if (openLayer()) return
+      } else if (e.key === "Escape" && !s.projection) {
+        // What is under way stops first.
+        const { listening, analysing } = s.recorder
+        if (listening || analysing || s.working || openLayer()) return
         ui.set({ keys: false })
       } else if (!playing.has(e.code)) return
       e.preventDefault()
       e.stopImmediatePropagation()
     }
-    const up = (e: KeyboardEvent) => hands.lift(e.code, e.timeStamp)
+    function up(e: KeyboardEvent) {
+      command(e)
+      hands.lift(e.code, e.timeStamp)
+    }
     window.addEventListener("keydown", down, true)
     window.addEventListener("keyup", up, true)
     return () => {

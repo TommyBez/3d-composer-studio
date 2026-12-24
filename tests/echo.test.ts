@@ -353,6 +353,7 @@ test("la trascrizione riceve gli stessi campioni della frase finale, anche se la
     changed() {},
     error: assert.fail,
     cancelSpeech() {},
+    unlocked: async () => {},
     take() {},
     piano() {},
     melody() {},

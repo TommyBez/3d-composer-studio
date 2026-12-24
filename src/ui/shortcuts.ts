@@ -12,6 +12,11 @@ const buttons = "button, summary, a, input[type=checkbox], input[type=radio], in
 // What is open over the studio, and closes with Escape by itself. A tip is not.
 export const openLayer = () => document.querySelector("dialog[open], [popover=auto]:popover-open")
 
+// A keyboard with another alphabet has the shortcuts where Latin letters are
+// printed on it too.
+const letterOf = ({ key, code }: KeyboardEvent) =>
+  (key.length === 1 && key > "\x7f" && /^Key(.)$/.exec(code)?.[1].toLowerCase()) || key.toLowerCase()
+
 // The keys that work anywhere in the studio. A panel that has a use of its own
 // for one of them prevents its default action.
 export function useShortcuts() {
@@ -39,7 +44,7 @@ export function useShortcuts() {
     function escape() {
       const { recorder } = s
       if (recorder.listening || recorder.opening || s.locked) recorder.cancel()
-      else if (s.working) s.abortCommands()
+      else if (s.working || recorder.analysing) s.abortCommands()
       else if (s.projection) s.toggleProjection()
       else if (ui.view === "stage") ui.set({ view: "studio" })
       else return false
@@ -52,7 +57,7 @@ export function useShortcuts() {
     const walked = ({ key }: KeyboardEvent) => /^(Tab|Arrow|Enter)/.test(key) && (pointing = false)
     const pressable = (target: Element) => target.closest(pointing ? "[role=menu] :is(button, a)" : buttons)
     function choose(e: KeyboardEvent, target: Element) {
-      const key = e.key.toLowerCase()
+      const key = letterOf(e)
       if (e.metaKey || e.ctrlKey) {
         const run = command[key]
         if (!run || e.altKey) return

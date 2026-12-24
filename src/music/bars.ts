@@ -1,54 +1,95 @@
-import { maxNotes } from "./notation.ts"
-import { loopBeats, maxBars, setTrack, trackIds, type Note, type Song, type TrackId } from "./session.ts"
+import { maxNotes, maxStrokes } from "./notation.ts"
+import {
+  loopBeats,
+  maxBars,
+  setTrack,
+  trackIds,
+  type Channel,
+  type Note,
+  type PianoPattern,
+  type Song,
+  type Take,
+  type TrackId,
+} from "./session.ts"
 import { chordAt, mod, pitchNames } from "./theory.ts"
 
-// Written notes and silent bars stay where they are in the music when the song
-// grows or shrinks before them. Styles, figures and patterns follow the
-// progression by themselves.
-function eachPart(song: Song, move: (notes: Note[]) => Note[], shift: (bar: number) => number[]) {
+// How a song changes around one of its bars.
+type Change = {
+  // The places a bar has afterwards.
+  bars: (bar: number) => number[]
+  notes: <T extends Timed>(notes: T[]) => T[]
+}
+type Timed = Pick<Note, "at" | "length">
+
+// What is written stays where it is in the music when the song grows or shrinks
+// before it. Styles follow the progression by themselves, and so does a rhythm
+// of a single bar. A longer one is written out over the song first: every bar
+// has its own part of it.
+function eachPart(song: Song, change: Change) {
+  const count = song.progression.length
   let next = song
   for (const id of trackIds(song)) {
-    const { notes, rests } = song.tracks[id]
-    if (notes) next = setTrack(next, id, { notes: move(notes) })
-    if (rests) next = setTrack(next, id, { rests: rests.flatMap(shift) })
+    const { notes, figure, pattern, rests } = song.tracks[id]
+    let patch: Partial<Channel> | undefined
+    if (notes) {
+      patch = { notes: change.notes(notes) }
+      if (patch.notes!.length > maxNotes) throw new Error(`A track can hold up to ${maxNotes} notes.`)
+    } else if (figure && figure.length > 16) patch = figureAfter(figure, count, change)
+    else if (pattern && pattern.period > 4) patch = patternAfter(pattern, count, change)
+    if (rests) patch = { ...patch, rests: rests.flatMap(change.bars) }
+    if (patch) next = setTrack(next, id, patch)
   }
   return next
 }
-
-// Repeats the bar `at` right after itself, with everything that is written in it.
-export function repeatBar(song: Song, at: number): Song {
-  const { progression } = song
-  if (progression.length >= maxBars) throw new Error(`A song can have up to ${maxBars} bars.`)
-  const from = at * 4
-  const to = from + 4
-  const next = eachPart(
-    song,
-    (notes) => {
-      // A song that was longer keeps the notes after its end. The last ones
-      // would leave the longest song there can be, and no file could hold them.
-      const longer = notes
-        .flatMap((n) => {
-          if (n.at < from) return [n]
-          if (n.at >= to) return [{ ...n, at: n.at + 4 }]
-          return [n, { ...n, at: n.at + 4 }]
-        })
-        .filter((n) => n.at < maxBars * 4)
-      if (longer.length > maxNotes) throw new Error(`A track can hold up to ${maxNotes} notes.`)
-      return longer.sort((a, b) => a.at - b.at || a.pitch - b.pitch)
-    },
-    (bar) => (bar < at ? [bar] : bar > at ? [bar + 1] : [bar, bar + 1]),
-  )
-  return { ...next, progression: progression.toSpliced(at, 0, progression[at]) }
+function figureAfter(figure: string, count: number, change: Change): Partial<Channel> {
+  const bars = figure.match(/.{16}/g)!
+  const all = Array.from({ length: Math.max(count, bars.length) }, (_, i) => bars[i % bars.length])
+  const next = all.flatMap((bar, i) => change.bars(i).map(() => bar)).slice(0, maxBars)
+  // Without attacks it would be no figure at all, and the style would play.
+  return next.some((bar) => /[1-8x]/.test(bar)) ? { figure: next.join("") } : { notes: [] }
+}
+function patternAfter({ period, strokes }: PianoPattern, count: number, change: Change): Partial<Channel> {
+  const bars = Math.max(count, period / 4)
+  const laps = Array.from({ length: Math.ceil((bars * 4) / period) }, (_, lap) => lap * period)
+  const all = laps.flatMap((from) => strokes.map((s) => ({ ...s, at: s.at + from })))
+  const next = change.notes(all.filter((s) => s.at < bars * 4))
+  if (next.length > maxStrokes) throw new Error(`A rhythm can hold up to ${maxStrokes} chords.`)
+  const after = Array.from({ length: bars }, (_, i) => change.bars(i).length).reduce((a, b) => a + b, 0)
+  return next.length ? { pattern: { period: Math.min(after, maxBars) * 4, strokes: next } } : { notes: [] }
 }
 
-export function removeBar(song: Song, at: number): Song {
-  const { progression } = song
-  if (progression.length < 2) return song
-  const from = at * 4
-  const to = from + 4
-  const next = eachPart(
-    song,
-    (notes) =>
+const inTime = (a: Timed & { pitch?: number }, b: Timed & { pitch?: number }) =>
+  a.at - b.at || (a.pitch ?? 0) - (b.pitch ?? 0)
+
+const repeating = (at: number): Change => {
+  const [from, to] = [at * 4, at * 4 + 4]
+  return {
+    bars: (bar) => (bar < at ? [bar] : bar > at ? [bar + 1] : [bar, bar + 1]),
+    notes: (notes) =>
+      notes
+        .flatMap((n) => {
+          if (n.at >= to) return [{ ...n, at: n.at + 4 }]
+          // Its copy strikes the same key again.
+          if (n.at >= from)
+            return [
+              { ...n, length: Math.min(n.length, 4) },
+              { ...n, at: n.at + 4 },
+            ]
+          // What is held through the whole bar is held through both.
+          const held = n.at + n.length > to - 1e-6
+          return [held ? { ...n, length: Math.min(n.length + 4, maxBars * 4) } : n]
+        })
+        // A song that was longer keeps the notes after its end. The last ones
+        // would leave the longest song there can be, and no file could hold them.
+        .filter((n) => n.at < maxBars * 4)
+        .sort(inTime),
+  }
+}
+const removing = (at: number): Change => {
+  const [from, to] = [at * 4, at * 4 + 4]
+  return {
+    bars: (bar) => (bar < at ? [bar] : bar > at ? [bar - 1] : []),
+    notes: (notes) =>
       notes.flatMap((n) => {
         if (n.at >= to) return [{ ...n, at: n.at - 4 }]
         if (n.at >= from) return []
@@ -56,9 +97,60 @@ export function removeBar(song: Song, at: number): Song {
         const inside = Math.min(n.at + n.length, to) - from
         return [inside > 0 ? { ...n, length: Math.max(0.05, n.length - inside) } : n]
       }),
-    (bar) => (bar < at ? [bar] : bar > at ? [bar - 1] : []),
-  )
-  return { ...next, progression: progression.toSpliced(at, 1) }
+  }
+}
+
+// Repeats the bar `at` right after itself, with everything that is written in it.
+export function repeatBar(song: Song, at: number): Song {
+  const { progression } = song
+  if (progression.length >= maxBars) throw new Error(`A song can have up to ${maxBars} bars.`)
+  const next = eachPart(song, repeating(at))
+  return { ...next, progression: progression.toSpliced(at, 0, progression[at]) }
+}
+
+export function removeBar(song: Song, at: number): Song {
+  const { progression } = song
+  if (progression.length < 2) return song
+  return { ...eachPart(song, removing(at)), progression: progression.toSpliced(at, 1) }
+}
+
+// The recorded voice goes along with a song of `count` bars, where the bar `at`
+// is repeated or removed. It is laid out as it is heard, over and over up to the
+// end of the song, and joined again where it is cut.
+export function takeAfter(take: Take, count: number, at: number, what: "repeat" | "remove"): Take {
+  const { samples, sampleRate, bpm, beats } = take
+  const place = (bar: number) => Math.round((bar * sampleRate * 4 * 60) / bpm)
+  const length = Math.max(count, Math.ceil(beats / 4))
+  const heard = laidOut(samples, place(length), Math.round(sampleRate / 250))
+  const change = what === "repeat" ? repeating(at) : removing(at)
+  const order = Array.from({ length }, (_, bar) => bar)
+    .flatMap((bar) => change.bars(bar).map(() => bar))
+    .slice(0, maxBars)
+  const next = new Float32Array(place(order.length))
+  const fade = Math.round(sampleRate / 100)
+  for (const [i, bar] of order.entries()) {
+    const [start, from] = [place(i), place(bar)]
+    next.set(heard.subarray(from, from + place(i + 1) - start), start)
+    if (!i || order[i - 1] === bar - 1) continue
+    // The sound of the bar before goes on under the first instants of this one.
+    const before = place(order[i - 1]) + start - place(i - 1)
+    for (let j = 0; j < fade; j++)
+      next[start + j] = (next[start + j] * j + (heard[before + j] ?? 0) * (fade - j)) / fade
+  }
+  return { samples: next, sampleRate, bpm, beats: order.length * 4 }
+}
+// A loop from its beginning, over and over. Its ends come and go in a moment.
+export function laidOut(samples: Float32Array, length: number, ramp: number) {
+  const out = new Float32Array(length)
+  for (let start = 0; start < length; start += samples.length) {
+    const count = Math.min(samples.length, length - start)
+    out.set(samples.subarray(0, count), start)
+    for (let j = 0; j < Math.min(ramp, count / 2); j++) {
+      out[start + j] *= j / ramp
+      out[start + count - j - 1] *= j / ramp
+    }
+  }
+  return out
 }
 
 export function changeChord(song: Song, at: number, chord: string): Song {

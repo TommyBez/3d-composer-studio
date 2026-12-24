@@ -68,7 +68,7 @@ const percent = (n: number) => Math.round(n * 100)
 const number = (arg = "") => (/^-?\d{1,3}$/.test(arg) ? Number(arg) : NaN)
 const isPercussion = (id: TrackId) => roleOf(id) === "drums" || roleOf(id) === "percussion"
 const isKeyboard = (id: TrackId) => roleOf(id) === "piano" || roleOf(id) === "harmony"
-const isWritten = (c: Channel) => !!(c.notes || c.figure || c.pattern)
+export const isWritten = (c: Channel) => !!(c.notes || c.figure || c.pattern)
 // As the knobs show them: the bands of the equalizer in dB, all the rest in percent.
 const shown = (param: string, value: number, reach: number) => {
   if (!["low", "mid", "high"].includes(param)) return percent(value) + "%"
@@ -91,13 +91,20 @@ export function dropTrack(song: Song, id: TrackId): Song {
   return { ...song, tracks: { ...song.tracks, [id]: session().tracks[id] } }
 }
 
-// The hits of a hand percussion move to the matching ones of the next.
+// The hits of a hand percussion move to the matching ones of the next. One that
+// has fewer of them does not make the others forgotten: whoever tries a few
+// instruments always starts from the rhythm as it was written.
+const origins = new WeakMap<Note[], { notes: Note[]; instrument: Instrument }>()
 export function changeSound(song: Song, id: TrackId, instrument: Instrument): Partial<Channel> {
-  const { notes, instrument: old } = song.tracks[id]
+  const { notes } = song.tracks[id]
   if (!notes || roleOf(id) !== "percussion") return { instrument }
-  const [from, to] = [old, instrument].map((sound) => [...lanesOf(sound).values()])
+  const origin = origins.get(notes) ?? { notes, instrument: song.tracks[id].instrument }
+  if (instrument === origin.instrument) return { instrument, notes: origin.notes }
+  const [from, to] = [origin.instrument, instrument].map((sound) => [...lanesOf(sound).values()])
   const moved = (hit: number) => to[Math.max(0, from.indexOf(hit)) % to.length]
-  return { instrument, notes: notes.map((n) => ({ ...n, pitch: moved(n.pitch) })) }
+  const next = origin.notes.map((n) => ({ ...n, pitch: moved(n.pitch) }))
+  origins.set(next, origin)
+  return { instrument, notes: next }
 }
 
 // The other edits of an answer depend on this one: apply all of them or none.
@@ -280,7 +287,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
   const unread = new Set<TrackId>()
   const removed = new Set<TrackId>()
   const add = (id: TrackId, patch: Partial<Channel>, label: string) => {
-    if (id === "vocal" && patch.enabled && !hasVoice) {
+    if (id === "vocal" && (patch.enabled || patch.solo) && !hasVoice) {
       needsVoice = true
       patch.enabled = false
     }
@@ -447,7 +454,7 @@ export function applyEdits(original: Song, edits: string[], hasVoice = false): C
         case "solo":
           for (const other of trackIds(song))
             if (song.tracks[other].solo) song = setTrack(song, other, { solo: false })
-          add(id, { enabled: true, solo: true }, title + " · Solo")
+          add(id, { solo: true, volume: current.volume || 0.7 }, title + " · Solo")
           break
         case "sound": {
           const instrument = value as Instrument
@@ -630,7 +637,12 @@ export function describe(song: Song, last?: TrackId, hasVoice = false) {
   const bars = song.progression.length
   const parts = trackIds(song)
     .filter(
-      (id) => song.tracks[id].enabled || isWritten(song.tracks[id]) || isExtra(id) || restText(song, id),
+      (id) =>
+        song.tracks[id].enabled ||
+        song.tracks[id].solo ||
+        isWritten(song.tracks[id]) ||
+        isExtra(id) ||
+        restText(song, id),
     )
     .map((id) => {
       const c = song.tracks[id]

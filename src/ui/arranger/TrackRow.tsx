@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef, type CSSProperties } from "react"
 import { Copy, Dices, Ellipsis, KeyboardMusic, Replace, Trash2 } from "lucide-react"
+import { restSpans } from "../../music/bars.ts"
 import { arrangeTrack } from "../../music/score.ts"
 import { audible, instruments, trackName, type TrackId } from "../../music/session.ts"
 import { IconButton, Lamp, LevelMeter, Menu, MenuItem, Popover, Slider } from "../controls.tsx"
@@ -72,7 +73,7 @@ const TrackHead = memo(function TrackHead({ id }: { id: TrackId }) {
           tone="solo"
           label={"Solo " + name}
           disabled={locked}
-          onClick={() => s.track(id, { enabled: true, solo: !channel.solo })}
+          onClick={() => s.track(id, { solo: !channel.solo })}
         >
           S
         </Lamp>
@@ -177,18 +178,23 @@ const focusTrack = (id?: TrackId) =>
 
 function Clip({ id, heard, bar, bars, width, left }: RowProps & { heard: boolean }) {
   const { studio: s } = useApp()
-  const { notes, take, sound } = useStore(s, ({ song, project }) => ({
+  const { notes, take, sound, rests } = useStore(s, ({ song, project }) => ({
     // An unchanged part keeps its identity, see arrangeTrack.
     notes: arrangeTrack(song, id),
     take: id === "vocal" ? project.take : undefined,
     sound: song.tracks[id].instrument,
+    rests: song.tracks[id].rests,
   }))
   const canvas = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     if (!width) return
-    const look = { bar, bars, width, left, height, heard, color: trackColor(id) }
+    const look = {
+      ...{ bar, bars, width, left, height, heard },
+      color: trackColor(id),
+      rests: restSpans(s.song, id),
+    }
     if (take) drawVoice(canvas.current!, take, look)
     else drawNotes(canvas.current!, s.song, id, notes, look)
-  }, [s, id, notes, take, sound, heard, bar, bars, width, left])
+  }, [s, id, notes, take, sound, rests, heard, bar, bars, width, left])
   return <canvas ref={canvas} style={{ width, height }} aria-hidden="true" />
 }

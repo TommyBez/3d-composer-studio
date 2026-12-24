@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { arrangeTrack } from "../src/music/score.ts"
+import { arrangeTrack, wholePart } from "../src/music/score.ts"
 import { loopBeats, session, setTrack, type Note, type Song } from "../src/music/session.ts"
 import { openStudio } from "./page.ts"
 
@@ -148,8 +148,9 @@ test("chi ci ripensa durante il conteggio ritrova tutto com’era", async ({ pag
 })
 
 test("una registrazione resta sulla sua traccia, qualunque cosa accada intorno", async ({ page }) => {
-  const { errors, saved } = await openStudio(page, { project: { song } })
-  const notesOf = async (id: "lead" | "piano") => (await saved()).song.tracks[id].notes
+  const quiet = setTrack(song, "piano", { enabled: false })
+  const { errors, saved } = await openStudio(page, { project: { song: quiet } })
+  const notesOf = async (id: "lead" | "arp" | "piano") => (await saved()).song.tracks[id].notes
   const selected = page.locator(".track.selected")
   await choose(page, "Melody")
   await page.keyboard.press("k")
@@ -161,7 +162,7 @@ test("una registrazione resta sulla sua traccia, qualunque cosa accada intorno",
   await record.click()
   await expect(record).toHaveText("Stop")
   await play(page, [["KeyA", 0, 200]])
-  await page.getByRole("button", { name: "Mute Piano" }).click()
+  await page.getByRole("button", { name: "Mute Arpeggio" }).click()
   await choose(page, "Bass")
   await expect(bar.getByText("Melody")).toBeVisible()
   await play(page, [["KeyD", 0, 200]])
@@ -174,7 +175,7 @@ test("una registrazione resta sulla sua traccia, qualunque cosa accada intorno",
   const { song: after } = await saved()
   expect(after.tracks.lead.notes!.map((n) => n.pitch).sort()).toEqual([lowest, lowest + 4, lowest + 7])
   expect(after.tracks.bass).toEqual(song.tracks.bass)
-  expect(after.tracks.piano.enabled).toBe(false)
+  expect(after.tracks.arp.enabled).toBe(false)
   await expect(selected).toHaveAttribute("aria-label", /Bass/)
 
   // Undone halfway, a take that replaces the part starts it over again.
@@ -189,14 +190,22 @@ test("una registrazione resta sulla sua traccia, qualunque cosa accada intorno",
   await expect.poll(async () => (await notesOf("lead"))!.map((n) => n.pitch)).toEqual([lowest + 4])
   await record.click()
 
-  // Added to a track that was off, there is only what has been played.
-  await choose(page, "Piano")
+  // Added to a track that was off, there is only what has been played: nobody has
+  // heard the rest. A rhythm that somebody has written stays under it.
   await bar.getByRole("radio", { name: "Add to the part" }).click()
-  await record.click()
-  await play(page, [["KeyA", 0, 150]])
-  await expect.poll(async () => (await notesOf("piano"))?.length).toBe(1)
-  await record.click()
-  expect((await saved()).song.tracks.piano.enabled).toBe(true)
+  for (const [id, name] of [
+    ["arp", "Arpeggio"],
+    ["piano", "Piano"],
+  ] as const) {
+    await choose(page, name)
+    await record.click()
+    await play(page, [["KeyA", 0, 150]])
+    const count = async () => (await notesOf(id))?.length ?? 0
+    if (id === "arp") await expect.poll(count).toBe(1)
+    else await expect.poll(count).toBeGreaterThan(wholePart(song, "piano").length)
+    await record.click()
+    expect((await saved()).song.tracks[id].enabled).toBe(true)
+  }
   expect(errors).toEqual([])
 })
 

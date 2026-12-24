@@ -69,10 +69,11 @@ export function arrangeTrack(song: Song, id: TrackId): Note[] {
 // A note that begins in a silent bar goes, one that would ring into it stops at
 // the bar line. An attack this early, in beats, is that of the next bar.
 const early = 0.045
+export const barOf = (at: number) => Math.floor((at + early) / 4)
 function leaveOut(notes: Note[], rests: number[], bars: number) {
   const silent = new Set(rests)
   return notes.flatMap((n) => {
-    const first = Math.floor((n.at + early) / 4)
+    const first = barOf(n.at)
     if (silent.has(first % bars)) return []
     const end = n.at + n.length - 1e-6
     for (let bar = first + 1; bar * 4 < end; bar++)

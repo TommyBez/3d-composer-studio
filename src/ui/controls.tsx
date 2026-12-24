@@ -13,12 +13,23 @@ import {
   type SelectHTMLAttributes,
 } from "react"
 import { ChevronDown, X, type LucideIcon } from "lucide-react"
-import { clamp } from "../music/theory.ts"
+import { clamp, mod } from "../music/theory.ts"
 import { useFrames } from "./frames.ts"
 import { meterHeight, showPercent } from "./levels.ts"
 import { drag } from "./pointer.ts"
 
 type Native = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
+
+// "Mod+Z" is ⌘Z on the keyboards of Apple, and Ctrl+Z on all the others.
+const apple = /Mac|iPhone|iPad/.test(navigator.platform)
+const shownKeys = (keys: string) =>
+  apple
+    ? keys.replace("Shift+", "⇧").replace("Mod+", "⌘")
+    : keys.replace("Shift+Mod", "Ctrl+Shift").replace("Mod", "Ctrl")
+const spokenKeys = (keys: string) =>
+  keys.includes("Mod") ? keys.replace("Mod", "Control") + " " + keys.replace("Mod", "Meta") : keys
+export const shortcut = (keys?: string) =>
+  keys ? { "data-keys": shownKeys(keys), "aria-keyshortcuts": spokenKeys(keys) } : {}
 
 /* Buttons */
 
@@ -42,8 +53,7 @@ export function Button({
       type="button"
       className={"button " + kind + " " + className}
       data-tip={tip}
-      data-keys={keys}
-      aria-keyshortcuts={keys}
+      {...shortcut(keys)}
       {...props}
     >
       {Icon && <Icon size={15} strokeWidth={2} />}
@@ -66,9 +76,8 @@ export function IconButton({
       type="button"
       className={"icon-button " + className + (active ? " active" : "")}
       aria-label={label}
-      aria-keyshortcuts={keys}
       data-tip={label}
-      data-keys={keys}
+      {...shortcut(keys)}
       {...props}
     >
       <Icon size={size} strokeWidth={1.9} />
@@ -113,6 +122,19 @@ export function Toggle({
   )
 }
 
+// Buttons of which one is on are a single stop for the Tab key. The arrows
+// choose among them.
+export const walkRadios =
+  <T extends string>(values: readonly T[], value: T, change: (value: T) => void) =>
+  (e: KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const next = mod(values.indexOf(value) + step, values.length)
+    change(values[next])
+    ;(e.currentTarget.children[next] as HTMLElement | undefined)?.focus()
+  }
+
 export function Segmented<T extends string>({
   label,
   value,
@@ -126,23 +148,16 @@ export function Segmented<T extends string>({
   change: (value: T) => void
   className?: string
 }) {
-  const group = useRef<HTMLDivElement>(null)
-  function walk(e: KeyboardEvent) {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
-    if (!step) return
-    e.preventDefault()
-    const at = options.findIndex((option) => option.value === value)
-    const next = (at + step + options.length) % options.length
-    change(options[next].value)
-    ;(group.current?.children[next] as HTMLElement | undefined)?.focus()
-  }
   return (
     <div
-      ref={group}
       role="radiogroup"
       aria-label={label}
       className={"segmented " + className}
-      onKeyDown={walk}
+      onKeyDown={walkRadios(
+        options.map((option) => option.value),
+        value,
+        change,
+      )}
     >
       {options.map((option) => (
         <button
@@ -152,7 +167,7 @@ export function Segmented<T extends string>({
           aria-checked={option.value === value}
           aria-label={option.label}
           data-tip={option.label}
-          data-keys={option.keys}
+          {...shortcut(option.keys)}
           tabIndex={option.value === value ? 0 : -1}
           onClick={() => change(option.value)}
         >
@@ -193,7 +208,7 @@ export function Select({
 
 export const Keys = ({ children }: { children: string }) => (
   <kbd className="keys" aria-hidden="true">
-    {children}
+    {shownKeys(children)}
   </kbd>
 )
 

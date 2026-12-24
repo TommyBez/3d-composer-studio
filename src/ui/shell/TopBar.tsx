@@ -11,6 +11,7 @@ import {
   LibraryBig,
   Maximize,
   Metronome,
+  Minimize,
   Pause,
   Play,
   Redo2,
@@ -33,6 +34,7 @@ import {
   Popover,
   Segmented,
   Select,
+  shortcut,
 } from "../controls.tsx"
 import { useFrames, write } from "../frames.ts"
 import { showDb, toDb } from "../levels.ts"
@@ -130,13 +132,17 @@ const saving = {
 }
 function ProjectName() {
   const { studio: s } = useApp()
-  const { name, saved, isNew } = useStore(s, (s) => ({
+  const { name, saved, isNew, locked } = useStore(s, (s) => ({
     name: s.project.name ?? "",
     saved: s.saved,
     isNew: s.isNew,
+    locked: s.locked,
   }))
+  // What is being typed, with its spaces. It is stored at every letter: the page
+  // may be closed without leaving the field. All of it is one step to undo.
   const [text, setText] = useState<string>()
-  const shown = text ?? name
+  const typing = useRef({ from: "", key: "" })
+  const store = (text: string) => s.rename(text, typing.current.key)
   useEffect(() => {
     document.title = name ? name + " · 3D Composer Studio" : "3D Composer Studio"
   }, [name])
@@ -148,18 +154,19 @@ function ProjectName() {
         spellCheck="false"
         autoComplete="off"
         maxLength={maxName}
-        value={shown}
+        readOnly={locked}
+        value={text ?? name}
         onFocus={(e) => {
-          setText(name)
+          typing.current = { from: name, key: "name-" + e.timeStamp }
           e.currentTarget.select()
         }}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={() => {
-          if (text !== undefined && text.trim() !== name) s.rename(text)
-          setText(undefined)
+        onChange={(e) => {
+          setText(e.target.value)
+          store(e.target.value)
         }}
+        onBlur={() => setText(undefined)}
         onKeyDown={(e) => {
-          if (e.key === "Escape") setText(name)
+          if (e.key === "Escape" && text !== undefined) store(typing.current.from)
           if (e.key === "Enter" || e.key === "Escape") {
             e.stopPropagation()
             requestAnimationFrame(() => (document.activeElement as HTMLElement | null)?.blur())
@@ -198,9 +205,8 @@ function TransportButtons() {
         type="button"
         className={"play" + (playing ? " playing" : "")}
         aria-label={locked ? "Finish recording" : playing ? "Pause" : "Play"}
-        aria-keyshortcuts="Space"
         data-tip={locked ? "Finish recording" : playing ? "Pause" : "Play"}
-        data-keys="Space"
+        {...shortcut("Space")}
         onClick={s.toggle}
       >
         {locked ? (
@@ -331,8 +337,15 @@ function Changes() {
   }))
   return (
     <div className="pair">
-      <IconButton icon={Undo2} label="Undo" keys="⌘Z" disabled={!undo} onClick={() => s.undo()} />
-      <IconButton icon={Redo2} label="Redo" keys="⇧⌘Z" disabled={!redo} onClick={() => s.undo(true)} />
+      {/* Whoever goes back with the keyboard stays on the button after the last step. */}
+      <IconButton icon={Undo2} label="Undo" keys="Mod+Z" aria-disabled={!undo} onClick={() => s.undo()} />
+      <IconButton
+        icon={Redo2}
+        label="Redo"
+        keys="Shift+Mod+Z"
+        aria-disabled={!redo}
+        onClick={() => s.undo(true)}
+      />
     </div>
   )
 }
@@ -340,6 +353,7 @@ function Changes() {
 function ViewSwitch() {
   const { studio: s, ui } = useApp()
   const { view } = useStore(ui, ({ view }) => ({ view }))
+  const { projection } = useStore(s, ({ projection }) => ({ projection }))
   return (
     <>
       <Segmented
@@ -351,8 +365,13 @@ function ViewSwitch() {
         ]}
         change={(view) => ui.set({ view })}
       />
-      {view === "stage" && (
-        <IconButton icon={Maximize} label="Full screen" keys="F" onClick={s.toggleProjection} />
+      {(view === "stage" || projection) && (
+        <IconButton
+          icon={projection ? Minimize : Maximize}
+          label={projection ? "Leave full screen" : "Full screen"}
+          keys="F"
+          onClick={s.toggleProjection}
+        />
       )}
     </>
   )

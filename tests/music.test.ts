@@ -264,7 +264,7 @@ test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifi
     }))
   const patches: ((song: Song, id: TrackId) => Partial<Channel>)[] = [
     (song, id) => ({ enabled: !song.tracks[id].enabled }),
-    (song, id) => ({ enabled: true, solo: !song.tracks[id].solo }),
+    (song, id) => ({ solo: !song.tracks[id].solo }),
     (_, id) => ({ instrument: pick(tracks[roleOf(id)].sounds) }),
     () => ({ volume: pick([0, 0.3, 0.8]) }),
     () => ({ variant: Math.floor(random() * 12), notes: undefined }),

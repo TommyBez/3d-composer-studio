@@ -178,9 +178,10 @@ export function trackIds({ tracks }: Song) {
   }
   return list
 }
-export const anySolo = (s: Song) => trackIds(s).some((id) => s.tracks[id].solo && s.tracks[id].enabled)
+export const anySolo = (s: Song) => trackIds(s).some((id) => s.tracks[id].solo)
+// A track that is off is heard as long as it is alone, and is off again after.
 export const audible = (s: Song, id: TrackId) =>
-  s.tracks[id].enabled && s.tracks[id].volume > 0 && (!anySolo(s) || s.tracks[id].solo)
+  s.tracks[id].volume > 0 && (anySolo(s) ? s.tracks[id].solo : s.tracks[id].enabled)
 export function isPitched(id: TrackId) {
   const role = roleOf(id)
   return role !== "vocal" && role !== "percussion" && role !== "drums"
@@ -318,7 +319,7 @@ export function setTrack(song: Song, id: TrackId, patch: Partial<Channel>): Song
     edited.notes = undefined
   }
   if (patch.rests) edited.rests = restsFrom(patch.rests)
-  if (!edited.enabled) edited.solo = false
+  if (patch.enabled === false) edited.solo = false
   if (!tracks[roleOf(id)].sounds.includes(edited.instrument)) throw new Error("Incompatible instrument")
   const next = { ...song, tracks: { ...song.tracks, [id]: edited } }
   // They are the same tracks: a drag does not sort them again at every step.

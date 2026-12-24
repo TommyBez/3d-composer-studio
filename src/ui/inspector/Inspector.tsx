@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type CSSProperties, type ReactNode } from "react"
+import { memo, useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from "react"
 import {
   ChevronLeft,
   ChevronRight,
@@ -27,10 +27,12 @@ import {
   type Instrument,
   type TrackId,
 } from "../../music/session.ts"
+import { isResting } from "../../music/bars.ts"
 import { mod } from "../../music/theory.ts"
 import { TrackMenu } from "../arranger/TrackRow.tsx"
-import { Button, IconButton, Knob, Toggle } from "../controls.tsx"
+import { Button, IconButton, Knob, Toggle, walkRadios } from "../controls.tsx"
 import { soundGroups, trackColor } from "../instruments.ts"
+import { drag } from "../pointer.ts"
 import { showPan } from "../levels.ts"
 import { shownTrack, useApp, useStore } from "../workspace.ts"
 import "./inspector.css"
@@ -178,6 +180,7 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
         </div>
       )}
       {!voice && <Pattern id={id} />}
+      <Bars id={id} />
       {ui.dock !== "notes" && !voice && (
         <Button icon={KeyboardMusic} className="wide" onClick={() => ui.set({ dock: "notes" })}>
           Edit notes
@@ -299,6 +302,70 @@ function Pattern({ id }: { id: TrackId }) {
   )
 }
 
+// The bars of the song, as lights: a track is silent where they are off.
+function Bars({ id }: { id: TrackId }) {
+  const { studio: s } = useApp()
+  const { song, locked } = useStore(s, ({ song, locked }) => ({ song, locked }))
+  const stroke = useRef({ count: 0, mouse: false })
+  const count = song.progression.length
+  if (count < 2) return null
+  const name = trackName(id)
+  // One stroke of the mouse does the same to all the bars it crosses. A finger
+  // may only want to scroll the page: it changes one when it is lifted.
+  function press(e: PointerEvent) {
+    const strip = e.currentTarget
+    const barAt = (x: number, y: number) => {
+      const cell = document.elementFromPoint(x, y)
+      return strip.contains(cell) ? (cell as HTMLElement).dataset.bar : undefined
+    }
+    stroke.current.mouse = e.pointerType === "mouse"
+    const first = barAt(e.clientX, e.clientY)
+    if (!stroke.current.mouse || e.button || locked || !first) return
+    const on = !isResting(s.song, id, +first)
+    const key = "rests-" + ++stroke.current.count
+    s.rest(id, [+first], on, key)
+    drag(e, {
+      move(_dx, _dy, { clientX, clientY }) {
+        const bar = barAt(clientX, clientY)
+        if (bar) s.rest(id, [+bar], on, key)
+      },
+    })
+  }
+  return (
+    <section className="group" aria-label="Bars">
+      <h3 className="caption">
+        Plays in
+        {!!song.tracks[id].rests?.length && (
+          <button
+            className="link"
+            disabled={locked}
+            onClick={() => s.rest(id, song.tracks[id].rests!, false)}
+          >
+            Every bar
+          </button>
+        )}
+      </h3>
+      <div className="bars-played" onPointerDown={press}>
+        {song.progression.map((_, bar) => {
+          const plays = !isResting(song, id, bar)
+          return (
+            <button
+              key={bar}
+              type="button"
+              data-bar={bar}
+              aria-pressed={plays}
+              aria-label={`${name} plays in bar ${bar + 1}`}
+              data-tip={`Bar ${bar + 1} · ${plays ? "Plays" : "Rests"}`}
+              disabled={locked}
+              onClick={(e) => !(e.detail && stroke.current.mouse) && s.rest(id, [bar], plays)}
+            />
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 const voices: [Instrument, string][] = [
   ["natural", "Tuned to the chords, leveled and doubled."],
   ["choir", "Harmonies that follow the chords."],
@@ -314,9 +381,19 @@ function VoicePicker() {
     locked,
   }))
   const file = useRef<HTMLInputElement>(null)
+  const choose = (voice: Instrument) => s.track("vocal", { instrument: voice, enabled: take })
   return (
     <div className="voice">
-      <div className="voices" role="radiogroup" aria-label="Voice sound">
+      <div
+        className="voices"
+        role="radiogroup"
+        aria-label="Voice sound"
+        onKeyDown={walkRadios(
+          voices.map(([voice]) => voice),
+          instrument,
+          choose,
+        )}
+      >
         {voices.map(([voice]) => (
           <button
             key={voice}
@@ -324,8 +401,9 @@ function VoicePicker() {
             role="radio"
             className="toggle"
             aria-checked={voice === instrument}
+            tabIndex={voice === instrument ? 0 : -1}
             disabled={locked}
-            onClick={() => s.track("vocal", { instrument: voice, enabled: take })}
+            onClick={() => choose(voice)}
           >
             {instruments[voice]}
           </button>

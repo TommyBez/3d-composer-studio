@@ -1,10 +1,9 @@
 import { memo, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { Minimize } from "lucide-react"
 import type { Hands } from "../hands/hands.ts"
 import type { Studio } from "../studio.ts"
 import { Arranger } from "./arranger/Arranger.tsx"
 import { Boundary, later, PageFault, PanelFault } from "./Boundary.tsx"
-import { IconButton, Tooltips } from "./controls.tsx"
+import { Tooltips } from "./controls.tsx"
 import { Dock } from "./dock/Dock.tsx"
 import { Inspector } from "./inspector/Inspector.tsx"
 import { KeysBar } from "./keys/KeysBar.tsx"
@@ -15,7 +14,7 @@ import { Notices } from "./shell/Notices.tsx"
 import { PaneBar } from "./shell/PaneBar.tsx"
 import { TopBar } from "./shell/TopBar.tsx"
 import { Start } from "./start/Start.tsx"
-import { takesLetters, useShortcuts } from "./shortcuts.ts"
+import { openLayer, takesLetters, useShortcuts } from "./shortcuts.ts"
 import { AppContext, useApp, useLayout, useStore, type DialogName, type Workspace } from "./workspace.ts"
 import "./shell/shell.css"
 
@@ -48,7 +47,7 @@ function Page() {
     playing: s.playing,
     listening: s.recorder.listening,
     projection: s.projection,
-    busy: !!s.working || s.exporting,
+    busy: !!(s.working || s.exporting),
   }))
   const { view, begun, keys, dialog } = useStore(ui, ({ view, begun, keys, dialog }) => ({
     view,
@@ -109,14 +108,6 @@ function Page() {
         </div>
       )}
       <Notices />
-      {projection && !quiet && (
-        <IconButton
-          icon={Minimize}
-          label="Leave full screen"
-          className="leave"
-          onClick={s.toggleProjection}
-        />
-      )}
       <Boundary
         key={dialog}
         failed={() => {
@@ -161,9 +152,12 @@ const pane = (name: string, content: ReactNode) => (
   </Boundary>
 )
 
-// Somebody who looks for a word leaves the keyboard alone for longer than that.
-const writing = () =>
-  takesLetters(document.activeElement) || !!document.querySelector<HTMLTextAreaElement>("#request")?.value
+// Somebody who looks for a word, or reads a menu, does nothing for longer than
+// that.
+const occupied = () =>
+  takesLetters(document.activeElement) ||
+  !!openLayer() ||
+  !!document.querySelector<HTMLTextAreaElement>("#request")?.value
 
 // True once nobody has touched the page for a while.
 function useQuiet(watching: boolean) {
@@ -172,7 +166,7 @@ function useQuiet(watching: boolean) {
   const wake = useCallback(() => {
     setQuiet(false)
     clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => (writing() ? wake() : setQuiet(true)), 3200)
+    timer.current = window.setTimeout(() => (occupied() ? wake() : setQuiet(true)), 3200)
   }, [])
   useEffect(() => {
     if (!watching) return

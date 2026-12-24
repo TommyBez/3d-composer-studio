@@ -169,6 +169,7 @@ test("una pausa breve non invia mezza frase e una frase confermata è riconosciu
       changed: nothing,
       error: assert.fail,
       cancelSpeech: nothing,
+      unlocked: async () => {},
       take: nothing,
       piano: nothing,
       melody: nothing,

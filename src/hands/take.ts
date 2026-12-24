@@ -1,4 +1,6 @@
-import { arrangeTrack } from "../music/score.ts"
+import { restBars } from "../music/bars.ts"
+import { isWritten } from "../music/edits.ts"
+import { barOf, wholePart } from "../music/score.ts"
 import { maxNotes } from "../music/notation.ts"
 import { loopBeats, secondsPerBeat, setTrack, type Note, type TrackId } from "../music/session.ts"
 import type { Studio } from "../studio.ts"
@@ -41,9 +43,11 @@ export class Take {
     const { tracks } = this.studio.song
     return Object.hasOwn(tracks, this.id) ? tracks[this.id] : undefined
   }
-  private change(notes: Note[]) {
+  // The track no longer rests in the bars where somebody plays.
+  private change(notes: Note[], bars: number[]) {
     const { studio: s, id, key } = this
-    s.commit({ ...s.project, song: setTrack(s.song, id, { enabled: true, notes }) }, key)
+    const song = setTrack(s.song, id, { enabled: true, notes })
+    s.commit({ ...s.project, song: restBars(song, id, bars, false) }, key)
   }
   // The first key clears the part, and so does the next one after an undo has
   // brought it back.
@@ -53,7 +57,8 @@ export class Take {
     this.former = { notes: part.notes }
     this.waiting = []
     // Bars left out of a shorter progression keep their notes.
-    this.change((part.notes ?? []).filter((n) => n.at >= loopBeats(s.song)))
+    const left = (part.notes ?? []).filter((n) => n.at >= loopBeats(s.song))
+    this.change(left, part.rests ?? [])
   }
   // A key let go at the given time.
   add(played: Played, when: number) {
@@ -83,9 +88,13 @@ export class Take {
     this.plan()
     if (!ready.length || !part) return
     // Nobody has heard the automatic part of a track that was off.
-    const before = part.notes ?? (part.enabled ? arrangeTrack(s.song, this.id) : [])
+    const before = part.notes ?? (isWritten(part) || part.enabled ? wholePart(s.song, this.id) : [])
     const notes = withNotes(before, ready)
     if (notes.length > maxNotes) s.error(`A track can hold up to ${maxNotes} notes.`)
-    else this.change(notes)
+    else
+      this.change(
+        notes,
+        ready.map(({ at }) => barOf(at)),
+      )
   }
 }

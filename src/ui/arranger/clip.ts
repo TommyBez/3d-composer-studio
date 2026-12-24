@@ -4,7 +4,14 @@ import { clamp } from "../../music/theory.ts"
 
 // The part of a loop that is on the page: pixels per bar, width and scroll.
 export type Span = { bar: number; width: number; left: number }
-type Surface = Span & { height: number; bars: number; color: string; heard: boolean }
+type Surface = Span & {
+  height: number
+  bars: number
+  color: string
+  heard: boolean
+  // Where the track is silent, from beat to beat.
+  rests: [from: number, to: number][]
+}
 
 const silent = "#5d5c68"
 
@@ -21,18 +28,24 @@ export function surface(canvas: HTMLCanvasElement, width: number, height: number
 
 function ground(
   context: CanvasRenderingContext2D,
-  { bar, bars, left, width, height, color, heard }: Surface,
+  { bar, bars, left, height, color, heard, rests }: Surface,
 ) {
-  const end = Math.min(width, bars * bar - left - 1)
+  const x = (beat: number) => (beat / 4) * bar - left
   context.fillStyle = heard ? color : silent
   context.globalAlpha = heard ? 0.17 : 0.1
   context.beginPath()
-  context.roundRect(-left - 0, 0, end + left, height, 5)
+  let start = 0
+  for (const [from, to] of [...rests, [bars * 4, 0]]) {
+    if (from > start) context.roundRect(x(start), 0, x(from) - x(start) - 1, height, 5)
+    start = to
+  }
   context.fill()
   // The bars, as folds of the same paper.
   context.globalAlpha = heard ? 0.2 : 0.14
+  const silence = new Set(rests.flat())
   for (let i = Math.max(1, Math.floor(left / bar)); i < bars; i++)
-    context.fillRect(Math.round(i * bar - left) - 0.5, 0, 1, height)
+    if (!silence.has(i * 4) && !rests.some(([from, to]) => from < i * 4 && i * 4 < to))
+      context.fillRect(Math.round(i * bar - left) - 0.5, 0, 1, height)
 }
 
 export function drawNotes(canvas: HTMLCanvasElement, song: Song, id: TrackId, notes: Note[], look: Surface) {
@@ -78,7 +91,7 @@ export function drawNotes(canvas: HTMLCanvasElement, song: Song, id: TrackId, no
 }
 
 export function drawVoice(canvas: HTMLCanvasElement, take: Take, look: Surface) {
-  const { width, height, bar, left, color, heard } = look
+  const { width, height, bar, left, color, heard, rests } = look
   const context = surface(canvas, width, height)
   ground(context, look)
   context.fillStyle = heard ? color : silent
@@ -89,6 +102,8 @@ export function drawVoice(canvas: HTMLCanvasElement, take: Take, look: Surface) 
   for (let x = 0; x < width; x += 2) {
     const from = Math.floor((x + left) * perPixel)
     if (from >= samples.length) break
+    const beat = ((x + left) / bar) * 4
+    if (rests.some(([from, to]) => beat >= from && beat < to)) continue
     const to = Math.min(samples.length, Math.floor((x + left + 2) * perPixel))
     // A few points of each slice are enough to see the phrase.
     const step = Math.max(1, Math.floor((to - from) / 48))
