@@ -342,6 +342,11 @@ test("un carattere imposta tutte le manopole del master in un solo passo", async
   const { errors, saved } = await openDesk(page, "Master")
   const character = (name: string) => page.getByRole("radio", { name, exact: true })
   await expect(character("Natural")).toBeChecked()
+  const tops = await page
+    .locator(".master-page .knob")
+    .evaluateAll((all) => all.map((knob) => Math.round(knob.getBoundingClientRect().top)))
+  expect(tops).toHaveLength(9)
+  expect(new Set(tops).size, "le manopole stanno su una riga").toBe(1)
   // What is already chosen is not an edit: one step back is the song before.
   for (const name of ["Natural", "Hall", "1/8 dotted"]) await character(name).click()
   await undo(page).click()

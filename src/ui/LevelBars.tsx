@@ -24,6 +24,7 @@ export const LevelBars = memo(function LevelBars({
   height,
   long,
   flat = false,
+  ground = inks.ground,
   active,
 }: {
   bars: readonly LevelBar[]
@@ -32,6 +33,8 @@ export const LevelBars = memo(function LevelBars({
   // The length of each bar, upwards or, when flat, to the right.
   long: number
   flat?: boolean
+  // The part that is not lit.
+  ground?: string
   active: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -75,7 +78,7 @@ export const LevelBars = memo(function LevelBars({
       context.beginPath()
       context.roundRect(x, y, flat ? long : thick, flat ? thick : long, 2)
       context.clip()
-      fill(0, long, inks.ground)
+      fill(0, long, ground)
       const [loud, over] = [long * 0.84, long * 0.98]
       fill(0, Math.min(level, loud), color ?? inks.good)
       fill(loud, Math.min(level, over), inks.warm)

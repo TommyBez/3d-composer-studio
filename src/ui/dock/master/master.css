@@ -78,6 +78,10 @@
 .choice .toggle {
   padding: 0 2px;
 }
+/* As wide as their words, so that all of these have the same air around them. */
+.space .choice {
+  grid-template-columns: repeat(3, auto);
+}
 .space .toggle {
   font-size: 11.5px;
 }
@@ -97,11 +101,10 @@
   line-height: 16px;
   text-wrap: pretty;
 }
-/* Pushes the knobs down to those of the tone, but never far from the choice. */
+/* Pushes the knobs down to those of the tone. */
 .character-sound {
   flex: 1;
   min-height: 32px;
-  max-height: 76px;
 }
 .master-knobs {
   display: grid;

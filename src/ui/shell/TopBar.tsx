@@ -38,7 +38,7 @@ import {
 } from "../controls.tsx"
 import { useFrames, write } from "../frames.ts"
 import { LevelBars } from "../LevelBars.tsx"
-import { showDb, toDb } from "../levels.ts"
+import { inks, showDb, toDb } from "../levels.ts"
 import { useApp, useStore } from "../workspace.ts"
 import { useMeters } from "./meters.ts"
 
@@ -346,7 +346,7 @@ function MasterMeter() {
       data-tip="Loudness of the last 3 seconds. Open the master"
       onClick={() => ui.toggleDock("master")}
     >
-      <LevelBars bars={bars} width={74} height={11} long={74} flat active={playing} />
+      <LevelBars bars={bars} width={74} height={11} long={74} flat ground={inks.edge} active={playing} />
       <span className="digits" ref={loudness} />
       <small>LUFS</small>
     </button>
