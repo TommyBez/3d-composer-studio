@@ -12,13 +12,14 @@ import {
   trackIds,
   tracks,
   type Feel,
+  type Song as Music,
   type Style,
 } from "../../music/session.ts"
 import { Button, Dialog, IconButton, Segmented, Slider } from "../controls.tsx"
 import { useApp, useStore } from "../workspace.ts"
 import { Harmony } from "./song-chords.tsx"
 import { leaveField, Row, Stepper } from "./song-form.tsx"
-import { reachOf } from "./song-sheet.ts"
+import { playersChanged, reachOf } from "./song-sheet.ts"
 import { StyleList } from "./song-styles.tsx"
 import "./song.css"
 
@@ -70,6 +71,15 @@ const ChosenStyle = memo(function ChosenStyle() {
     plays: heard.some((id) => roleOf(id) === role && song.tracks[id].instrument === sound),
   }))
   const complete = players.every(({ plays }) => plays)
+  const crowded = heard.some((id) => id !== "vocal")
+  // What the button has done, for as long as its players stay as they are.
+  const [last, setLast] = useState<{ song: Music; change: string }>()
+  const change = last?.song.tracks === song.tracks && last.song.style === style && last.change
+  function switchBand() {
+    const next = playBand(song)
+    s.edit(next)
+    setLast({ song: next, change: playersChanged(song, next) })
+  }
   // Only in a song that is almost full there may be no room for it.
   const refused = useMemo(() => {
     if (complete || trackIds(song).length + band.length <= maxTracks) return
@@ -107,13 +117,18 @@ const ChosenStyle = memo(function ChosenStyle() {
           icon={Users}
           disabled={complete || !!refused}
           tip={
-            complete ? "All its players are in the song" : (refused ?? "Joins the song. What you wrote stays")
+            complete
+              ? "All its players are in the song"
+              : (refused ?? (crowded ? "Changes the players" : "Joins the song") + ". What you wrote stays")
           }
-          onClick={() => s.edit(playBand(s.song))}
+          onClick={switchBand}
         >
-          {complete ? "The band plays" : "Add the band"}
+          {complete ? "The band plays" : crowded ? "Switch to its band" : "Add the band"}
         </Button>
       </div>
+      <p className="form-hint song-change" role="status">
+        {change}
+      </p>
       {refused && <p className="form-hint">No room for this band. {refused}</p>}
     </section>
   )
@@ -169,9 +184,7 @@ const Groove = memo(function Groove() {
           Tap
         </Button>
         {style !== "Free" && bpm !== usual.bpm && (
-          <Button kind="plain" onClick={() => setTempo(usual.bpm)}>
-            Use its {usual.bpm} BPM
-          </Button>
+          <Button onClick={() => setTempo(usual.bpm)}>Use its {usual.bpm} BPM</Button>
         )}
       </Row>
       <Row name="Swing">

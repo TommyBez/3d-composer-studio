@@ -171,6 +171,12 @@
 .song-band .button {
   flex: none;
 }
+.song-change {
+  color: var(--text-2);
+}
+.song-change:empty {
+  margin-top: -6px;
+}
 .song-part .slider {
   flex: 1;
   max-width: 168px;

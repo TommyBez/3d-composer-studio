@@ -3,6 +3,7 @@ import { maxNotes } from "../../music/notation.ts"
 import {
   instruments,
   maxBars,
+  roleOf,
   setTrack,
   styleGroups,
   styleInfo,
@@ -59,10 +60,41 @@ export function findStyles(query: string): FoundGroup[] {
   })
 }
 
+const listed = (names: string[]) =>
+  names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]
 const list = (ids: TrackId[], song: Song) => {
   const names = ids.slice(0, ids.length > 5 ? 4 : 5).map((id) => trackName(id, song))
   if (ids.length > 5) names.push(ids.length - 4 + " more")
-  return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]
+  return listed(names)
+}
+
+// Who has come with a band, who has gone and who plays something else.
+export function playersChanged(before: Song, after: Song) {
+  const heard = (song: Song) => trackIds(song).filter((id) => song.tracks[id].enabled)
+  const [were, are] = [heard(before), heard(after)]
+  const players = (ids: TrackId[], { tracks }: Song) =>
+    listed(ids.map((id) => tracks[id].name ?? instruments[tracks[id].instrument]))
+  const come = are.filter((id) => !were.includes(id))
+  const gone = were.filter((id) => !are.includes(id))
+  const left = gone.filter((id) => !after.tracks[id])
+  const muted = gone.filter((id) => after.tracks[id])
+  const others = are.filter(
+    (id) => were.includes(id) && before.tracks[id].instrument !== after.tracks[id].instrument,
+  )
+  const plays = (id: TrackId) =>
+    trackName(id, before) +
+    (/^(harmony|drums)$/.test(roleOf(id)) ? " now play " : " now plays ") +
+    instruments[after.tracks[id].instrument]
+  const names = others.map((id) => trackName(id, before))
+  return [
+    come.length && players(come, after) + " joined.",
+    left.length && players(left, before) + " left.",
+    muted.length && players(muted, before) + (muted.length > 1 ? " are muted." : " is muted."),
+    others.length &&
+      (others.length > 3 ? listed(names) + " have a new sound" : others.map(plays).join(", ")) + ".",
+  ]
+    .filter(Boolean)
+    .join(" ")
 }
 
 // Which parts a style can change: those that nobody has written.

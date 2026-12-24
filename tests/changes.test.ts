@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { repeatBar, restBars, removeBar } from "../src/music/bars.ts"
 import { changeOf } from "../src/music/changes.ts"
-import { applyEdits, applyStyle, changeSound, dropTrack } from "../src/music/edits.ts"
+import { applyEdits, applyStyle, changeSound, dropTrack, playBand } from "../src/music/edits.ts"
 import { wholePart } from "../src/music/score.ts"
 import {
   addTrack,
@@ -13,6 +13,7 @@ import {
   type Song,
   type Take,
 } from "../src/music/session.ts"
+import { playersChanged } from "../src/ui/dialogs/song-sheet.ts"
 import { characters } from "../src/ui/dock/master/characters.ts"
 
 const demo = session(true)
@@ -94,4 +95,21 @@ test("la voce che arriva o se ne va porta la sua traccia, e il troppo non si ele
   assert.equal(changeOf(sung, { song: demo }), "Recording removed")
   assert.equal(asked("bpm 100", "volume bass 40"), "Tempo 122 to 100 BPM · Volume of Bass")
   assert.equal(asked("bpm 100", "volume bass 40", "off drums"), "Several changes")
+})
+
+test("una band che prende il posto di un'altra si racconta per nome", () => {
+  const told = (song: Song) => playersChanged(song, playBand(song))
+  const house = playBand(applyStyle(session(), "House"))
+  assert.equal(
+    told(applyStyle(session(), "Techno")),
+    "Rave stab, Synth bass, Acid, Shaker, Sync lead and 909 kit joined.",
+  )
+  assert.equal(
+    told(applyStyle(house, "Techno")),
+    "Acid joined. Strings left. House piano is muted. Chords now play Rave stab, Melody now plays Sync lead.",
+  )
+  assert.equal(
+    told(applyStyle(house, "Bossa nova")),
+    "Chords, Bass, Piano, Melody and Drums have a new sound.",
+  )
 })

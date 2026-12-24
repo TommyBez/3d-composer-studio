@@ -53,8 +53,10 @@ test("uno stile si applica subito, lascia le note scritte, e la sua band si annu
   expect(preset).toMatchObject({ style: "Bossa nova", bpm: mine.bpm })
   expect(preset.tracks.piano.notes).toEqual(notes)
 
-  await panel.getByRole("button", { name: "Add the band" }).click()
+  await panel.getByRole("button", { name: "Switch to its band" }).click()
   await expect(panel.getByRole("button", { name: "The band plays" })).toBeDisabled()
+  const arrived = panel.getByText("Upright bass, Electric piano, Shaker, Flute and Brushes joined.")
+  await expect(arrived).toBeVisible()
   await panel.getByRole("radio", { name: "1/16" }).click()
   await panel.getByRole("radio", { name: "On the grid" }).click()
   const full = await song()
@@ -66,6 +68,7 @@ test("uno stile si applica subito, lascia le note scritte, e la sua band si annu
   expect(full).toMatchObject({ swings: 16, feel: "grid" })
   expect(full.tracks.piano.notes).toEqual(notes)
   for (let i = 0; i < 3; i++) await panel.getByRole("button", { name: "Undo" }).click()
+  await expect(arrived).toHaveCount(0)
   expect(await song()).toEqual(preset)
   expect(errors).toEqual([])
 })
@@ -324,7 +327,7 @@ test("la finestra segue la canzone che cambia, come se si aprisse in quel moment
   await panel.getByLabel("Song key").selectOption({ index: 7 })
   await panel.getByRole("slider", { name: "Swing" }).fill("40")
   await panel.getByRole("radio", { name: "Laid back" }).click()
-  await panel.getByRole("button", { name: "Add the band" }).click()
+  await panel.getByRole("button", { name: "Switch to its band" }).click()
   await panel.getByRole("button", { name: "Faster" }).click()
   await panel.getByRole("button", { name: "Undo" }).click()
   await panel.getByRole("button", { name: "Undo" }).click()
@@ -353,7 +356,7 @@ test("con trentadue accordi e trentadue tracce la finestra resta nello schermo e
   let song: Song = { ...session(true), progression: Array(32).fill("Dbmaj7") }
   while (trackIds(song).length < 32) ({ song } = addTrack(song, "harmony"))
   await openSong(page, song)
-  await expect(dialog(page).getByRole("button", { name: "Add the band" })).toBeDisabled()
+  await expect(dialog(page).getByRole("button", { name: "Switch to its band" })).toBeDisabled()
   await expect(
     dialog(page).getByText("No room for this band. A song can have up to 32 tracks."),
   ).toBeVisible()
