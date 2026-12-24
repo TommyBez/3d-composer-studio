@@ -360,17 +360,24 @@
     display: none;
   }
 }
+/* The stage has one more button. */
 @media (max-width: 1160px) {
   .master-meter .level-bars {
     max-width: 44px;
   }
-  .master-meter small {
+  .master-meter small,
+  .stage .master-meter {
     display: none;
   }
 }
 @media (max-width: 1079px) {
   .master-meter,
   .medium .display .select {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .stage .style-button {
     display: none;
   }
 }
