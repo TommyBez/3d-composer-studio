@@ -84,7 +84,7 @@ One audio engine written in Rust plays, mixes and finishes the song, live and in
 | MIDI    | Notes, dynamics, chords and tempo, a track for each instrument.                                                                                                                                                                                                            |
 | Project | Everything, with the recorded voice, to open it again here or in another browser.                                                                                                                                                                                          |
 
-Mix, stems and video can repeat without a seam or have an ending, for as many laps as you like. The window starts to render as soon as it opens, on every core of the computer, and proposes a file name that says which version it is.
+Mix, stems and video can repeat without a seam or have an ending, for as many laps as you like. The window starts to render as soon as it opens, on every core of the computer, and proposes a file name that says which version it is. MP3 files are encoded by [LAME](https://lame.sourceforge.io).
 
 The studio saves your songs in the browser (IndexedDB) as you work. **Songs and examples**, in the project menu, opens, duplicates, renames and deletes them. Export a project to keep a copy elsewhere.
 
