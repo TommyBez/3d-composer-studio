@@ -529,6 +529,22 @@ test("Suonando, la pagina segue la musica e i tasti si accendono senza passare d
   await expect(page.locator(".octave [data-lit]")).toHaveCount(0)
 })
 
+test("Dopo una pausa nell'editor non si muove più niente, e Home riporta la linea alla prima battuta", async ({
+  page,
+}) => {
+  const { roll } = await openNotes(page, songWith("lead", [note(0, 60), note(2, 64)]), "lead")
+  const moving = () => page.locator(".notes").evaluate((node) => node.getAnimations({ subtree: true }).length)
+  const line = async () =>
+    (await page.locator(".notes-heads > div").boundingBox())!.x - (await roll.boundingBox())!.x
+  await page.getByRole("button", { name: "Play", exact: true }).click()
+  await expect.poll(line).toBeGreaterThan(60)
+  await page.getByRole("button", { name: /^Pause/ }).click()
+  await expect.poll(moving).toBe(0)
+  expect(await line()).toBeGreaterThan(60)
+  await page.keyboard.press("Home")
+  await expect.poll(line).toBe(0)
+})
+
 test("Nella corsia si disegna un crescendo e un accordo si muove insieme", async ({ page }) => {
   const start = [note(0, 60, 1, 0.5), note(1, 62, 1, 0.5), note(2, 64, 1, 0.5), note(3, 60, 1, 0.4)]
   start.push(note(3, 64, 1, 0.8))

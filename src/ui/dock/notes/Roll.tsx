@@ -369,14 +369,18 @@ function Playhead({ page }: { page: Page }) {
     at: s.playing ? 0 : s.engine.position,
     playing: s.playing,
   }))
+  // One runner for as long as its line: another would leave the first one running.
+  const line = useCallback(
+    (node: HTMLDivElement) => {
+      page.runner = new Runner(node)
+      return () => node.getAnimations().forEach((run) => run.cancel())
+    },
+    [page],
+  )
   useFrames(() => page.play(playing ? s.engine.audiblePosition : at, playing), playing)
   return (
     <div className="notes-heads" aria-hidden="true">
-      <div
-        ref={(node) => {
-          if (node) page.runner = new Runner(node)
-        }}
-      />
+      <div ref={line} />
     </div>
   )
 }
