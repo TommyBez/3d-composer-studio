@@ -4,6 +4,7 @@ import {
   CircleAlert,
   FileMusic,
   Headphones,
+  KeyboardMusic,
   Metronome,
   Mic,
   Music2,
@@ -11,7 +12,14 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import type { CaptureTarget } from "../../music/edits.ts"
-import { instruments, loopBeats, secondsPerBeat, trackName, type Song } from "../../music/session.ts"
+import {
+  instruments,
+  loopBeats,
+  secondsPerBeat,
+  trackName,
+  type Channel,
+  type Song,
+} from "../../music/session.ts"
 import { plural } from "../../music/theory.ts"
 import type { Studio } from "../../studio.ts"
 import { beginsHere, Dialog, Keys, Toggle } from "../controls.tsx"
@@ -38,6 +46,8 @@ export default function Record() {
   return (
     <Dialog title="Record" close={ui.close} className="record-dialog">
       <div className="record-page" tabIndex={-1} ref={beginsHere}>
+        <ByHand />
+        <h3>With the microphone</h3>
         <Plan />
         {access !== "ask" && access !== "ready" && (
           <p className="no-microphone">
@@ -111,44 +121,105 @@ const Plan = memo(function Plan() {
   )
 })
 
-const Take = memo(function Take({ id, icon: Icon, how, keys }: (typeof takes)[number]) {
+// What a track already has, as one would call it.
+const written = ({ notes, enabled, pattern, figure }: Channel) =>
+  notes?.length ? "its " + plural(notes.length, "note") : (enabled || pattern || figure) && "its part"
+
+function Choice({
+  id,
+  icon: Icon,
+  name,
+  label,
+  how,
+  now,
+  keys,
+  begin,
+}: {
+  id: string
+  icon: LucideIcon
+  name: string
+  label: string
+  how: string
+  now: string
+  keys?: string
+  begin: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-describedby={`take-${id} now-${id}`}
+      aria-keyshortcuts={keys}
+      onClick={begin}
+    >
+      <Icon size={18} strokeWidth={1.9} />
+      <span className="take-text">
+        <b>
+          {name}
+          {keys && <Keys>{keys}</Keys>}
+        </b>
+        <span id={"take-" + id}>{how}</span>
+        <small id={"now-" + id}>{now}</small>
+      </span>
+      <span className="take-start">
+        <i />
+        <em>Record</em>
+      </span>
+    </button>
+  )
+}
+
+// The selected track under the hands. The voice is not played but sung.
+const ByHand = memo(function ByHand() {
+  const { studio: s, ui, hands } = useApp()
+  const { track, now } = useStore(s, ({ song }) => {
+    const { track } = hands
+    if (!track) return { track, now: "" }
+    const part = written(song.tracks[track])
+    const change = part && (hands.adding ? " · adds to " : " · replaces ") + part
+    return { track, now: instruments[song.tracks[track].instrument] + (change || "") }
+  })
+  if (!track) return null
+  const name = "Play " + trackName(track) + " on the keys"
+  return (
+    <div className="record-take by-hand" style={{ "--accent": trackColor(track) } as CSSProperties}>
+      <Choice
+        id="keys"
+        icon={KeyboardMusic}
+        name={name}
+        label={name}
+        how="On the computer keys, a MIDI keyboard or the screen, until you stop."
+        now={now}
+        begin={() => {
+          ui.set({ dialog: undefined, keys: true, begun: true })
+          void hands.record()
+        }}
+      />
+    </div>
+  )
+})
+
+const Take = memo(function Take({ id, icon, how, keys }: (typeof takes)[number]) {
   const { studio: s, ui } = useApp()
   const { now } = useStore(s, ({ song, project }) => {
-    const { instrument, enabled, notes, pattern, figure } = song.tracks[id]
-    const lost =
-      id === "vocal"
-        ? project.take
-          ? "Replaces the voice recorded before"
-          : "Nothing recorded yet"
-        : notes?.length
-          ? "replaces its " + plural(notes.length, "note")
-          : (enabled || pattern || figure) && "replaces its part"
-    return { now: id === "vocal" ? lost : instruments[instrument] + (lost ? " · " + lost : "") }
+    if (id === "vocal")
+      return { now: project.take ? "Replaces the voice recorded before" : "Nothing recorded yet" }
+    const part = written(song.tracks[id])
+    return { now: instruments[song.tracks[id].instrument] + (part ? " · replaces " + part : "") }
   })
   const name = trackName(id)
   return (
     <li className="record-take" style={{ "--accent": trackColor(id) } as CSSProperties}>
-      <button
-        type="button"
-        aria-label={"Record " + name}
-        aria-describedby={`take-${id} now-${id}`}
-        aria-keyshortcuts={keys}
-        onClick={() => begin(s, ui, id)}
-      >
-        <Icon size={18} strokeWidth={1.9} />
-        <span className="take-text">
-          <b>
-            {name}
-            {keys && <Keys>{keys}</Keys>}
-          </b>
-          <span id={"take-" + id}>{how}</span>
-          <small id={"now-" + id}>{now}</small>
-        </span>
-        <span className="take-start">
-          <i />
-          <em>Record</em>
-        </span>
-      </button>
+      <Choice
+        id={id}
+        icon={icon}
+        name={name}
+        label={"Record " + name}
+        how={how}
+        now={now}
+        keys={keys}
+        begin={() => begin(s, ui, id)}
+      />
       <label className="button plain" data-tip="Use an audio file instead">
         <FileMusic size={15} strokeWidth={1.9} />
         <span>Import</span>

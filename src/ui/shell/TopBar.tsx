@@ -22,7 +22,7 @@ import {
 } from "lucide-react"
 import { openable } from "../../files.ts"
 import { clock, lengthOf, place } from "../../music/bars.ts"
-import { changeKey, loopBeats } from "../../music/session.ts"
+import { changeKey, loopBeats, trackName } from "../../music/session.ts"
 import { keyName, mod, pitchNames } from "../../music/theory.ts"
 import { maxName } from "../../music/project.ts"
 import {
@@ -187,7 +187,7 @@ function ProjectName() {
 }
 
 function TransportButtons() {
-  const { studio: s, ui } = useApp()
+  const { studio: s } = useApp()
   const { locked, playing, metronome, cycling } = useStore(s, (s) => ({
     locked: s.locked,
     playing: s.playing,
@@ -219,13 +219,7 @@ function TransportButtons() {
           <Play size={17} fill="currentColor" />
         )}
       </button>
-      <IconButton
-        icon={Circle}
-        label="Record"
-        className={"record" + (locked ? " on" : "")}
-        disabled={locked}
-        onClick={() => ui.open("record")}
-      />
+      <RecordButton />
       <IconButton
         icon={Metronome}
         label="Metronome"
@@ -244,6 +238,36 @@ function TransportButtons() {
         onClick={s.toggleCycle}
       />
     </div>
+  )
+}
+
+// With the keys open it is the Record of their bar. Without them it asks what to
+// record. It stops any take.
+function RecordButton() {
+  const { studio: s, ui, hands } = useApp()
+  const { keys, begun } = useStore(ui, ({ keys, begun }) => ({ keys, begun }))
+  const { writing } = useStore(hands, ({ writing }) => ({ writing }))
+  const { locked, track } = useStore(s, (s) => ({
+    locked: s.locked,
+    // The start page has no keys.
+    track: keys && (begun || !s.isNew) ? hands.track : undefined,
+  }))
+  const [tip, press] = locked
+    ? ["Finish recording", () => s.recorder.finish()]
+    : writing
+      ? ["Stop recording. The song goes on", () => hands.stop()]
+      : track
+        ? ["Record what you play into " + trackName(track), () => void hands.record()]
+        : ["Record", () => ui.open("record")]
+  const taking = locked || writing
+  return (
+    <IconButton
+      icon={Circle}
+      label={taking ? "Stop recording" : "Record"}
+      data-tip={tip}
+      className={"record" + (taking ? " on" : "")}
+      onClick={press}
+    />
   )
 }
 

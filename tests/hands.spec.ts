@@ -151,6 +151,26 @@ test("mentre si registra si vede ogni nota suonata, e alla fine tutta la ripresa
   expect(errors).toEqual([])
 })
 
+test("il pulsante rosso registra quello che si suona, e apre i tasti se sono chiusi", async ({ page }) => {
+  const { errors, saved } = await openStudio(page, { project: { song } })
+  await choose(page, "Melody")
+  const transport = page.getByRole("group", { name: "Transport" })
+  const bar = page.getByRole("region", { name: "Play by hand" })
+  const stop = bar.getByRole("button", { name: "Stop recording notes" })
+  await transport.getByRole("button", { name: "Record" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Play Melody on the keys" }).click()
+  await expect(stop).toHaveText("Stop", { timeout: 8000 })
+  await play(page, [["KeyA", 100, 200]])
+  await transport.getByRole("button", { name: "Stop recording" }).click()
+  await expect(stop).toBeHidden()
+  expect((await saved()).song.tracks.lead.notes).toHaveLength(1)
+  // Now that the keys are open it asks nothing.
+  await transport.getByRole("button", { name: "Record" }).click()
+  await expect(stop).toBeVisible()
+  await expect(page.getByRole("dialog")).toBeHidden()
+  expect(errors).toEqual([])
+})
+
 test("una tastiera MIDI aggiunge colpi alla batteria senza toccare quelli che c'erano", async ({ page }) => {
   await page.addInitScript(() => {
     const input = { id: "1", name: "Mini 25", state: "connected", onmidimessage: undefined as any }

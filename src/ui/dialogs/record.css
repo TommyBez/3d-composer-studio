@@ -9,6 +9,10 @@
   container-type: inline-size;
 }
 
+.record-page h3 {
+  font-size: 13px;
+}
+
 .record-plan {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -116,6 +120,10 @@
   align-items: center;
   gap: 2px;
   border-top: 1px solid var(--edge);
+}
+.record-take.by-hand {
+  border-top: 0;
+  border-bottom: 1px solid var(--edge);
 }
 .record-take > button {
   display: flex;

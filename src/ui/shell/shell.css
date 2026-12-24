@@ -253,8 +253,11 @@
   fill: var(--record);
   stroke: none;
 }
-.icon-button.record:disabled {
-  opacity: 0.5;
+.icon-button.record.on {
+  background: var(--record);
+}
+.icon-button.record.on svg {
+  fill: #fff;
 }
 .icon-button.active[aria-pressed="true"] {
   color: var(--good);
