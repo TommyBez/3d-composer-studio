@@ -80,7 +80,7 @@ export type LogEntry = {
 type Action = { label: string; run: () => void }
 type Notice = { message: string; error?: boolean; detail?: string; action?: Action }
 export type Download = "wav" | "stems" | "video" | "midi" | "project"
-export type ExportSettings = { delivery?: Delivery; depth?: Depth; picture?: Picture }
+export type ExportSettings = { name?: string; delivery?: Delivery; depth?: Depth; picture?: Picture }
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -926,7 +926,7 @@ export class Studio {
   async export(kind: Download, settings: ExportSettings = {}) {
     const { delivery = loopDelivery, depth = 24, picture } = settings
     const current = this.project
-    const name = fileTitle(this.title)
+    const name = fileTitle(settings.name ?? this.title)
     // Ready at once, whatever else is being made.
     if (kind === "midi" || kind === "project") {
       const [content, type, extension] =
@@ -978,7 +978,7 @@ export class Studio {
         file = await zip(await Promise.all(files))
         extension = "zip"
       }
-      if (!signal.aborted) download(file, name + (kind === "stems" ? " - stems" : "") + "." + extension)
+      if (!signal.aborted) download(file, name + "." + extension)
     } catch (error) {
       if (!signal.aborted) this.error(message(error))
     } finally {

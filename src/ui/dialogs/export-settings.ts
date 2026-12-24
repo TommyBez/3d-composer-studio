@@ -96,10 +96,28 @@ export function stems({ song }: Project) {
     })
 }
 
-// The same name the studio gives to the file. A video is an MP4 or a WebM,
-// whichever this browser can write.
-const endings = { wav: ".wav", stems: " - stems.zip", video: "", midi: ".mid", project: ".composer" }
-export const fileName = (title: string, kind: Download) => fileTitle(title) + endings[kind]
+// Of the many files of a song, which one this is: what is not as usual in it.
+function version(settings: Settings, song: Song) {
+  const { kind, depth, picture } = settings
+  const { target, rate, ending, repeats } = deliveryOf(settings, song)
+  const goal = targets[target]
+  const about = [
+    kind === "stems" && "stems",
+    kind === "video" && "video " + pictures[picture].detail.replace(":", "x"),
+    "loudness" in goal && `${goal.name} ${goal.loudness} LUFS`,
+  ].filter(Boolean)
+  const times = repeats > 1 ? " x" + repeats : ""
+  if (ending === "ring") about.push("with ending" + times)
+  else if (times || !about.length) about.push("loop" + times)
+  if (kind !== "video" && depth !== usual.depth) about.push(depth === 32 ? "32 bit float" : depth + " bit")
+  if (kind !== "video" && rate !== usual.rate) about.push(rate / 1000 + " kHz")
+  const text = about.join(", ")
+  return text[0].toUpperCase() + text.slice(1)
+}
+// Without the extension. Notes and projects have a single version.
+export const fileName = (title: string, settings: Settings, song: Song) =>
+  fileTitle(title) +
+  (settings.kind === "midi" || settings.kind === "project" ? "" : " - " + version(settings, song))
 
 // Bytes, as far as they can be known before writing them.
 export function fileSize(project: Project, settings: Settings, seconds: number) {

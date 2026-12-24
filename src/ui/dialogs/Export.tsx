@@ -12,6 +12,7 @@ import {
 import { depths, rates, targets, type Depth, type Rate, type Target } from "../../audio/delivery.ts"
 import { trackIds, trackName, type TrackId } from "../../music/session.ts"
 import { plural } from "../../music/theory.ts"
+import { fileTitle } from "../../music/title.ts"
 import { pictures, type Picture } from "../../scene/picture.ts"
 import type { Download } from "../../studio.ts"
 import { beginsHere, Button, Dialog, Segmented } from "../controls.tsx"
@@ -81,7 +82,7 @@ const shapes = (Object.keys(pictures) as Picture[]).map((value) => {
   }
 })
 
-type Outcome = { done?: string; problem?: string }
+type Outcome = { done?: boolean; problem?: string }
 // The export under way. It goes on without the window, which finds it again.
 type Job = { since: number; cancelled: boolean; outcome: Promise<Outcome | undefined> }
 let job: Job | undefined
@@ -242,8 +243,13 @@ function Footer({
   const { kind, picture } = settings
   // Notes and projects are ready at once, whatever else is being written.
   const atOnce = kind === "midi" || kind === "project"
+  // It follows the settings until somebody writes another.
+  const [written, setWritten] = useState<string>()
+  const usual = fileName(title, settings, project.song)
+  const name = written || usual
+  const extension = useExtension(kind, picture)
   const [outcome, setOutcome] = useState<Outcome>()
-  useEffect(() => setOutcome(undefined), [settings, project])
+  useEffect(() => setOutcome(undefined), [settings, project, name])
   useEffect(() => {
     if (s.exporting) void job?.outcome.then(setOutcome)
   }, [])
@@ -251,17 +257,16 @@ function Footer({
     () => (refused ? 0 : fileSize(project, settings, seconds)),
     [project, settings, seconds, refused],
   )
-  const name = fileName(title, kind)
   function write() {
     const { notice } = s
     const own: Job = {
       since: performance.now(),
       cancelled: false,
       outcome: s
-        .export(kind, { delivery: deliveryOf(settings, project.song), depth: settings.depth, picture })
+        .export(kind, { name, delivery: deliveryOf(settings, project.song), depth: settings.depth, picture })
         .then(() => {
           if (own.cancelled) return
-          return s.notice?.error && s.notice !== notice ? { problem: s.notice.message } : { done: name }
+          return s.notice?.error && s.notice !== notice ? { problem: s.notice.message } : { done: true }
         }),
     }
     if (!atOnce) job = own
@@ -308,29 +313,63 @@ function Footer({
     exporting && "Still writing the " + words[exporting],
   ].filter(Boolean)
   return (
-    <div className="export-footer">
+    <div className="export-footer export-file">
       {line}
-      <div role="status">
+      {refused ? (
+        <b>Nothing to export yet</b>
+      ) : (
+        <label className="export-name">
+          <input
+            className="field"
+            aria-label="File name"
+            spellCheck="false"
+            autoComplete="off"
+            maxLength={150}
+            placeholder={usual}
+            value={written ?? usual}
+            onChange={(e) => setWritten(e.target.value)}
+            onBlur={() => setWritten((text = "") => fileTitle(text, "") || undefined)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") write()
+              if (e.key !== "Escape") return
+              e.preventDefault()
+              setWritten(undefined)
+              e.currentTarget.blur()
+            }}
+          />
+          {extension && "." + extension}
+        </label>
+      )}
+      <small role="status">
         {outcome?.problem ? (
-          <b className="problem">
-            <CircleAlert size={15} />
+          <span className="problem">
+            <CircleAlert size={13} />
             {outcome.problem}
-          </b>
-        ) : outcome?.done ? (
-          <b className="done">
-            <Check size={15} />
-            <span className="cut">{outcome.done}</span>
-          </b>
+          </span>
         ) : (
-          <b className="cut">{refused ? "Nothing to export yet" : name}</b>
+          <>
+            {outcome?.done && <Check size={13} />}
+            <span className="cut">{details.join(" · ")}</span>
+          </>
         )}
-        {!!details.length && <small className="cut">{details.join(" · ")}</small>}
-      </div>
+      </small>
       <Button kind="primary" icon={Save} disabled={!!refused} tip={refused} onClick={write}>
         Export {words[kind]}
       </Button>
     </div>
   )
+}
+// What a video will be depends on the browser, which takes a moment to say.
+const extensions = { wav: "wav", stems: "zip", video: undefined, midi: "mid", project: "composer" }
+function useExtension(kind: Download, picture: Picture) {
+  const [video, setVideo] = useState<string>()
+  useEffect(() => {
+    if (kind !== "video") return
+    void import("../../scene/export.ts")
+      .then(({ videoExtension }) => videoExtension(picture))
+      .then(setVideo, () => setVideo(undefined))
+  }, [kind, picture])
+  return extensions[kind] ?? video
 }
 const words: Record<Download, string> = {
   wav: "mix",

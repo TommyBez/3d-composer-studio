@@ -33,7 +33,7 @@ test("un progetto lasciato sulla finestra si apre, e la scheda prende il suo nom
   await expect(page.getByText("Project opened")).toBeVisible()
   await expect(page.getByRole("textbox", { name: "Song name" })).toHaveValue("Notte")
   await expect(page).toHaveTitle("Notte · 3D Composer Studio")
-  // Senza un nome suo prende quello del file.
+  // Without a name of its own it takes the one of the file.
   await drop(page, "sera.composer", "", projectText({ song: exampleSong("Vespers") }))
   await expect(page).toHaveTitle("sera · 3D Composer Studio")
 })

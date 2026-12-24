@@ -33,5 +33,5 @@ export function tellApart(songs: Titled[]) {
 }
 
 // File systems refuse some characters.
-export const fileTitle = (title: string) =>
-  title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || "Untitled song"
+export const fileTitle = (title: string, otherwise = "Untitled song") =>
+  title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || otherwise

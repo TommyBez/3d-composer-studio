@@ -101,10 +101,11 @@ test("il mix scritto ha durata, profondità e nome annunciati dalla finestra", a
   const panel = window(page)
   await panel.getByRole("radio", { name: "16 bit" }).click()
   await panel.getByRole("button", { name: "Play it once more" }).click()
-  await expect(panel.getByText("Night two.wav")).toBeVisible()
+  await expect(panel.getByLabel("File name")).toHaveValue("Night two - Loop x2, 16 bit")
+  await expect(panel.getByText(".wav", { exact: true })).toBeVisible()
   await expect(panel.getByText("0:03.0 · 529 KB")).toBeVisible()
   const { name, data } = await exported(page, "Export mix")
-  expect(name).toBe("Night two.wav")
+  expect(name).toBe("Night two - Loop x2, 16 bit.wav")
   const file = wave(data)
   expect(file).toMatchObject({ channels: 2, rate: 44100, depth: 16, float: false })
   expect(file.frames).toBe(2 * seconds(project) * 44100)
@@ -157,7 +158,7 @@ test("gli stem sono un file per ogni traccia che si sente, con il nome dello str
     names,
   )
   const { name, data } = await exported(page, "Export stems")
-  expect(name).toBe("Night two - stems.zip")
+  expect(name).toBe("Night two - Stems.zip")
   expect(errors).toEqual([])
   const files = unzip(data)
   expect([...files.keys()]).toEqual(names)
@@ -346,7 +347,7 @@ test("un video esce intero, con la forma e la durata annunciate e il suono a 48 
   await expect(panel.getByRole("progressbar", { name: "Writing the video" })).toBeVisible()
   const download = await saving
   const data = await readFile(await download.path())
-  expect(download.suggestedFilename()).toMatch(/^Night two\.(mp4|webm)$/)
+  expect(download.suggestedFilename()).toMatch(/^Night two - Video 1x1\.(mp4|webm)$/)
   const file = new Input({ formats: ALL_FORMATS, source: new BufferSource(data) })
   const [picture, sound] = [await file.getPrimaryVideoTrack(), await file.getPrimaryAudioTrack()]
   expect([picture?.displayWidth, picture?.displayHeight]).toEqual([1080, 1080])
@@ -385,11 +386,36 @@ test("il video continua a finestra chiusa, non ferma il MIDI e annullato non las
   await expect(panel.getByText("Saved in your downloads · Still writing the video")).toBeVisible()
   await panel.getByRole("radio", { name: /^Video/ }).click()
   await expect(progress).toBeVisible()
+  // For a moment it does not answer, in case of a double click on the other.
+  await page.waitForTimeout(400)
   await panel.getByRole("button", { name: "Cancel" }).click()
   await expect(panel.getByRole("button", { name: "Export video" })).toBeEnabled()
   expect((await renders(page))[before].aborted).toBe(true)
   await expect(page.getByRole("alert")).toHaveCount(0)
   expect(files).toEqual(["Night two.mid"])
+  expect(errors).toEqual([])
+})
+
+test("il nome del file dice di quale versione si tratta, finché qualcuno non ne scrive un altro", async ({
+  page,
+}) => {
+  await renderer(page)
+  const { errors } = await openExport(page)
+  const panel = window(page)
+  const name = panel.getByLabel("File name")
+  await panel.getByRole("radio", { name: /^Loud/ }).click()
+  await expect(name).toHaveValue("Night two - Loud -9 LUFS")
+  await panel.getByRole("radio", { name: "Song with an ending" }).click()
+  await expect(name).toHaveValue("Night two - Loud -9 LUFS, with ending")
+  await name.fill("Per Anna")
+  await panel.getByRole("radio", { name: /^Project/ }).click()
+  await expect(name).toHaveValue("Per Anna")
+  expect((await exported(page, "Export project")).name).toBe("Per Anna.composer")
+  // Left empty it says the version again, and Escape does not close the window.
+  await name.fill("")
+  await name.press("Escape")
+  await expect(name).toHaveValue("Night two")
+  await expect(panel).toBeVisible()
   expect(errors).toEqual([])
 })
 

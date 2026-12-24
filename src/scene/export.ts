@@ -74,6 +74,12 @@ async function codecs(sampleRate: number, width: number, height: number) {
 type Packet = { packet: EncodedPacket; meta?: EncodedAudioChunkMetadata }
 const opusRate = 48000
 
+// "mp4" or "webm", whichever this browser can write.
+export async function videoExtension(picture: Picture) {
+  const [width, height] = pictures[picture].size
+  return (await codecs(48000, width, height)).ext
+}
+
 // Both codecs encode complete packets. Collect timestamps and encoder delay
 // first so that the video contains precisely one period of music.
 async function packetsFor(codec: "aac" | "opus", quality: Quality, audio: AudioBuffer, signal: AbortSignal) {
