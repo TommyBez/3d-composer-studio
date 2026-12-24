@@ -23,18 +23,18 @@ import { playersChanged, reachOf } from "./song-sheet.ts"
 import { StyleList } from "./song-styles.tsx"
 import "./song.css"
 
-// A phone shows one part at a time, the one it was left on.
+// A phone shows one part at a time.
 const parts = [
   { value: "style", name: "Style" },
   { value: "groove", name: "Groove" },
   { value: "harmony", name: "Harmony" },
 ] as const
 type Part = (typeof parts)[number]["value"]
-let shown: Part = "style"
 
 export default function Song() {
   const { ui } = useApp()
-  const [part, setPart] = useState(shown)
+  const [first] = useState<Part>(ui.browsing.part ?? "style")
+  const [part, setPart] = useState(first)
   return (
     <Dialog title="Song" close={ui.close} className="song-dialog" footer={<Footer />}>
       <div className="song-page" data-part={part} onKeyDownCapture={leaveField}>
@@ -43,13 +43,13 @@ export default function Song() {
           className="song-tabs"
           value={part}
           options={parts}
-          change={(part) => setPart((shown = part))}
+          change={setPart}
         />
-        <StyleList />
+        <StyleList begins={first === "style"} />
         <div className="song-settings">
           <ChosenStyle />
           <Groove />
-          <Harmony />
+          <Harmony begins={first === "harmony"} />
         </div>
       </div>
     </Dialog>

@@ -272,6 +272,29 @@ test("le idee della tonalità, le battute ripetute e tolte, e un'altra tonalità
   expect(errors).toEqual([])
 })
 
+test("dalle tracce “Edit all” apre gli accordi dove si è, e il bottone dello stile apre lo stile", async ({
+  page,
+}) => {
+  await openStudio(page, { project: { song: { ...session(true), progression: Array(32).fill("Am") } } })
+  const ruler = page.locator(".ruler")
+  const { width } = (await ruler.boundingBox())!
+  await ruler.click({ position: { x: (width * 29.5) / 32, y: 12 } })
+  await page.getByRole("button", { name: "Edit all" }).click()
+  await expect(dialog(page).getByText("Bar 30", { exact: true })).toBeVisible()
+  await expect(bar(page, 30)).toBeInViewport()
+  await page.keyboard.press("Escape")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole("button", { name: "Tracks", exact: true }).click()
+  for (const [button, part] of [
+    ["Edit all", "Harmony"],
+    ["Style, groove and chords", "Style"],
+  ]) {
+    await page.getByRole("button", { name: button }).click()
+    await expect(dialog(page).getByRole("radio", { name: part, exact: true })).toBeChecked()
+    await page.keyboard.press("Escape")
+  }
+})
+
 test("la canzone ripetuta per intero suona due volte uguale, anche con ritmi e voci di un'altra lunghezza", () => {
   const strikes = (song: Song, id: TrackId) =>
     song.progression.map((_, bar) =>

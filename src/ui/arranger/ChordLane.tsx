@@ -23,7 +23,7 @@ export const ChordLane = memo(function ChordLane({ span: { bar } }: { span: Span
     <>
       <div className="chords-head">
         <span className="caption">Chords</span>
-        <button className="link" onClick={() => ui.open("song")}>
+        <button className="link" onClick={() => ui.open("song", { part: "harmony" })}>
           Edit all
         </button>
       </div>

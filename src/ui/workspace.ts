@@ -8,8 +8,9 @@ export type View = "studio" | "stage"
 // The sound of a track has its own column where there is room for it.
 export type DockTab = "notes" | "mixer" | "master" | "sound"
 export type DialogName = "library" | "browser" | "export" | "record" | "song" | "activity" | "help"
-// What the instrument browser does with the sound that is chosen.
-export type Browsing = { replace?: TrackId }
+// What a window is opened for: a track that takes another sound, a part of the
+// song.
+export type Browsing = { replace?: TrackId; part?: "harmony" }
 
 // The editor has its share of a tall window, and on a touch screen a strip to hold it by.
 const touch = matchMedia("(pointer: coarse)")

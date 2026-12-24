@@ -22,7 +22,7 @@ import {
   voiceChord,
 } from "../../music/theory.ts"
 import type { Studio } from "../../studio.ts"
-import { Button, Select } from "../controls.tsx"
+import { beginsHere, Button, Select } from "../controls.tsx"
 import { useFrames } from "../frames.ts"
 import { useApp, useStore } from "../workspace.ts"
 import { chordProblem, chordsIn, endsWord, playTwice, writeChords } from "./song-sheet.ts"
@@ -33,7 +33,7 @@ type Draft = { text: string; wrong?: boolean }
 type Typed = { on: string[]; drafts: Record<number, Draft> }
 const line = 4
 
-export const Harmony = memo(function Harmony() {
+export const Harmony = memo(function Harmony({ begins }: { begins: boolean }) {
   const { studio: s } = useApp()
   const { progression, playing, length } = useStore(s, (s) => ({
     progression: s.song.progression,
@@ -54,6 +54,10 @@ export const Harmony = memo(function Harmony() {
   const cells = useRef<(HTMLInputElement | null)[]>([])
   const wanted = useRef<number>(undefined)
   const hear = useChord(s)
+  // Whoever opens the window for the chords finds the bar in the middle of it.
+  useEffect(() => {
+    if (begins) cells.current[at]?.scrollIntoView({ block: "center" })
+  }, [])
 
   const current = () => (latest.current.on === s.song.progression ? latest.current.drafts : {})
   // Writing on a bar leaves alone what is typed on the others.
@@ -201,7 +205,13 @@ export const Harmony = memo(function Harmony() {
           ))}
         </Select>
       </header>
-      <div className="song-sheet" role="group" aria-label="Chords, one for each bar">
+      <div
+        ref={begins ? beginsHere : undefined}
+        className="song-sheet"
+        role="group"
+        aria-label="Chords, one for each bar"
+        tabIndex={-1}
+      >
         {lines.map((start) => {
           const bars = Array.from({ length: Math.min(line, last + 1 - start) }, (_, i) => start + i)
           return (

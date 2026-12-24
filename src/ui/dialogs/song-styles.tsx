@@ -10,7 +10,7 @@ import { findStyles, type FoundGroup } from "./song-sheet.ts"
 
 // All the styles by family. Moving through them applies each one at once, so
 // that they can be compared while the song plays.
-export const StyleList = memo(function StyleList() {
+export const StyleList = memo(function StyleList({ begins }: { begins: boolean }) {
   const { studio: s } = useApp()
   const { style } = useStore(s, (s) => ({ style: s.song.style }))
   const [query, setQuery] = useState("")
@@ -73,7 +73,7 @@ export const StyleList = memo(function StyleList() {
       <div
         ref={(element) => {
           list.current = element
-          beginsHere(element)
+          if (begins) beginsHere(element)
         }}
         id={id}
         className="song-list"

@@ -204,6 +204,7 @@
   grid-template-columns: 20px repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 4px;
+  outline: none;
 }
 .song-sheet > .digits {
   color: var(--text-3);
