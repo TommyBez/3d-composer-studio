@@ -51,7 +51,10 @@ test("ogni traccia ha il suo canale, con volume, posto, muto e solo", async ({ p
   await alone.click()
   await expect(bass).toHaveClass(/asleep/)
   await page.getByLabel("Bass channel pan").focus()
-  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("End")
+  const reading = (await bass.locator(".strip-side .value").boundingBox())!
+  const cap = (await bass.locator(".fader .cap").boundingBox())!
+  expect(reading.x + reading.width, "«100 R» non finisce sotto il cursore").toBeLessThan(cap.x)
   await page.getByLabel("Bass channel reverb").focus()
   await page.keyboard.press("End")
   let { song } = await saved()

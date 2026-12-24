@@ -85,15 +85,19 @@
   font-size: 11px;
   line-height: 14px;
 }
+/* Both names have all the width of the strip. The menu stands on the first line. */
+.strip .strip-menu {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+}
 .strip .strip-menu:disabled {
   opacity: 0;
 }
-/* A name has all the width of its strip: the menu covers its end when somebody points at it. */
+/* It covers the end of the name when somebody points at it. */
 @media (hover: hover) {
   .strip .strip-menu {
-    position: absolute;
-    top: -3px;
-    right: -4px;
+    height: 21px;
     background: var(--surface);
     opacity: 0;
   }
@@ -193,6 +197,11 @@
 }
 .strip-side .knob {
   margin-bottom: 2px;
+}
+/* The longest reading, "100 L", stays clear of the cap that passes beside it. */
+.strip-side .value {
+  font-size: 10px;
+  word-spacing: -3px;
 }
 .strip-side .lamp {
   width: 24px;
@@ -461,8 +470,12 @@
   .awaken {
     height: 34px;
   }
-  .strip-menu:enabled {
-    opacity: 1;
+  .strip .strip-menu {
+    top: -9px;
+    right: -7px;
+  }
+  .strip-name b {
+    padding-right: 25px;
   }
   .strip-level > footer button {
     min-width: 34px;
