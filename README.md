@@ -4,7 +4,7 @@ A music studio in the browser. Describe a song in words, hum a part, play it by 
 
 ![The studio with the Disco example: arrangement, mixer and sound of a track](.github/studio.webp)
 
-**To listen right away**, open the studio and choose one of the **Examples** on the first page, or press a style to start with a band that plays. Neither needs a microphone or keys.
+**To listen right away**, open the studio and choose one of the **Examples** on the first page, or press a style to start with a band that plays. There are 79 of them under **All styles**. Neither needs a microphone or keys.
 
 ## Getting started
 
