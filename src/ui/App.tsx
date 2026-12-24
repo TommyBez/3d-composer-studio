@@ -1,8 +1,9 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { memo, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Minimize } from "lucide-react"
 import type { Hands } from "../hands/hands.ts"
 import type { Studio } from "../studio.ts"
 import { Arranger } from "./arranger/Arranger.tsx"
+import { Boundary, later, PageFault, PanelFault } from "./Boundary.tsx"
 import { IconButton, Tooltips } from "./controls.tsx"
 import { Dock } from "./dock/Dock.tsx"
 import { Inspector } from "./inspector/Inspector.tsx"
@@ -18,20 +19,22 @@ import { AppContext, useApp, useLayout, useStore, type DialogName, type Workspac
 import "./shell/shell.css"
 
 const dialogs = {
-  library: lazy(() => import("./dialogs/Library.tsx")),
-  browser: lazy(() => import("./browser/Browser.tsx")),
-  export: lazy(() => import("./dialogs/Export.tsx")),
-  record: lazy(() => import("./dialogs/Record.tsx")),
-  song: lazy(() => import("./dialogs/Song.tsx")),
-  activity: lazy(() => import("./dialogs/Activity.tsx")),
-  help: lazy(() => import("./dialogs/Help.tsx")),
+  library: later(() => import("./dialogs/Library.tsx")),
+  browser: later(() => import("./browser/Browser.tsx")),
+  export: later(() => import("./dialogs/Export.tsx")),
+  record: later(() => import("./dialogs/Record.tsx")),
+  song: later(() => import("./dialogs/Song.tsx")),
+  activity: later(() => import("./dialogs/Activity.tsx")),
+  help: later(() => import("./dialogs/Help.tsx")),
 } satisfies Record<DialogName, unknown>
 
 export function App({ studio, ui, hands }: { studio: Studio; ui: Workspace; hands: Hands }) {
   const [app] = useState({ studio, ui, hands })
   return (
     <AppContext value={app}>
-      <Page />
+      <Boundary failed={() => studio.engine.pause()} fallback={() => <PageFault studio={studio} />}>
+        <Page />
+      </Boundary>
     </AppContext>
   )
 }
@@ -107,7 +110,9 @@ function Page() {
         if (e.detail && e.target instanceof Element) e.target.closest("button")?.blur()
       }}
     >
-      <Monitor />
+      <Boundary>
+        <Monitor />
+      </Boundary>
       <div className="shading" aria-hidden="true" />
       <div className="top" inert={hidden}>
         <TopBar />
@@ -130,7 +135,15 @@ function Page() {
           onClick={s.toggleProjection}
         />
       )}
-      <Suspense>{Shown && <Shown />}</Suspense>
+      <Boundary
+        key={dialog}
+        failed={() => {
+          ui.close()
+          s.error("This window did not open. Check the connection and try again.")
+        }}
+      >
+        <Suspense>{Shown && <Shown />}</Suspense>
+      </Boundary>
       <DropArea />
       <Tooltips />
     </main>
@@ -141,16 +154,30 @@ const Panes = memo(function Panes() {
   const { ui } = useApp()
   const layout = useLayout()
   const { dock } = useStore(ui, ({ dock }) => ({ dock }))
+  const arranger = pane("arranger", <Arranger />)
+  const editor = pane("dock", <Dock />)
   // A small screen shows one part at a time.
-  if (layout === "narrow") return dock ? <Dock /> : <Arranger />
+  if (layout === "narrow") return dock ? editor : arranger
   return (
     <>
-      <Arranger />
-      <Dock />
-      {layout === "wide" && <Inspector />}
+      {arranger}
+      {editor}
+      {layout === "wide" && pane("inspector", <Inspector />)}
     </>
   )
 })
+const pane = (name: string, content: ReactNode) => (
+  <Boundary
+    key={name}
+    fallback={(again) => (
+      <section className={"tile " + name}>
+        <PanelFault again={again} />
+      </section>
+    )}
+  >
+    {content}
+  </Boundary>
+)
 
 // True once nobody has touched the page for a while.
 function useQuiet(watching: boolean) {
