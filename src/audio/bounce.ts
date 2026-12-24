@@ -189,11 +189,6 @@ function nameOf(recording: object) {
   return " " + recordings.get(recording)
 }
 
-export const loopSize = (song: Song, rate: number = loopDelivery.rate) => ({
-  frames: clockOf(song, rate).lap,
-  rate,
-})
-
 // Seconds until rooms, releases and compressors have come to rest. An echo that
 // feeds itself takes longer to fall by 60 dB, or never does.
 const tails = { usual: 20, most: 90 }

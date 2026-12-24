@@ -14,7 +14,7 @@ Object.assign(globalThis, {
   },
 })
 const { Engine } = await import("../src/audio/engine.ts")
-const { loopSize, renderLoop, renderMix, renderStems, warm } = await import("../src/audio/bounce.ts")
+const { renderLoop, renderMix, renderStems, warm } = await import("../src/audio/bounce.ts")
 const { loopVoice } = await import("../src/audio/vocal.ts")
 after(dismiss)
 
@@ -51,7 +51,6 @@ test("il file è ciò che suonano gli altoparlanti dal secondo giro in poi, voce
   const heard = await listen({ song: sung, take }, 6)
   const file = channels(await renderLoop({ song: sung, take }))
   assert.equal(file[0].length, lap)
-  assert.deepEqual(loopSize(sung), { frames: lap, rate })
   // A bar is so short that a hall still rings after the second lap.
   for (const n of [4, 5]) {
     const difference = residual(cut(heard, n * lap, (n + 1) * lap), file)

@@ -85,22 +85,26 @@
   font-size: 11px;
   line-height: 14px;
 }
-.strip .strip-menu.track-menu {
-  top: -3px;
-  right: -4px;
-  display: inline-grid;
-  background: var(--surface);
-}
-.strip.selected .strip-menu.track-menu {
-  background: var(--raised);
-}
 .strip .strip-menu:disabled {
   opacity: 0;
 }
-.strip > header:hover .strip-menu:enabled,
-.strip-menu:focus-visible,
-.strip-menu[aria-expanded="true"] {
-  opacity: 1;
+/* A name has all the width of its strip: the menu covers its end when somebody points at it. */
+@media (hover: hover) {
+  .strip .strip-menu {
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    background: var(--surface);
+    opacity: 0;
+  }
+  .strip.selected .strip-menu {
+    background: var(--raised);
+  }
+  .strip > header:hover .strip-menu:enabled,
+  .strip-menu:focus-visible,
+  .strip-menu[aria-expanded="true"] {
+    opacity: 1;
+  }
 }
 .strip .knob {
   min-width: 0;

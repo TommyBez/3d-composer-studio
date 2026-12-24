@@ -164,9 +164,6 @@ a {
   font-weight: 600;
   line-height: 1.3;
 }
-.quiet-text {
-  color: var(--text-2);
-}
 .cut {
   overflow: hidden;
   text-overflow: ellipsis;
