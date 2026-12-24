@@ -141,6 +141,12 @@ export function panorama(pan: number) {
   return pan > 0 ? [stay, 0, cross, 1] : [1, cross, 0, stay]
 }
 
+// The first chords always go through the cabinet of the organ and its phaser.
+// Behind them only other keyboards do: a string section would not spin.
+export const plugged = (song: Song, id: TrackId) =>
+  id === "harmony" ||
+  (roleOf(id) === "harmony" && entry(song.tracks[id].instrument as SynthSound).family === "Keyboards")
+
 export function stripOf(song: Song, id: TrackId): Strip {
   const role = roleOf(id)
   const place = places[role]
@@ -148,11 +154,7 @@ export function stripOf(song: Song, id: TrackId): Strip {
   const { instrument, motion = 0.5, low = 0.5, mid = 0.5, high = 0.5 } = channel
   const { chorus, presence = place.presence, hall = 1 } = timbreOf(instrument)
   const organ = instrument === "organ"
-  // The first chords always go through the cabinet. Behind them only other
-  // keyboards do: a string section would not spin with the organ.
-  const plugged =
-    role === "harmony" && (id === "harmony" || entry(instrument as SynthSound).family === "Keyboards")
-  const phased = song.phaser && plugged
+  const phased = song.phaser && plugged(song, id)
   const level = amplitude(gainOf(role, instrument)) * (phased && organ ? house.phased : 1)
   const { phaser, cutoff, band } = house
   return {
@@ -176,7 +178,7 @@ export function stripOf(song: Song, id: TrackId): Strip {
     drive: driveOf(song, id),
     chorus: place.wide ? chorus * (house.chorus.still + house.chorus.moving * motion) : 0,
     phaser: phased ? (organ ? phaser.organ : phaser.keys) * (phaser.still + phaser.moving * motion) : 0,
-    spin: Number(song.leslie && plugged),
+    spin: Number(song.leslie && plugged(song, id)),
     kick: place.kick,
     voice: place.voice,
     large: channel.reverb * place.hall * hall,

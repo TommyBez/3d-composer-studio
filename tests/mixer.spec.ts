@@ -178,6 +178,26 @@ test("i canali seguono la selezione e la guidano", async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test("gli effetti degli accordi si vedono solo sulle tracce che ci passano", async ({ page }) => {
+  let { song } = disco
+  for (const instrument of ["strings", "rhodes"] as const)
+    song = addTrack(song, "harmony", { instrument }).song
+  const { errors } = await openDesk(page, "Mixer", { song })
+  const effects = page.getByRole("group", { name: "Chord effects" })
+  for (const [name, there] of [
+    ["Chords 2", 0],
+    ["Chords", 1],
+    ["Chords 3", 1],
+  ] as const) {
+    await page.getByRole("button", { name: "Select " + name, exact: true }).click()
+    await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible()
+    await expect(effects).toHaveCount(there)
+  }
+  await effects.getByRole("button", { name: "Phaser" }).hover()
+  await expect(page.getByText("Shared by the chord keyboards")).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test("un canale che sparisce sotto la mano non rompe nulla e non torna", async ({ page }) => {
   const { errors, saved } = await openDesk(page)
   await strip(page, "Piano").hover()

@@ -14,6 +14,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react"
+import { plugged } from "../../audio/desk.ts"
 import { compOf, driveOf } from "../../audio/house.ts"
 import { entry, type SynthSound } from "../../music/catalog.ts"
 import {
@@ -110,6 +111,7 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
     return changed ? () => s.track(id, blank) : undefined
   }
   const bands = Object.keys(strip) as (keyof typeof strip)[]
+  const shared = s.tracks.filter((other) => plugged(song, other)).length > 1
   return (
     <div className="sound" style={{ "--accent": trackColor(id) } as CSSProperties}>
       <header>
@@ -165,12 +167,13 @@ const Sound = memo(function Sound({ id }: { id: TrackId }) {
           </div>
         )}
       </Group>
-      {roleOf(id) === "harmony" && (
+      {plugged(song, id) && (
         <div className="effects" role="group" aria-label="Chord effects">
           {(["leslie", "phaser"] as const).map((effect) => (
             <Toggle
               key={effect}
               on={song[effect]}
+              data-tip={shared ? "Shared by the chord keyboards" : undefined}
               disabled={locked}
               onClick={() => s.edit({ [effect]: !song[effect] })}
             >
