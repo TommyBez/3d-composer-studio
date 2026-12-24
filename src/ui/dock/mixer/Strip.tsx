@@ -15,10 +15,10 @@ import { TrackMenu } from "../../arranger/TrackRow.tsx"
 import { Knob, Lamp } from "../../controls.tsx"
 import { trackColor } from "../../instruments.ts"
 import { useFrames, write } from "../../frames.ts"
-import { showDb, showPan, toDb } from "../../levels.ts"
+import { showDb, showPan } from "../../levels.ts"
 import { shownTrack, useApp, useStore } from "../../workspace.ts"
 import { asleep } from "./desk.ts"
-import { Fader } from "./Fader.tsx"
+import { Fader, LevelField } from "./Fader.tsx"
 import { ToneCurve } from "./ToneCurve.tsx"
 
 const usualVolumes = session().tracks
@@ -166,6 +166,7 @@ const Level = memo(function Level({ id, heard }: { id: TrackId; heard: boolean }
   useLayoutEffect(() => {
     if (playing) mark(-Infinity)
   }, [playing])
+  const change = (volume: number) => s.track(id, { volume }, "volume-" + id)
   const listening = playing && heard
   useFrames(() => {
     const db = meters.tracks.get(id)?.peak ?? -Infinity
@@ -199,13 +200,11 @@ const Level = memo(function Level({ id, heard }: { id: TrackId; heard: boolean }
         gain={volume}
         usual={usualVolumes[roleOf(id)].volume}
         disabled={locked}
-        change={(volume) => s.track(id, { volume }, "volume-" + id)}
+        change={change}
       />
       <i className="strip-groove" />
       <footer>
-        <span className="digits" aria-hidden="true">
-          {showDb(toDb(volume))}
-        </span>
+        <LevelField label={name + " level in dB"} gain={volume} disabled={locked} change={change} />
         <button
           type="button"
           className="digits"

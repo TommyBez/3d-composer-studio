@@ -208,6 +208,22 @@
   font-size: 11px;
   line-height: 16px;
 }
+.level-field {
+  width: calc(6ch + 8px);
+  margin: 0 -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+}
+.level-field:hover:enabled {
+  background: var(--control);
+}
+.level-field:focus {
+  outline: none;
+  background: var(--control);
+  box-shadow: inset 0 0 0 1px var(--text-3);
+}
 .strip-level > footer button {
   color: var(--text-3);
 }
@@ -449,6 +465,15 @@
   .strip-level > footer button {
     min-width: 34px;
     text-align: right;
+  }
+  .level-field {
+    width: calc(6ch + 10px);
+    margin: -7px -5px;
+    padding: 7px 5px;
+  }
+  /* A telephone enlarges the page around any smaller text that is written in. */
+  .level-field:focus {
+    font-size: 16px;
   }
 }
 

@@ -5,7 +5,7 @@ import { useFrames, write } from "../../frames.ts"
 import { showDb, toDb } from "../../levels.ts"
 import { useApp, useLayout, useStore } from "../../workspace.ts"
 import { Awaken } from "./Awaken.tsx"
-import { Fader } from "./Fader.tsx"
+import { Fader, LevelField } from "./Fader.tsx"
 import { MeterBank, meterWidth } from "./MeterBank.tsx"
 
 const usual = session().volume
@@ -19,6 +19,7 @@ export const MasterStrip = memo(function MasterStrip() {
     playing: s.playing,
     locked: s.locked,
   }))
+  const change = (volume: number) => s.edit({ volume }, "volume")
   const { meters } = s.engine
   const loudness = useRef<HTMLElement>(null)
   const limiter = useRef<HTMLElement>(null)
@@ -50,18 +51,10 @@ export const MasterStrip = memo(function MasterStrip() {
       {layout === "narrow" && <Awaken />}
       <div className="master-body">
         <div className="master-level">
-          <Fader
-            label="Main volume"
-            gain={volume}
-            usual={usual}
-            disabled={locked}
-            change={(volume) => s.edit({ volume }, "volume")}
-          />
+          <Fader label="Main volume" gain={volume} usual={usual} disabled={locked} change={change} />
           <StereoMeter playing={playing} />
           <footer>
-            <span className="digits" aria-hidden="true">
-              {showDb(toDb(volume))}
-            </span>
+            <LevelField label="Main level in dB" gain={volume} disabled={locked} change={change} />
           </footer>
         </div>
         <dl className="master-readings">

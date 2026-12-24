@@ -115,6 +115,36 @@ test("il volume segue la mano da dove lo si prende, e un trascinamento è un sol
   expect(errors).toEqual([])
 })
 
+test("un volume si mette al punto giusto con le frecce, o scrivendolo", async ({ page }) => {
+  const { errors, saved } = await openDesk(page)
+  const volume = fader(page, "Bass fader")
+  const usual = await decibels(volume)
+  await pull(page, rail(page, "Bass fader"), 0)
+  await page.keyboard.press("ArrowDown")
+  expect(await decibels(volume)).toBeCloseTo(usual - 0.5, 1)
+  await page.keyboard.press("Shift+ArrowDown")
+  expect(await decibels(volume)).toBeCloseTo(usual - 0.6, 1)
+
+  for (const [name, written, read] of [
+    ["Bass", "-inf", "-∞"],
+    ["Bass", "20", "0.0"],
+    ["Bass", "-7,5", "-7.5"],
+    ["Main", "-6", "-6.0"],
+  ]) {
+    const level = fader(page, name + " level in dB")
+    await level.click()
+    await page.keyboard.type(written)
+    await page.keyboard.press("Enter")
+    await expect(level).toHaveValue(read)
+  }
+  await fader(page, "Bass level in dB").click()
+  await page.keyboard.type("-30")
+  await page.keyboard.press("Escape")
+  await expect(volume).toHaveAttribute("aria-valuetext", "-7.5 dB")
+  expect((await saved()).song.volume).toBeCloseTo(0.5012, 4)
+  expect(errors).toEqual([])
+})
+
 test("i canali seguono la selezione e la guidano", async ({ page }) => {
   const { errors } = await openDesk(page, "Mixer", band(20))
   const sound = page.getByRole("heading", { level: 2 })
