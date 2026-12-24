@@ -95,6 +95,8 @@ test("un nome si scrive mentre lo si batte, ed è un passo solo", async ({ page 
   // Not yet confirmed, and already safe.
   expect((await saved()).name).toBe("Una notte lunga")
   await page.keyboard.press("Enter")
+  // In the field it would take back only the last letter.
+  await expect(name).not.toBeFocused()
   await undo(page)
   await expect(name).toHaveValue("Prima")
   await name.click()
