@@ -189,7 +189,7 @@ const Level = memo(function Level({ id, heard }: { id: TrackId; heard: boolean }
           tone="solo"
           label={"Solo " + name + " channel"}
           disabled={locked}
-          onClick={() => s.track(id, { enabled: true, solo: !solo })}
+          onClick={() => s.track(id, { solo: !solo })}
         >
           S
         </Lamp>

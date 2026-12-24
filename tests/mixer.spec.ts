@@ -44,6 +44,12 @@ test("ogni traccia ha il suo canale, con volume, posto, muto e solo", async ({ p
     "aria-pressed",
     "true",
   )
+  // Heard alone for a moment, it is silent again after.
+  const alone = bass.getByRole("button", { name: "Solo Bass channel" })
+  await alone.click()
+  await expect(bass).not.toHaveClass(/asleep/)
+  await alone.click()
+  await expect(bass).toHaveClass(/asleep/)
   await page.getByLabel("Bass channel pan").focus()
   await page.keyboard.press("ArrowRight")
   await page.getByLabel("Bass channel reverb").focus()
