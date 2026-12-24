@@ -106,8 +106,10 @@
     opacity: 1;
   }
 }
+/* A finger that goes sideways scrolls the console, wherever it lands. */
 .strip .knob {
   min-width: 0;
+  touch-action: pan-x;
 }
 .strip-knobs {
   display: grid;

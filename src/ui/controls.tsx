@@ -274,8 +274,9 @@ export function Knob({
   function press(e: PointerEvent) {
     if (disabled || e.button) return
     e.currentTarget.querySelector("input")?.focus({ preventScroll: true })
-    // A finger that goes up or down scrolls the page: it turns a knob sideways.
+    // A finger turns a knob in the direction that does not scroll what is around it.
     const finger = e.pointerType !== "mouse"
+    const upright = !finger || getComputedStyle(e.currentTarget).touchAction === "pan-x"
     let from = latest.current
     let last = 0
     let turned = !finger
@@ -283,9 +284,9 @@ export function Knob({
     drag(e, {
       // Each step adds to the last, so that Shift slows down what follows.
       move(dx, dy, { shiftKey }) {
-        const way = finger ? dx : -dy
+        const way = upright ? -dy : dx
         if (!turned) {
-          if (Math.abs(way) < 6) return
+          if (Math.abs(way) < Math.max(6, Math.abs(upright ? dx : dy))) return
           turned = true
           last = way
           setTurning(true)

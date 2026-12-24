@@ -134,6 +134,23 @@ test.describe("sul telefono", () => {
     await page.waitForTimeout(400)
     await page.getByRole("button", { name: / options$/ }).tap()
     await expect(page.getByRole("menuitem", { name: "Duplicate" })).toBeVisible()
+    await page.keyboard.press("Escape")
+
+    // The console scrolls to the sides: there a knob is turned up and down.
+    await page.getByRole("navigation", { name: "Studio" }).getByRole("button", { name: "Mixer" }).tap()
+    const send = page.locator(".strip.selected .knob", {
+      has: page.getByRole("slider", { name: / reverb$/ }),
+    })
+    const reverb = send.getByRole("slider")
+    const amount = await reverb.inputValue()
+    const box = async () => (await send.boundingBox())!
+    const { x: from, y: top } = await box()
+    await swipe(from + 20, top + 14, -90, 0)
+    await expect.poll(async () => (await box()).x).toBeLessThan(from - 20)
+    await expect(reverb).toHaveValue(amount)
+    await page.waitForTimeout(400)
+    await swipe((await box()).x + 20, top + 14, 0, -60)
+    await expect(reverb).not.toHaveValue(amount)
     expect(errors).toEqual([])
   })
 })

@@ -44,7 +44,9 @@ export const Strip = memo(function Strip({ id, tall }: { id: TrackId; tall: bool
       aria-label={name + " channel"}
       className={"strip" + (selected ? " selected" : "") + (heard ? "" : " asleep")}
       style={{ "--accent": heard ? trackColor(id) : asleep } as CSSProperties}
-      onPointerDown={() => s.select(id)}
+      // A finger may only want to scroll the console: it chooses when it is lifted.
+      onPointerDown={(e) => e.pointerType === "mouse" && s.select(id)}
+      onClick={() => s.select(id)}
     >
       <header>
         <button
