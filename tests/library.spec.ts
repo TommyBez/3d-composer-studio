@@ -1,5 +1,15 @@
 import { test, expect, type Page } from "@playwright/test"
 
+// These are about the store: the picture would only slow them down.
+test.beforeEach(({ context }) =>
+  context.route(/\/src\/scene\/view\.ts/, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const startScene = () => () => {}",
+    }),
+  ),
+)
+
 // The database as the version that knew a single song left it.
 async function writeOldFormat(page: Page, inside: boolean) {
   await page.evaluate(async (inside) => {
@@ -58,6 +68,7 @@ const records = (page: Page) =>
         draft: !!draft,
         volume: song.volume,
       })),
+      changed: songs.map(({ changed }) => changed),
       takes: takes.map((take, i) => ({ id: takeIds[i], peak: take.samples[100] })),
     }
   })
@@ -119,7 +130,7 @@ test("una presa si scrive una volta sola e senza attendere letture, perché la s
     return { first, second, peak: (await loadProject())?.take?.samples[100] }
   })
   expect(result.first.slice(0, 3)).toEqual(["put songs", "put session", "put takes"])
-  expect(result.second).toEqual(["put songs", "put session", "count takes"])
+  expect(result.second.slice(0, 3)).toEqual(["put songs", "put session", "count takes"])
   expect(result.peak).toBe(0.5)
 })
 
@@ -143,13 +154,13 @@ test("una presa resta finché un brano la suona e torna con l’annullamento", a
     const { loadProject, saveProject } = await import("/src/music/library.ts")
     const project = (await loadProject())!
     const samples = project.take!.samples.map(() => 0.5)
-    await saveProject({ ...project, take: { ...project.take!, samples } })
+    await saveProject({ ...project, name: "Altra", take: { ...project.take!, samples } })
   })
   expect((await records(page)).takes).toEqual([{ id: expect.any(String), peak: 0.5 }])
   await other.close()
-  // This page still holds the first one, and its next save brings it back.
-  await page.getByLabel("Song name").fill("Con la voce")
-  await page.getByLabel("Song name").press("Enter")
+  // This page follows, and an undo brings back the one it had.
+  await expect(page.getByLabel("Song name")).toHaveValue("Altra")
+  await page.keyboard.press("ControlOrMeta+z")
   await expect.poll(async () => (await records(page)).takes).toEqual([{ id: "abc", peak: 0.25 }])
   await page.getByRole("button", { name: "Voice", exact: true }).click()
   await page.getByRole("button", { name: "Delete recording", exact: true }).click()
@@ -211,4 +222,110 @@ test("ogni brano ha il suo posto: gli esempi solo guardati no, le ultime modific
     back: ["Disco", "Primo"],
     missing: "This song could not be opened.",
   })
+})
+
+test("l’ultima modifica resta anche se la pagina si ricarica nello stesso istante", async ({ page }) => {
+  await page.goto("/")
+  await page.waitForSelector("main")
+  await writeOldFormat(page, false)
+  await page.reload()
+  for (const name of ["Uno", "Due", "Tre", "Quattro"]) {
+    await page.getByLabel("Song name").fill(name)
+    await page.getByLabel("Song name").press("Enter")
+    await expect(page).toHaveTitle(name + " · 3D Composer Studio")
+    await page.reload()
+    await expect(page.getByLabel("Song name")).toHaveValue(name)
+  }
+})
+
+test("due schede sullo stesso brano si seguono, e aprirlo non lo riscrive", async ({ page, context }) => {
+  await page.goto("/")
+  await page.waitForSelector("main")
+  await writeOldFormat(page, false)
+  await page.reload()
+  await expect(page.getByLabel("Song name")).toHaveValue("Prima")
+  const { changed } = await records(page)
+  const other = await context.newPage()
+  await other.goto("/")
+  await expect(other.getByLabel("Song name")).toHaveValue("Prima")
+  await page.waitForTimeout(600)
+  expect((await records(page)).changed).toEqual(changed)
+  await page.getByLabel("Song name").fill("Dalla prima")
+  await page.getByLabel("Song name").press("Enter")
+  await expect(other.getByLabel("Song name")).toHaveValue("Dalla prima")
+  await other.getByLabel("Song name").fill("Dalla seconda")
+  await other.getByLabel("Song name").press("Enter")
+  await expect(page.getByLabel("Song name")).toHaveValue("Dalla seconda")
+  // Quello che arriva da un'altra scheda si annulla come ogni modifica.
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(other.getByLabel("Song name")).toHaveValue("Dalla prima")
+})
+
+test("una scheda rimasta alla versione precedente non lascia la pagina vuota", async ({ page, context }) => {
+  await page.goto("/")
+  await page.waitForSelector("main")
+  await writeOldFormat(page, false)
+  // La versione precedente: tiene il database e non lo cede a nessuno.
+  await page.goto("/mark.svg")
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const request = indexedDB.open("helium-3d-composer", 1)
+        request.onsuccess = () => resolve(Object.assign(window, { held: request.result }) && 0)
+      }),
+  )
+  const other = await context.newPage()
+  await other.goto("/")
+  await expect(other.getByRole("alert")).toContainText("open in another tab")
+  await page.close()
+  await expect(other.getByLabel("Song name")).toHaveValue("Prima")
+})
+
+test("se il browser chiude il database o finisce lo spazio, si riprova da soli", async ({ page }) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const open = IDBFactory.prototype.open
+    const connections: IDBDatabase[] = []
+    IDBFactory.prototype.open = function (...of) {
+      const request = open.apply(this, of)
+      request.addEventListener("success", () => connections.push(request.result))
+      return request
+    }
+    const { Studio } = await import("/src/studio.ts")
+    const { savedSongs } = await import("/src/music/library.ts")
+    const { put } = IDBObjectStore.prototype
+    const s = new Studio()
+    const said: (string | undefined)[] = []
+    const { notify } = s
+    s.notify = (...of) => {
+      said.push(of[0])
+      notify(...of)
+    }
+    const until = async (state: string) => {
+      const start = performance.now()
+      while (s.saved !== state && performance.now() - start < 9000)
+        await new Promise((r) => setTimeout(r, 50))
+      return s.saved
+    }
+    connections.forEach((db) => db.close())
+    s.rename("Chiuso")
+    const reopened = await until("saved")
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException("Full", "QuotaExceededError")
+    }
+    s.rename("Pieno")
+    const full = await until("failed")
+    s.rename("Ancora pieno")
+    await new Promise((r) => setTimeout(r, 600))
+    IDBObjectStore.prototype.put = put
+    const again = await until("saved")
+    const names = (await savedSongs()).map(({ name }) => name)
+    s.dispose()
+    return { reopened, full, again, said, names }
+  })
+  expect(result.reopened).toBe("saved")
+  expect(result.full).toBe("failed")
+  expect(result.again).toBe("saved")
+  expect(result.names).toContain("Ancora pieno")
+  expect(result.said.filter((text) => text?.includes("no space left"))).toHaveLength(1)
 })

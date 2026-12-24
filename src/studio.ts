@@ -5,7 +5,7 @@ import { loopDelivery, type Delivery, type Depth } from "./audio/delivery.ts"
 import { encodeMidi } from "./audio/midi.ts"
 import { kindOf } from "./files.ts"
 import { maxFile, named, parseProject, projectText, validateSong } from "./music/project.ts"
-import { deleteSong, loadProject, saveProject } from "./music/library.ts"
+import { deleteSong, Held, loadProject, saveProject, watchSongs } from "./music/library.ts"
 import { exampleSong, type ExampleName } from "./music/examples.ts"
 import { removeBar, repeatBar } from "./music/bars.ts"
 import { catalog, type SynthSound } from "./music/catalog.ts"
@@ -106,6 +106,13 @@ function tracksOnPage(project: Project, before: TrackId[] = []) {
 const identified = (project: Project): Project =>
   project.id ? project : { ...project, id: crypto.randomUUID() }
 
+function unsaved(error: unknown) {
+  if (error instanceof Held) return error.message
+  return error instanceof DOMException && error.name === "QuotaExceededError"
+    ? "This browser has no space left for the song. Delete some songs, or save a copy to disk."
+    : "This browser does not keep the song. Save a copy to disk before leaving."
+}
+
 function message(error: unknown) {
   return error instanceof Error ? error.message : "The operation failed."
 }
@@ -130,6 +137,12 @@ export class Studio {
   selected?: TrackId
   // An empty song or an example, as long as nobody has changed it.
   private untouched?: Project
+  // The project as the store holds it: a song that was only opened is not
+  // written again.
+  private stored?: Project
+  // The last edits could not be written.
+  private unsaved = false
+  private unwatch: () => void
   private lastEdit?: { key: string; time: number }
   // Since when a pointer is held down: all that a drag changes is one edit.
   private pressed = Infinity
@@ -143,6 +156,7 @@ export class Studio {
   constructor(initial?: Project) {
     this.project = identified(initial ?? { song: session() })
     if (!initial) this.untouched = this.project
+    if (initial?.id) this.stored = initial
     onPage.set(this.project, tracksOnPage(this.project))
     this.engine = new Engine(this.project)
     this.engine.onState = this.changed
@@ -164,7 +178,9 @@ export class Studio {
     })
     const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 200))
     idle(() => this.engine.prepare())
+    this.unwatch = watchSongs(this.follow)
     window.addEventListener("pagehide", this.pageHidden)
+    window.addEventListener("beforeunload", this.leaving)
     window.addEventListener("keydown", this.shortcuts)
     window.addEventListener("pointerdown", this.press, true)
     window.addEventListener("pointerup", this.press, true)
@@ -225,21 +241,48 @@ export class Studio {
     this.engine.pause()
     if (this.toSave) this.save()
   }
+  private leaving = (e: BeforeUnloadEvent) => {
+    if (this.unsaved) e.preventDefault()
+  }
   private save = () => {
     clearTimeout(this.toSave)
     this.toSave = undefined
     const { project } = this
-    saveProject(project, { draft: project === this.untouched }).then(
+    const state = { draft: project === this.untouched, stored: project === this.stored }
+    saveProject(project, state).then(
       () => {
         if (project !== this.project) return
+        this.stored = project
+        this.unsaved = false
         this.saved = "saved"
         this.changed()
       },
-      () => {
+      (error) => {
+        // Said once, and tried again: the reason may go away by itself.
+        if (!this.unsaved) this.error(unsaved(error))
+        this.unsaved = true
         this.saved = "failed"
-        this.error("Local saving is unavailable. Download the project to keep it.")
+        this.toSave ??= window.setTimeout(this.save, 4000)
+        this.changed()
       },
     )
+  }
+  // The same song may be open in another tab. What is written there is seen
+  // here too, or the next edit would cancel it.
+  private follow = async () => {
+    const busy = () => !!this.toSave || this.locked
+    const { project } = this
+    if (busy()) return
+    const written = await loadProject(project.id, { since: project }).catch(() => undefined)
+    if (!written || busy() || this.project !== project) return
+    this.previous = [...this.previous.slice(-39), project]
+    this.future = []
+    this.lastEdit = undefined
+    onPage.set(written, tracksOnPage(written, this.tracks))
+    this.stored = written
+    this.project = written
+    this.engine.setProject(written)
+    this.changed()
   }
   private update(next: Project) {
     // The last edits of a song that makes way for another one.
@@ -406,6 +449,7 @@ export class Studio {
     try {
       const project = await loadProject(id)
       if (!project) throw new Error()
+      this.stored = project
       this.replaceProject(project)
     } catch {
       this.error("This song could not be opened.")
@@ -826,7 +870,9 @@ export class Studio {
     this.engine.dispose()
     window.clearTimeout(this.hide)
     if (this.toSave) this.save()
+    this.unwatch()
     window.removeEventListener("pagehide", this.pageHidden)
+    window.removeEventListener("beforeunload", this.leaving)
     window.removeEventListener("keydown", this.shortcuts)
     window.removeEventListener("pointerdown", this.press, true)
     window.removeEventListener("pointerup", this.press, true)

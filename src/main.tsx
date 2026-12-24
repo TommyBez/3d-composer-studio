@@ -6,19 +6,24 @@ import { createRoot } from "react-dom/client"
 import { Hands } from "./hands/hands.ts"
 import { App } from "./ui/App.tsx"
 import { Workspace } from "./ui/workspace.ts"
-import { loadProject } from "./music/library.ts"
+import { Held, loadProject } from "./music/library.ts"
 import { Studio } from "./studio.ts"
 
-let invalid = false
-const previous = await loadProject().catch(() => {
-  invalid = true
+let problem = ""
+const previous = await loadProject().catch((error) => {
+  problem = error instanceof Held ? error.message : "The saved project could not be loaded."
+  // The songs come as soon as the other tab is closed.
+  if (error instanceof Held)
+    void loadProject(undefined, { wait: true }).then((project) => {
+      if (project?.id && studio.isNew) void studio.open(project.id)
+    })
   return undefined
 })
 const studio = new Studio(previous)
 const hands = new Hands(studio)
 const root = createRoot(document.getElementById("root")!)
 root.render(<App studio={studio} ui={new Workspace()} hands={hands} />)
-if (invalid) studio.error("The saved project could not be loaded.")
+if (problem) studio.error(problem)
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
     root.unmount()

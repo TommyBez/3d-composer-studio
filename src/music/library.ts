@@ -15,32 +15,58 @@ type Row = {
 }
 export type Saved = { id: string; name?: string; song: Song; changed: number; voice: boolean }
 
+// An earlier version, open in another tab, keeps the songs to itself.
+export class Held extends Error {
+  message =
+    "An earlier version of the studio is open in another tab. Close it to find your songs and to save."
+}
+
 const stores = ["session", "songs", "takes"]
-let open: Promise<IDBDatabase> | undefined
-function database() {
-  open ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("helium-3d-composer", 2)
-    request.onupgradeneeded = ({ oldVersion }) => {
-      const db = request.result
-      for (const name of oldVersion ? ["songs", "takes"] : stores) db.createObjectStore(name)
-      if (oldVersion) adopt(request.transaction!)
-    }
+type Connection = { db: Promise<IDBDatabase>; blocked: Promise<never> }
+let connection: Connection | undefined
+const forget = () => {
+  connection = undefined
+}
+function connect(): Connection {
+  const request = indexedDB.open("helium-3d-composer", 2)
+  request.onupgradeneeded = ({ oldVersion }) => {
+    const db = request.result
+    for (const name of oldVersion ? ["songs", "takes"] : stores) db.createObjectStore(name)
+    if (oldVersion) adopt(request.transaction!)
+  }
+  const blocked = new Promise<never>((_, reject) => {
+    request.onblocked = () => reject(new Held())
+  })
+  const db = new Promise<IDBDatabase>((resolve, reject) => {
     request.onsuccess = () => {
       const db = request.result
       // Do not stand in the way of a later version in another tab.
       db.onversionchange = () => {
         db.close()
-        open = undefined
+        forget()
       }
+      // The browser closes it too, when its data are cleared for example.
+      db.onclose = forget
       resolve(db)
     }
     request.onerror = () => reject(request.error)
-    request.onblocked = () => reject(new Error("Close the other tabs of 3D Composer."))
   })
-  open.catch(() => {
-    open = undefined
-  })
-  return open
+  blocked.catch(() => {})
+  db.catch(forget)
+  return { db, blocked }
+}
+// Whoever waits is answered as soon as the other tab is closed.
+async function begin(names: string | string[], mode: IDBTransactionMode, wait = false) {
+  const { db, blocked } = (connection ??= connect())
+  const ready = await (wait ? db : Promise.race([db, blocked]))
+  try {
+    return ready.transaction(names, mode)
+  } catch {
+    // It was closed without a word.
+    forget()
+    connection = connect()
+    return (await connection.db).transaction(names, mode)
+  }
 }
 
 // Earlier versions kept a single song, with its take inside or beside it.
@@ -74,50 +100,82 @@ const settled = (tx: IDBTransaction) =>
   })
 
 const takeIds = new WeakMap<Take, string>()
+// What this tab has last seen of each song, to know what the others write.
+const seen = new Map<string, number>()
 // The last record that this tab has seen: when another one takes its place,
 // there may be something to throw away.
 let last = ""
 
-// The song that is written becomes the one to open again, unless it only goes
-// back to its place among the others.
-export async function saveProject(
-  { id = crypto.randomUUID(), song, take, name }: Project,
-  { draft = false, current = true } = {},
-) {
-  const db = await database()
-  const fresh = !!take && !takeIds.has(take)
-  const takeId = take && (takeIds.get(take) ?? crypto.randomUUID())
-  if (take) takeIds.set(take, takeId!)
-  const tx = db.transaction(stores, "readwrite")
-  const done = settled(tx)
-  const row: Row = { song, takeId, name, changed: Date.now(), draft }
-  tx.objectStore("songs").put(row, id)
-  if (current) tx.objectStore("session").put(id, "current")
-  const takes = tx.objectStore("takes")
-  if (fresh) {
-    // Often the last save of a page that is closing: queue everything now, as
-    // the answer to a question would come too late.
-    takes.put(take, takeId)
-    tx.commit()
-  } else if (take) {
-    // Another tab may have put its own there and thrown this one away.
-    const stored = takes.count(takeId)
-    stored.onsuccess = () => {
-      if (stored.result) return
-      takes.put(take, takeId)
-      last = ""
-    }
+let channel: BroadcastChannel | undefined
+const tabs = () => (channel ??= new BroadcastChannel("helium-3d-composer"))
+// Another tab has written a song, or this one is looked at again.
+export function watchSongs(changed: () => void) {
+  const channel = tabs()
+  const shown = () => {
+    if (document.visibilityState === "visible") changed()
   }
-  await done
-  if (current && last !== id + takeId) {
-    last = id + takeId
-    await tidy(db)
+  channel.addEventListener("message", changed)
+  document.addEventListener("visibilitychange", shown)
+  return () => {
+    channel.removeEventListener("message", changed)
+    document.removeEventListener("visibilitychange", shown)
   }
 }
 
+type Saving = {
+  draft?: boolean
+  // The song that is written becomes the one to open again, unless it only goes
+  // back to its place among the others.
+  current?: boolean
+  // The store holds it already as it is.
+  stored?: boolean
+}
+export async function saveProject(
+  { id = crypto.randomUUID(), song, take, name }: Project,
+  { draft = false, current = true, stored = false }: Saving = {},
+) {
+  // It may be the last save of a page that is closing: everything is queued
+  // now, and nothing waits for the answer to a question.
+  const tx = await begin(stores, "readwrite")
+  const done = settled(tx)
+  const fresh = !!take && !takeIds.has(take)
+  const takeId = take && (takeIds.get(take) ?? crypto.randomUUID())
+  if (fresh) takeIds.set(take, takeId!)
+  const changed = Date.now()
+  const row: Row = { song, takeId, name, changed, draft }
+  if (!stored) tx.objectStore("songs").put(row, id)
+  if (current) tx.objectStore("session").put(id, "current")
+  if (fresh) tx.objectStore("takes").put(take, takeId)
+  tx.commit()
+  try {
+    await done
+  } catch (error) {
+    if (fresh) takeIds.delete(take)
+    throw error
+  }
+  if (!stored) {
+    seen.set(id, changed)
+    tabs().postMessage(id)
+  }
+  if (take && !fresh) await restore(take, takeId!)
+  if (current && last !== id + takeId) {
+    last = id + takeId
+    await tidy()
+  }
+}
+// Another tab may have put its own take there, and thrown this one away.
+async function restore(take: Take, id: string) {
+  if (await answer((await begin("takes", "readonly")).objectStore("takes").count(id))) return
+  const tx = await begin("takes", "readwrite")
+  const done = settled(tx)
+  tx.objectStore("takes").put(take, id)
+  await done
+  last = ""
+}
+
 // Forget the songs that were only looked at, and the takes that no song plays.
-async function tidy(db: IDBDatabase) {
-  const tx = db.transaction(stores, "readwrite")
+async function tidy() {
+  const tx = await begin(stores, "readwrite")
   const done = settled(tx)
   const songs = tx.objectStore("songs")
   const takes = tx.objectStore("takes")
@@ -136,26 +194,40 @@ async function tidy(db: IDBDatabase) {
   await done
 }
 
+type Loading = {
+  // Until an earlier version, in another tab, leaves the songs.
+  wait?: boolean
+  // Only what this tab has not seen yet. Its take is not read again.
+  since?: Project
+}
 // A song by its identifier, or the one that was open when the page was closed.
-export async function loadProject(id?: string): Promise<Project | undefined> {
-  const db = await database()
-  const tx = db.transaction(stores)
+export async function loadProject(id?: string, { wait, since }: Loading = {}): Promise<Project | undefined> {
+  const tx = await begin(stores, "readonly", wait)
   const key: string | undefined = id ?? (await answer(tx.objectStore("session").get("current")))
   const row: Row | undefined = key && (await answer(tx.objectStore("songs").get(key)))
-  if (!row) return
-  const saved = row.takeId && (await answer(tx.objectStore("takes").get(row.takeId)))
+  if (!row || (since && row.changed === seen.get(key!))) return
+  const known = since?.take && takeIds.get(since.take) === row.takeId ? since.take : undefined
+  const saved = known ?? (row.takeId && (await answer(tx.objectStore("takes").get(row.takeId))))
   const song = validateSong(row.song)
-  if (row.takeId && !saved) throw new Error("Invalid recording.")
-  const take = saved ? validateTake(saved) : undefined
+  const take = known ?? (saved && readable(saved))
   if (take) takeIds.set(take, row.takeId!)
+  seen.set(key!, row.changed)
   return { id: key, song, take, ...named(row.name) }
+}
+
+// A song is worth more than its recording: without it, the notes are left.
+function readable(take: Take) {
+  try {
+    return validateTake(take)
+  } catch {
+    return undefined
+  }
 }
 
 // The latest first. What cannot be read stays in the store, for the version
 // that wrote it.
 export async function savedSongs(): Promise<Saved[]> {
-  const db = await database()
-  const songs = db.transaction("songs").objectStore("songs")
+  const songs = (await begin("songs", "readonly")).objectStore("songs")
   const [ids, rows] = await Promise.all([
     answer(songs.getAllKeys()),
     answer(songs.getAll() as IDBRequest<Row[]>),
@@ -174,10 +246,9 @@ export async function savedSongs(): Promise<Saved[]> {
 }
 
 export async function deleteSong(id: string) {
-  const db = await database()
-  const tx = db.transaction("songs", "readwrite")
+  const tx = await begin("songs", "readwrite")
   const done = settled(tx)
   tx.objectStore("songs").delete(id)
   await done
-  await tidy(db)
+  await tidy()
 }
