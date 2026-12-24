@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Plus, ZoomIn, ZoomOut } from "lucide-react"
-import { isFree, loopBeats, maxBars, maxTracks, roles, trackIds, type TrackId } from "../../music/session.ts"
+import { isFree, maxTracks, roles, trackIds, type TrackId } from "../../music/session.ts"
 import { clamp, mod } from "../../music/theory.ts"
 import { Button, IconButton } from "../controls.tsx"
 import { Runner, useFrames } from "../frames.ts"
@@ -11,6 +11,7 @@ import { useMeters } from "../shell/meters.ts"
 import { useApp, useLayout, useStore } from "../workspace.ts"
 import { ChordLane } from "./ChordLane.tsx"
 import type { Span } from "./clip.ts"
+import { Cycle, CycleArea } from "./Cycle.tsx"
 import { TrackRow } from "./TrackRow.tsx"
 import "./arranger.css"
 
@@ -39,10 +40,13 @@ export const Arranger = memo(function Arranger() {
 
   const head = heads[layout]
   // Room for the button that adds a bar, at the end of the song.
-  const tail = bars < maxBars ? 34 : 6
+  const tail = 34
   const lanes = Math.max(0, room - head)
-  const fitting = Math.max(layout === "narrow" ? 56 : 40, (lanes - tail) / bars)
-  const bar = zoom ? Math.max(fitting, zoom) : fitting
+  // From as far as one can go, all the song is on the page. A long one is shown
+  // from closer, until somebody asks.
+  const farthest = Math.max(4, (lanes - tail) / bars)
+  const usual = Math.max(layout === "narrow" ? 56 : 40, farthest)
+  const bar = zoom ? Math.max(farthest, zoom) : usual
   const span: Span = { bar, left, width: Math.min(lanes, bars * bar) }
 
   useLayoutEffect(() => {
@@ -62,9 +66,9 @@ export const Arranger = memo(function Arranger() {
   // Zooming keeps the same music under the pointer, or in the middle.
   const anchor = useRef<{ bars: number; x: number }>(undefined)
   function zoomBy(factor: number, x = lanes / 2) {
-    const next = clamp(bar * factor, fitting, closest)
+    const next = clamp(bar * factor, farthest, closest)
     anchor.current = { bars: ((scroller.current?.scrollLeft ?? 0) + x) / bar, x }
-    ui.set({ zoom: next <= fitting * 1.02 ? 0 : next })
+    ui.set({ zoom: Math.abs(next / usual - 1) < 0.02 ? 0 : next })
   }
   useLayoutEffect(() => {
     if (!anchor.current) return
@@ -129,7 +133,7 @@ export const Arranger = memo(function Arranger() {
                   size={14}
                   className="small"
                   label="Zoom out"
-                  disabled={!zoom}
+                  disabled={bar <= farthest * 1.02}
                   onClick={() => zoomBy(1 / 1.6)}
                 />
                 <IconButton
@@ -150,6 +154,7 @@ export const Arranger = memo(function Arranger() {
             <TrackRow key={id} id={id} {...span} bars={bars} />
           ))}
           {!tracks.length && <Empty />}
+          <CycleArea bar={bar} />
           <Levels tracks={tracks} />
           <Playhead bar={bar} {...{ scroller, marker, lanes }} scrolls={bars * bar + tail > lanes + 1} />
         </div>
@@ -184,13 +189,13 @@ function Ruler({ bars, bar }: { bars: number; bar: number }) {
   const ruler = useRef<HTMLDivElement>(null)
   // It also tells the bar to those who listen to the page.
   useFrames(() => {
-    const now = String(Math.floor(mod(playing ? s.engine.audiblePosition : at, total) / 4) + 1)
+    const now = String(Math.floor((playing ? s.engine.audiblePosition : at) / 4) + 1)
     if (ruler.current!.getAttribute("aria-valuenow") === now) return
     ruler.current!.setAttribute("aria-valuenow", now)
     ruler.current!.setAttribute("aria-valuetext", "Bar " + now)
   }, playing)
   // Bars that have no room for their number are left without one.
-  const every = [1, 2, 4, 8].find((n) => n * bar >= 34) ?? 8
+  const every = [1, 2, 4, 8, 16].find((n) => n * bar >= 34) ?? 32
   const total = bars * 4
   function seek(beat: number) {
     // The closer one looks, the finer the grid.
@@ -198,43 +203,47 @@ function Ruler({ bars, bar }: { bars: number; bar: number }) {
     s.engine.seek(clamp(Math.floor(beat * grid + 0.25) / grid, 0, total - 0.25))
   }
   return (
-    <div
-      ref={ruler}
-      className="ruler"
-      role="slider"
-      tabIndex={0}
-      aria-label="Position"
-      aria-valuemin={1}
-      aria-valuemax={bars}
-      aria-disabled={locked}
-      onKeyDown={(e) => {
-        const step = { ArrowRight: 4, ArrowUp: 4, ArrowLeft: -4, ArrowDown: -4 }[e.key]
-        if (!step || locked) return
-        e.preventDefault()
-        const now = Math.round((s.engine.audiblePosition % total) / 4) * 4
-        s.engine.seek(mod(now + step, total))
-      }}
-      onPointerDown={(e) => {
-        if (e.button || locked) return
-        const start =
-          e.nativeEvent.offsetX + (e.target as HTMLElement).offsetLeft * +(e.target !== e.currentTarget)
-        const beatAt = (dx: number) => ((start + dx) / bar) * 4
-        seek(beatAt(0))
-        // While it plays, only the last point is worth hearing.
-        drag(e, {
-          move: (dx) => !playing && seek(beatAt(dx)),
-          end: (last, cancelled) => {
-            if (playing && !cancelled && Math.abs(last.clientX - e.clientX) > 3)
-              seek(beatAt(last.clientX - e.clientX))
-          },
-        })
-      }}
-    >
-      {Array.from({ length: bars }, (_, i) => (
-        <span key={i} className={"digits" + (i % 4 ? "" : " strong")}>
-          {i % every ? "" : i + 1}
-        </span>
-      ))}
+    <div className="ruler-lane">
+      <div
+        ref={ruler}
+        className="ruler"
+        style={{ "--every": every, "--tick": (bar < 14 ? every : 1) * bar + "px" } as CSSProperties}
+        role="slider"
+        tabIndex={0}
+        aria-label="Position"
+        aria-valuemin={1}
+        aria-valuemax={bars}
+        aria-disabled={locked}
+        onKeyDown={(e) => {
+          const step = { ArrowRight: 4, ArrowUp: 4, ArrowLeft: -4, ArrowDown: -4 }[e.key]
+          if (!step || locked) return
+          e.preventDefault()
+          const now = Math.round(s.engine.audiblePosition / 4) * 4
+          s.engine.seek(mod(now + step, total))
+        }}
+        onPointerDown={(e) => {
+          if (e.button || locked) return
+          const start =
+            e.nativeEvent.offsetX + (e.target as HTMLElement).offsetLeft * +(e.target !== e.currentTarget)
+          const beatAt = (dx: number) => ((start + dx) / bar) * 4
+          seek(beatAt(0))
+          // While it plays, only the last point is worth hearing.
+          drag(e, {
+            move: (dx) => !playing && seek(beatAt(dx)),
+            end: (last, cancelled) => {
+              if (playing && !cancelled && Math.abs(last.clientX - e.clientX) > 3)
+                seek(beatAt(last.clientX - e.clientX))
+            },
+          })
+        }}
+      >
+        {Array.from({ length: Math.ceil(bars / every) }, (_, i) => (
+          <span key={i} className={"digits" + ((i * every) % 4 ? "" : " strong")}>
+            {i * every + 1}
+          </span>
+        ))}
+      </div>
+      <Cycle bars={bars} bar={bar} seek={seek} />
     </div>
   )
 }
@@ -290,10 +299,10 @@ function Playhead({
   marker: { current: HTMLDivElement | null }
 }) {
   const { studio: s, ui } = useApp()
-  const { at, playing, total, bpm } = useStore(s, (s) => ({
+  const { at, playing, lap, bpm } = useStore(s, (s) => ({
     at: s.playing ? 0 : s.engine.position,
     playing: s.playing,
-    total: loopBeats(s.song),
+    lap: s.engine.lap,
     bpm: s.song.bpm,
   }))
   const line = useRef<HTMLDivElement>(null)
@@ -304,11 +313,11 @@ function Playhead({
     page.current.follow = true
   }, [playing])
   useFrames(() => {
-    const beat = mod(playing ? s.engine.audiblePosition : at, total)
+    const x = ((playing ? s.engine.audiblePosition : at) / 4) * bar
+    const [from, to] = [lap.from, lap.to].map((beat) => (beat / 4) * bar)
     runners.current ??= [line, marker].map(({ current }) => new Runner(current!))
     for (const runner of runners.current)
-      runner.move(beat, { beats: total, bpm, from: 0, to: (total / 4) * bar }, playing)
-    const x = (beat / 4) * bar
+      runner.move(((x - from) / bar) * 4, { beats: lap.to - lap.from, bpm, from, to }, playing)
     // The scroller is not asked where it is: with something just moved, the
     // answer costs a layout.
     const { left } = ui.place

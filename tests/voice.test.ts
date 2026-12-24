@@ -175,7 +175,8 @@ test("una pausa breve non invia mezza frase e una frase confermata è riconosciu
       heard: (Promise<Transcript> | undefined)[] = []
     let finished = 0
     const nothing = () => {}
-    const recorder = new Recorder({ context, unlock: async () => context } as unknown as Engine, {
+    const engine = { context, unlock: async () => context, withhold: nothing } as unknown as Engine
+    const recorder = new Recorder(engine, {
       changed: nothing,
       error: assert.fail,
       cancelSpeech: nothing,

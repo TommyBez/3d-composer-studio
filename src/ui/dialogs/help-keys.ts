@@ -10,6 +10,7 @@ export const studioKeys: Shortcuts[] = [
       ["Play or pause", "Space"],
       ["Back to the start", "Home"],
       ["Metronome", "C"],
+      ["Repeat some bars, or stop", "L"],
       ["Write a request", "⌘ K"],
       ["Speak a request", "M"],
       ["Hum a melody", "H"],

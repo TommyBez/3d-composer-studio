@@ -1,5 +1,6 @@
 import {
   audible,
+  isPitched,
   loopBeats,
   secondsPerBeat,
   setTrack,
@@ -13,6 +14,7 @@ import {
 } from "../music/session.ts"
 import { restText } from "../music/bars.ts"
 import { auditionNotes, score, type Score } from "../music/score.ts"
+import { fitted, wholeSong, within, type Section } from "../music/section.ts"
 import { mod } from "../music/theory.ts"
 import {
   assign,
@@ -31,7 +33,7 @@ import {
 import { house } from "./house.ts"
 import { lapEvents, loadSynth, synthEvent } from "./instruments.ts"
 import { silence, type Meters } from "./meters.ts"
-import { loopVoice, prepareVocal, voiceKey, type Voice } from "./vocal.ts"
+import { lapOf, loopVoice, prepareVocal, voiceKey, type Voice } from "./vocal.ts"
 
 export { renderLoop } from "./bounce.ts"
 
@@ -94,15 +96,25 @@ export class Engine {
   private voiceRevision = 0
   private preparingVoice?: Promise<void>
   private clips: Clip[] = []
-  // Frame of the first beat of the song.
+  // What goes round and round, all the song or a section, and the frame of its
+  // first beat.
+  lap: Section
   private epoch = 0
   private pausedBeat = 0
+  // The bars that somebody wants to hear again and again, for as long as `cycling`.
+  // Music that starts elsewhere stays in them from when it gets there.
+  section?: Section
+  cycling = false
+  private entering?: number
+  // The track that is silent while something is recorded in the place of its part.
+  private absent?: TrackId
   private request = 0
   private auditionRequest = 0
   // The last phrase that was tried. When it is over it may still be ringing, and
   // so may a track without keys among those that are played by hand.
   private preview?: { id: TrackId; sound?: Instrument; timer: number; over: boolean }
-  private keys = new Map<TrackId, Set<number>>()
+  // The keys that are down, and the notes that they sound.
+  private keys = new Map<TrackId, Map<number, number>>()
   private strokes = 0
   private waiting: Command[] = []
   private preparing = false
@@ -120,6 +132,7 @@ export class Engine {
 
   constructor(project: Project) {
     this.project = { song: project.song }
+    this.lap = wholeSong(project.song)
     this.performance = score(project.song)
     assign(this.slots, project.song)
     if (project.take) this.setProject(project)
@@ -132,22 +145,32 @@ export class Engine {
     return Math.round(this.context!.currentTime * this.context!.sampleRate)
   }
   private get clock() {
-    return clockOf(this.song, this.context!.sampleRate)
+    const { from, to } = this.lap
+    return clockOf(this.song, this.context!.sampleRate, to - from)
   }
-  // The beat that crosses the desk at a time of the audio clock.
-  private beatAt(seconds: number) {
+  // Beats since the first lap began, lap after lap, at a time of the audio clock,
+  // and the time when one of them crosses the desk.
+  private elapsedAt(seconds: number) {
     return Math.max(0, (seconds * this.context!.sampleRate - this.epoch) / this.clock.beat)
+  }
+  get elapsed() {
+    return this.elapsedAt(this.context!.currentTime)
+  }
+  beatTime(elapsed: number) {
+    return (this.epoch + elapsed * this.clock.beat) / this.context!.sampleRate
+  }
+  // The beat of the song that they fall on.
+  place(elapsed: number) {
+    const { from, to } = this.lap
+    return from + mod(elapsed, to - from)
   }
   get position() {
     if (!this.playing || !this.context) return this.pausedBeat
-    return this.beatAt(this.context.currentTime)
+    return this.place(this.elapsed)
   }
   get audiblePosition() {
     if (!this.playing || !this.context) return this.pausedBeat
-    return this.beatAt(this.context.currentTime - this.monitorDelay)
-  }
-  beatTime(beat: number) {
-    return (this.epoch + beat * this.clock.beat) / this.context!.sampleRate
+    return this.place(this.elapsedAt(this.context.currentTime - this.monitorDelay))
   }
 
   // What the speakers play, except for the clicks of the count-in.
@@ -371,22 +394,26 @@ export class Engine {
   // is playing or not and even if the track is switched off.
   press(id: TrackId, pitch: number, velocity = 0.8) {
     if (id === "vocal") return
-    this.keys.set(id, (this.keys.get(id) ?? new Set()).add(pitch))
+    const channel = this.song.tracks[id]
+    // Where the same note of the part would sound.
+    const midi = pitch + (isPitched(id) ? channel.octave * 12 : 0)
+    this.keys.set(id, (this.keys.get(id) ?? new Map()).set(pitch, midi))
     // No two strokes are the same, as in a score.
-    const note = { at: this.strokes++, length: 1, pitch, velocity }
-    const key = synthEvent(this.song.tracks[id], note, 0, 0, 0, 0)
+    const note = { at: this.strokes++, length: 1, pitch: midi, velocity }
+    const key = synthEvent(channel, note, 0, 0, 0, 0)
     const touch = [key.attack, key.release, key.touch, key.motion]
     this.byHand([
       ...this.mixing(),
-      ["press", this.slots.get(id)!, key.id, pitch, velocity, key.seed, ...touch],
+      ["press", this.slots.get(id)!, key.id, midi, velocity, key.seed, ...touch],
     ])
   }
   lift(id: TrackId, pitch?: number) {
     const keys = this.keys.get(id)
     if (!keys) return
+    const midi = pitch === undefined ? allKeys : (keys.get(pitch) ?? pitch)
     if (pitch === undefined) keys.clear()
     else keys.delete(pitch)
-    this.byHand([["lift", this.slots.get(id)!, pitch ?? allKeys]])
+    this.byHand([["lift", this.slots.get(id)!, midi]])
     this.rest()
   }
   // Keys wait for the clock to start, and never overtake each other.
@@ -407,10 +434,12 @@ export class Engine {
   // goes on with the notes already sounding `before`.
   private perform(id: TrackId, frame: number, before?: Note[]): Command[] {
     const slot = this.slots.get(id)!
+    if (id === this.absent) return this.quit(id, frame)
     if (id === "vocal") return [...this.hush(frame), ...this.sing(frame)]
     const { lap, beat } = this.clock
     const from = (frame - this.epoch) / beat
-    const events = lapEvents(this.song, id, this.performance[id], from, this.epoch, beat, before)
+    const { song, epoch, inside } = this
+    const events = lapEvents(song, id, this.performance[id], from, epoch, beat, before, inside)
     if (!events.length) return this.quit(id, frame)
     this.sounding.add(id)
     const mode = before ? modes.blend : modes.replace
@@ -427,7 +456,10 @@ export class Engine {
     const ctx = this.context!
     if (!voice || !desk || !audible(this.song, "vocal")) return []
     const { lap } = this.clock
-    const { audio, key } = loopVoice(voice, this.song, lap)
+    const whole = clockOf(this.song, ctx.sampleRate)
+    const all = loopVoice(voice, this.song, whole.lap)
+    const { inside } = this
+    const { audio, key } = inside ? lapOf(all, Math.round(inside.from * whole.beat), lap) : all
     this.clips = [audio, key].map((buffer, input) => {
       const source = ctx.createBufferSource()
       const fade = ctx.createGain()
@@ -451,15 +483,91 @@ export class Engine {
     return [["voice", this.slots.get("vocal")!, frame, 0]]
   }
 
+  // The section to repeat, unless it is all the song.
+  private get cycle() {
+    const { section, cycling, song } = this
+    return cycling && section && section.to - section.from < loopBeats(song) ? section : undefined
+  }
+  // What goes round for the music that is at this beat. The same stretch of a song
+  // is the same object.
+  private lapAt(beat: number) {
+    const { cycle, lap } = this
+    if (cycle && within(cycle, beat)) return cycle
+    const whole = wholeSong(this.song)
+    return lap !== this.section && !lap.from && lap.to === whole.to ? lap : whole
+  }
   // Move the song so that this frame plays this beat, and start every track.
   private start(frame: number, beat: number) {
-    this.epoch = frame - Math.round(beat * this.clock.beat)
+    this.lap = this.lapAt(beat)
+    this.epoch = frame - Math.round((beat - this.lap.from) * this.clock.beat)
     this.send([
       ...this.mixing(),
       this.transport,
       ...trackIds(this.song).flatMap((id) => this.perform(id, frame)),
     ])
+    this.approach()
   }
+  // From here on something else goes round, and nobody notices: the music goes on
+  // from the same beat, with the notes that are sounding.
+  private turn() {
+    const frame = this.soon
+    const { lap, beat } = this.clock
+    // The first beat of the song, in the lap of now.
+    const laps = Math.max(0, Math.floor((frame - this.epoch) / lap))
+    const first = this.epoch + laps * lap - Math.round(this.lap.from * beat)
+    const next = this.lapAt((frame - first) / beat)
+    if (next !== this.lap) {
+      this.lap = next
+      this.epoch = first + Math.round(next.from * this.clock.beat)
+      const parts = trackIds(this.song).flatMap((id) => this.perform(id, frame, this.performance[id]))
+      this.send([this.transport, ...parts])
+    }
+    this.approach()
+  }
+  // Look again when the music gets to the section.
+  private approach() {
+    window.clearTimeout(this.entering)
+    const { cycle, song } = this
+    if (!this.playing || !cycle || this.inside) return
+    const left = mod(cycle.from - this.position, loopBeats(song)) * secondsPerBeat(song)
+    this.entering = window.setTimeout(
+      () => {
+        this.turn()
+        this.onState()
+      },
+      (left + 0.05) * 1000,
+    )
+  }
+  // Which bars to repeat, and whether to. Music that is outside of them goes there.
+  repeat(section: Section | undefined, on = true) {
+    this.section = section
+    this.cycling = on && !!section
+    if (section && this.cycling && !within(section, this.position)) return this.seek(section.from)
+    if (this.playing) this.turn()
+    this.onState()
+  }
+  // The section that the music is in, and whether it is still on its way there.
+  get inside() {
+    return this.lap === this.section ? this.section : undefined
+  }
+  get away() {
+    return !!this.cycle && !this.inside
+  }
+  // Where playback starts from.
+  get home() {
+    return this.cycling ? this.section!.from : 0
+  }
+
+  // Nobody hears the part that a recording is about to replace.
+  withhold(id?: TrackId) {
+    const { absent } = this
+    if (absent === id) return
+    this.absent = id
+    if (!this.playing) return
+    const frame = this.soon
+    this.send([absent, id].flatMap((id) => (id && this.slots.has(id) ? this.perform(id, frame) : [])))
+  }
+
   private get transport(): Command {
     const { lap, beat } = this.clock
     return ["transport", this.epoch, lap, beat, Number(this.playing)]
@@ -504,8 +612,9 @@ export class Engine {
   pause(rewind = false) {
     this.stopAudition()
     this.request++
-    this.pausedBeat = rewind ? 0 : mod(this.position, loopBeats(this.song))
+    this.pausedBeat = rewind ? this.home : this.position
     this.playing = false
+    window.clearTimeout(this.entering)
     if (this.context) {
       const { now } = this
       this.send([
@@ -519,7 +628,8 @@ export class Engine {
     this.onState()
   }
 
-  seek(beat = 0) {
+  // Back to the start: that of the section, and then that of the song.
+  seek(beat = this.playing || this.pausedBeat !== this.home ? this.home : 0) {
     this.stopAudition()
     this.pausedBeat = mod(beat, loopBeats(this.song))
     if (this.playing) this.start(this.soon, this.pausedBeat)
@@ -530,7 +640,7 @@ export class Engine {
     this.stopAudition()
     const old = this.project
     const before = this.performance
-    const beat = mod(this.position, loopBeats(old.song))
+    const beat = this.position
     const { song } = next
     const commands: Command[] = []
     for (const [id, slot] of this.slots) {
@@ -542,12 +652,17 @@ export class Engine {
     this.project = next
     this.performance = score(song)
     assign(this.slots, song)
+    // A section belongs to its song.
+    this.section = this.section && next.id === old.id ? fitted(this.section, song) : undefined
+    this.cycling &&= !!this.section
     if (!this.playing) this.pausedBeat = mod(beat, loopBeats(song))
+    const lap = this.lapAt(this.playing ? beat : this.pausedBeat)
+    const moved = old.song.bpm !== song.bpm || lap !== this.lap
+    this.lap = lap
     if (this.context) {
       if (players(song) > players(old.song)) commands.push(["reserve", this.crew])
-      const moved = old.song.bpm !== song.bpm || loopBeats(old.song) !== loopBeats(song)
       if (moved) {
-        this.epoch = this.now - Math.round(beat * this.clock.beat)
+        this.epoch = this.now - Math.round((mod(beat, loopBeats(song)) - lap.from) * this.clock.beat)
         commands.push(this.transport)
       }
       commands.push(...this.mixing())
@@ -557,6 +672,7 @@ export class Engine {
         else if (edited(old.song, song, id, before, this.performance))
           commands.push(...this.perform(id, frame, before[id]))
       this.send(commands)
+      this.approach()
     }
     if (old.take !== next.take || voiceKey(old.song) !== voiceKey(song)) {
       if (old.take !== next.take) {

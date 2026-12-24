@@ -1,5 +1,6 @@
-import { restSpans, restText } from "../music/bars.ts"
-import { loopBeats, type Instrument, type Song, type Take } from "../music/session.ts"
+import { laidOut, restSpans, restText } from "../music/bars.ts"
+import type { Section } from "../music/section.ts"
+import { loopBeats, setTrack, type Instrument, type Song, type Take } from "../music/session.ts"
 import { bufferOf, channelsOf, encodeWav } from "./encoding.ts"
 import { finish, keyRate, presenceKey } from "./polish.ts"
 import type { Part } from "./tuning.ts"
@@ -232,4 +233,50 @@ export function loopVoice(voice: Voice, song: Song, lap: number): VoiceLap {
   const made = { audio: bufferOf(sides, rate), key: bufferOf([follow], rate), rests }
   laps.set(voice, made)
   return made
+}
+// A section of it, that goes round by itself.
+export function lapOf({ audio, key }: VoiceLap, from: number, length: number): VoiceLap {
+  const { sampleRate: rate } = audio
+  const ramp = Math.round(0.004 * rate)
+  const cut = (buffer: AudioBuffer) =>
+    bufferOf(
+      channelsOf(buffer).map((samples) => {
+        const part = new Float32Array(length)
+        part.set(samples.subarray(from, from + length))
+        for (let i = 0; i < ramp; i++) {
+          part[i] *= i / ramp
+          part[length - 1 - i] *= i / ramp
+        }
+        return part
+      }),
+      rate,
+    )
+  return { audio: cut(audio), key: cut(key) }
+}
+
+// The recorded voice of the song, with what has just been sung in a section of it.
+export async function punchIn(
+  old: Take | undefined,
+  song: Song,
+  sung: Take,
+  { from }: Section,
+): Promise<Take> {
+  const { sampleRate, bpm } = sung
+  const beats = loopBeats(song)
+  const place = (beat: number) => Math.round((beat * 60 * sampleRate) / bpm)
+  const ramp = Math.round(sampleRate / 100)
+  let samples = new Float32Array(place(beats))
+  if (old) {
+    // At the tempo and the rate of now, as it is heard.
+    const bare = setTrack(song, "vocal", { instrument: "original" })
+    const { audio } = await prepareVocal(old, bare, sampleRate)
+    samples = laidOut(audio.getChannelData(0), samples.length, ramp)
+  }
+  const start = place(from)
+  const count = Math.min(sung.samples.length, samples.length - start)
+  for (let i = 0; i < count; i++) {
+    const share = Math.min(1, i / ramp, (count - 1 - i) / ramp)
+    samples[start + i] += (sung.samples[i] - samples[start + i]) * share
+  }
+  return { samples, sampleRate, bpm, beats }
 }

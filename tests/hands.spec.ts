@@ -71,6 +71,50 @@ test("si registra una melodia suonata sui tasti del computer, e un solo annulla 
   expect(errors).toEqual([])
 })
 
+test("dentro una sezione si riscrivono solo le sue battute, e la musica gira lì finché non la si spegne", async ({
+  page,
+}) => {
+  const { errors, saved } = await openStudio(page, { project: { song } })
+  await choose(page, "Melody")
+  // Drawn over the second bar, on the edge of the ruler.
+  const strip = (await page.locator(".cycle").boundingBox())!
+  const bar = strip.width / song.progression.length
+  await page.mouse.move(strip.x + 1.2 * bar, strip.y + 6)
+  await page.mouse.down()
+  await page.mouse.move(strip.x + 1.8 * bar, strip.y + 6, { steps: 3 })
+  await page.mouse.up()
+  const repeat = page.getByRole("button", { name: /^Repeat some bars/ })
+  await expect(repeat).toHaveAttribute("aria-pressed", "true")
+  const ruler = page.getByRole("slider", { name: "Position" })
+  await expect(ruler).toHaveAttribute("aria-valuenow", "2")
+
+  await page.keyboard.press("k")
+  const bench = page.getByRole("region", { name: "Play by hand" })
+  const lowest = +(await bench.locator("[data-pitch]:has(kbd)").first().getAttribute("data-pitch"))!
+  const record = bench.getByRole("button", { name: /Record what I play|Stop recording notes/ })
+  await record.click()
+  await expect(record).toHaveText("Stop", { timeout: 8000 })
+  await play(page, [
+    ["KeyA", 100, 220],
+    ["KeyD", 1100, 220],
+  ])
+  // More than a lap later it is still there.
+  await page.waitForTimeout(1500)
+  await expect(ruler).toHaveAttribute("aria-valuenow", "2")
+  await record.click()
+  await expect(record).toHaveText("Record")
+  const outside = ({ at }: Note) => at < 3.955 || at >= 7.955
+  const notes = (await saved()).song.tracks.lead.notes!
+  expect(notes.filter((n) => !outside(n)).map((n) => n.pitch)).toEqual([lowest, lowest + 4])
+  const places = (notes: Note[]) => notes.filter(outside).map(({ at, pitch }) => [at, pitch])
+  expect(places(notes)).toEqual(places(wholePart(song, "lead")))
+
+  await repeat.click()
+  await expect(repeat).toHaveAttribute("aria-pressed", "false")
+  await expect(ruler).toHaveAttribute("aria-valuenow", "3", { timeout: 4000 })
+  expect(errors).toEqual([])
+})
+
 test("una tastiera MIDI aggiunge colpi alla batteria senza toccare quelli che c'erano", async ({ page }) => {
   await page.addInitScript(() => {
     const input = { id: "1", name: "Mini 25", state: "connected", onmidimessage: undefined as any }

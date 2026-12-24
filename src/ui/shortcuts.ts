@@ -35,6 +35,7 @@ export function useShortcuts() {
       v: record("vocal"),
       f: () => s.toggleProjection(),
       c: () => s.setMetronome(!s.engine.metronome),
+      l: s.toggleCycle,
       // On the start page there is nothing to play yet.
       k: () => !s.locked && (ui.begun || !s.isNew) && ui.set({ keys: !ui.keys }),
       home: () => !s.locked && s.engine.seek(),

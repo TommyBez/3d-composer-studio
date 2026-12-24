@@ -85,11 +85,12 @@ const globalSize = 24
 const stripSize = 32
 
 export const amplitude = (db: number) => 10 ** (db / 20)
-// The lap and the beat in frames. The desk repeats whole frames, and everything
-// else follows it, or the playhead would drift from what is heard.
-export function clockOf(song: Song, rate: number) {
-  const lap = Math.round(loopBeats(song) * secondsPerBeat(song) * rate)
-  return { lap, beat: lap / loopBeats(song) }
+// The lap and the beat in frames, of the whole song or of so many beats. The desk
+// repeats whole frames, and everything else follows it, or the playhead would
+// drift from what is heard.
+export function clockOf(song: Song, rate: number, beats = loopBeats(song)) {
+  const lap = Math.round(beats * secondsPerBeat(song) * rate)
+  return { lap, beat: lap / beats }
 }
 
 // Every track keeps its strip for as long as it exists, whoever comes and goes.

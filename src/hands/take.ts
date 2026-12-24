@@ -2,6 +2,7 @@ import { restBars } from "../music/bars.ts"
 import { isWritten } from "../music/edits.ts"
 import { barOf, wholePart } from "../music/score.ts"
 import { maxNotes } from "../music/notation.ts"
+import { songOf, written, type Section } from "../music/section.ts"
 import { loopBeats, secondsPerBeat, setTrack, type Note, type TrackId } from "../music/session.ts"
 import type { Studio } from "../studio.ts"
 import { noteOf, withNotes, type Played } from "./keys.ts"
@@ -56,18 +57,24 @@ export class Take {
     if (!part || this.how.adding || (former && former.notes !== part.notes)) return
     this.former = { notes: part.notes }
     this.waiting = []
-    // Bars left out of a shorter progression keep their notes.
-    const left = (part.notes ?? []).filter((n) => n.at >= loopBeats(s.song))
-    this.change(left, part.rests ?? [])
+    const { inside } = s.engine
+    if (inside) s.commit({ ...s.project, song: written(s.song, this.id, [], inside) }, this.key)
+    else {
+      // Bars left out of a shorter progression keep their notes.
+      const left = (part.notes ?? []).filter((n) => n.at >= loopBeats(s.song))
+      this.change(left, part.rests ?? [])
+    }
+    // From the next lap on one hears what has been played.
+    s.engine.withhold()
   }
-  // A key let go at the given time.
-  add(played: Played, when: number) {
+  // A key let go at the given time, counted like the lap it was played in.
+  add(played: Played, lap: Section, when: number) {
     const { studio: s, id } = this
     if (!this.part) return
     this.begin()
-    const { note, over } = noteOf(s.song, id, played, this.how.grid)
+    const { note, over } = noteOf(songOf(s.song, lap), id, played, this.how.grid)
     const left = Math.max(0, over - played.to) * secondsPerBeat(s.song) * 1000
-    this.waiting.push({ note, due: when + left + 60 })
+    this.waiting.push({ note: { ...note, at: note.at + lap.from }, due: when + left + 60 })
     this.plan()
   }
   end() {

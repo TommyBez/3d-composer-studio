@@ -9,6 +9,7 @@ import {
   type TrackId,
 } from "../music/session.ts"
 import { catalog, entry, synthSounds, type SynthSound } from "../music/catalog.ts"
+import { heardIn, type Heard, type Section } from "../music/section.ts"
 import { occurrences } from "./timeline.ts"
 
 const registrations = new WeakMap<BaseAudioContext, Promise<void>>()
@@ -98,10 +99,10 @@ export function synthEvent(
 
 export type SynthEvent = ReturnType<typeof synthEvent>
 
-// One lap of a part from the given beat on. Its frames count from `origin`, the
-// first of the song, and are whole: wherever playback starts, every note falls
-// on the frame where it falls in an export. After an edit `known` is what the
-// track was playing until now.
+// One lap of a part from the given beat on, or of the section of it that repeats.
+// Its frames count from `origin`, the first of the lap, and are whole: wherever
+// playback starts, every note falls on the frame where it falls in an export.
+// After an edit `known` is what the track was playing until now.
 export function lapEvents(
   song: Song,
   id: TrackId,
@@ -110,21 +111,26 @@ export function lapEvents(
   origin: number,
   beat: number,
   known: Note[] = [],
+  section?: Section,
 ) {
-  const size = loopBeats(song)
+  const size = section ? section.to - section.from : loopBeats(song)
   const step = secondsPerBeat(song)
   const events: SynthEvent[] = []
   const channel = song.tracks[id]
   // A stroke is never struck again when it is already under way.
   const struck = roleOf(id) === "drums" || roleOf(id) === "percussion"
   const ringing = (n: Note) => known.some(({ at, pitch }) => at === n.at && pitch === n.pitch)
-  const before = new Map(joins(id, channel.instrument) ? notes.map((n, i) => [n, notes[i - 1]]) : [])
-  occurrences(notes, size, from, from + size, true, (n, at, offset) => {
-    if (struck && offset * step > 0.034 && !ringing(n)) return
+  const lap: Heard[] = section
+    ? heardIn(notes, section, struck)
+    : notes.map((note) => ({ at: note.at, length: note.length, note }))
+  const before = new Map(joins(id, channel.instrument) ? lap.map((n, i) => [n, lap[i - 1]?.note]) : [])
+  occurrences(lap, size, from, from + size, true, (n, at, offset) => {
+    const { note } = n
+    if (struck && offset * step > 0.034 && !ringing(note)) return
     const frame = origin + Math.round(at * beat)
     const length = (n.length - offset) * step
-    const glide = legato(before.get(n), n, channel.instrument)
-    events.push(synthEvent(channel, n, frame, length, offset * step, glide))
+    const glide = legato(before.get(n), note, channel.instrument)
+    events.push(synthEvent(channel, note, frame, length, offset * step, glide))
   })
   return events
 }

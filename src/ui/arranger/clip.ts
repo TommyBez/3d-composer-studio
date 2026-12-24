@@ -40,10 +40,11 @@ function ground(
     start = to
   }
   context.fill()
-  // The bars, as folds of the same paper.
+  // The bars, as folds of the same paper. From afar, one in four.
   context.globalAlpha = heard ? 0.2 : 0.14
   const silence = new Set(rests.flat())
-  for (let i = Math.max(1, Math.floor(left / bar)); i < bars; i++)
+  const step = bar < 16 ? 4 : 1
+  for (let i = Math.max(1, Math.floor(left / bar / step)) * step; i < bars; i += step)
     if (!silence.has(i * 4) && !rests.some(([from, to]) => from < i * 4 && i * 4 < to))
       context.fillRect(Math.round(i * bar - left) - 0.5, 0, 1, height)
 }
@@ -66,10 +67,11 @@ export function drawNotes(canvas: HTMLCanvasElement, song: Song, id: TrackId, no
     const middle = (high + low) / 2
     const inside = height - 12
     const size = clamp(inside / (range + 1), 2, 5)
+    const least = clamp(beat / 2, 1, 2)
     for (const n of visible) {
       context.globalAlpha = 0.45 + 0.55 * n.velocity
       const y = height / 2 - ((n.pitch - middle) / range) * (inside - size) - size / 2
-      context.fillRect(n.at * beat - left, y, Math.max(2, n.length * beat - 1), size)
+      context.fillRect(n.at * beat - left, y, Math.max(least, n.length * beat - 1), size)
     }
   } else {
     const kit =

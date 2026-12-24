@@ -8,6 +8,9 @@ import { maxFile, named, parseProject, projectText, validateSong } from "./music
 import { deleteSong, Held, loadProject, saveProject, watchSongs } from "./music/library.ts"
 import { exampleSong, type ExampleName } from "./music/examples.ts"
 import { removeBar, repeatBar, restBars, takeAfter } from "./music/bars.ts"
+import { barsOf, sectionAt, songOf, written, type Section } from "./music/section.ts"
+import { wholePart } from "./music/score.ts"
+import { punchIn } from "./audio/vocal.ts"
 import { catalog, type SynthSound } from "./music/catalog.ts"
 import {
   addTrack,
@@ -356,6 +359,12 @@ export class Studio {
   setMetronome(on: boolean) {
     this.engine.metronome = on
     this.changed()
+  }
+  // Without bars of their own, those around the playhead.
+  toggleCycle = () => {
+    const { engine, song } = this
+    if (this.locked) return
+    engine.repeat(engine.section ?? sectionAt(song, engine.position), !engine.cycling)
   }
   track(id: TrackId, patch: Partial<Channel>, mergeKey?: string) {
     if (id === "vocal" && !this.project.take) {
@@ -780,22 +789,35 @@ export class Studio {
     this.selected = selected
     return false
   }
-  private insertPiano = (pattern: PianoPattern) => {
-    if (!this.insert("piano", withPiano(this.song, pattern))) return
+  private insertPiano = (pattern: PianoPattern, section?: Section) => {
+    const { song } = this
+    // The rhythm of a few bars is written out, with their chords.
+    const next = section
+      ? written(song, "piano", wholePart(withPiano(songOf(song, section), pattern), "piano"), section)
+      : withPiano(song, pattern)
+    if (!this.insert("piano", next)) return
     const detail = plural(pattern.strokes.length, "chord") + " · " + plural(pattern.period / 4, "bar")
     this.log({ text: "Rhythm · Piano", changes: [detail], source: "record" })
     this.notify("Piano", detail)
     if (!this.playing) void this.play()
   }
-  private insertMelody = (target: MelodyTrack, notes: Note[]) => {
-    if (!this.insert(target, withMelody(this.song, target, notes))) return
+  private insertMelody = (target: MelodyTrack, notes: Note[], section?: Section) => {
+    const { song } = this
+    // Beside the other notes of the part it is moved by octaves like them.
+    const up = song.tracks[target].octave * 12
+    const sung = () => notes.map((n) => ({ ...n, pitch: n.pitch - up }))
+    const next = section ? written(song, target, sung(), section) : withMelody(song, target, notes)
+    if (!this.insert(target, next)) return
     const labels = notes.map((n) => noteName(n.pitch))
     this.log({ text: "Singing · " + trackName(target), changes: labels, source: "record" })
     this.notify(trackName(target) + " · " + plural(notes.length, "note"), labels.slice(0, 12).join("  "))
     if (!this.playing) void this.play()
   }
-  private insertTake = (take: Take) => {
-    const song = setTrack(this.song, "vocal", { enabled: true, rests: undefined })
+  private insertTake = async (sung: Take, section?: Section) => {
+    const take = section ? await punchIn(this.project.take, this.song, sung, section) : sung
+    const song = section
+      ? restBars(setTrack(this.song, "vocal", { enabled: true }), "vocal", barsOf(section), false)
+      : setTrack(this.song, "vocal", { enabled: true, rests: undefined })
     if (!this.insert("vocal", song, take)) return
     this.log({ text: "Recording", changes: ["Vocal loop"], source: "record" })
     this.notify("Voice recorded")

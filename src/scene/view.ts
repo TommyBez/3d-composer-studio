@@ -117,18 +117,19 @@ export function startScene(
         ? 0
         : mic * (1 - toward(delta, 90))
     const { song } = scene.project
+    const loop = loopBeats(song)
+    // By the shorter way around the loop.
+    const between = (from: number, to: number) => mod(to - from + loop / 2, loop) - loop / 2
     if (playing && drawn.playing) {
       // The clock of the sound goes on in steps, the music does not: it follows
       // the frames, and the sound only from a distance. A jump is a jump.
       const seconds = secondsPerBeat(song)
       const next = beat + delta / 1000 / seconds
-      const error = scene.beat - next
+      const error = between(next, scene.beat)
       if (close(error * seconds, 0, 0.08)) scene.beat = next + error * toward(delta, 200)
     } else if (!playing && !scene.still && drawn.project) {
-      // Moving the playhead of a stopped song runs along the score, by the
-      // shorter way around the loop.
-      const loop = loopBeats(song)
-      const way = clamp(mod(scene.beat - beat + loop / 2, loop) - loop / 2, -12, 12)
+      // Moving the playhead of a stopped song runs along the score.
+      const way = clamp(between(beat, scene.beat), -12, 12)
       if (!close(way, 0, 0.003)) scene.beat -= way * (1 - toward(delta, 75))
     }
     const moving = playing || listening || scene.power > 0

@@ -1,12 +1,14 @@
-import { isPitched, loopBeats, secondsPerBeat, type Note, type TrackId } from "../music/session.ts"
+import { isPitched, secondsPerBeat, type Note, type TrackId } from "../music/session.ts"
+import type { Section } from "../music/section.ts"
 import { clamp, mod } from "../music/theory.ts"
 import type { Studio } from "../studio.ts"
 import { shownTrack } from "../ui/workspace.ts"
 import { highest, lowest, noteFrom } from "./keys.ts"
 import { Take } from "./take.ts"
 
-// A key that is down: the beat it was struck on, and the time.
-type Held = { id: TrackId; pitch: number; velocity: number; from: number; since: number }
+// A key that is down: the beat it was struck on, from the start of what goes
+// round, and the time.
+type Held = { id: TrackId; pitch: number; velocity: number; from: number; lap: Section; since: number }
 export type Midi = "missing" | "off" | "asking" | "refused" | "on"
 
 // Plays the selected track by hand, from the keys of the computer, those on the
@@ -92,8 +94,9 @@ export class Hands {
     this.studio.engine.press(id, pitch, velocity)
     // A place in the song of now, should a bar be added before the key is lifted.
     const beat = this.starting ? -Infinity : this.beat(when)
-    const from = beat < 0 ? beat : mod(beat, loopBeats(this.studio.song))
-    this.held = new Map(this.held).set(source, { id, pitch, velocity, from, since: when })
+    const { lap } = this.studio.engine
+    const from = beat < 0 ? beat : mod(beat, lap.to - lap.from)
+    this.held = new Map(this.held).set(source, { id, pitch, velocity, from, lap, since: when })
     this.changed()
     if (Take.counts(from)) this.taking?.begin()
   }
@@ -136,13 +139,16 @@ export class Hands {
     const { studio: s, track } = this
     if (this.taking || !track || s.locked) return
     this.taking = new Take(s, track, this)
+    const { engine } = s
+    if (!this.adding) engine.withhold(track)
+    if (s.playing && engine.away) engine.seek(engine.home)
     // Stopped and started again before the song has begun, it begins once.
     if (!s.playing && !this.starting) {
       this.starting = true
       this.changed()
       try {
-        s.engine.seek()
-        await s.engine.play(4)
+        engine.seek(engine.home)
+        await engine.play(4)
       } catch {
         this.taking = undefined
         s.error("Audio is unavailable. Check the output and try again.")
@@ -151,8 +157,9 @@ export class Hands {
       // Somebody may have changed their mind meanwhile.
       if (!this.taking || !s.playing) {
         this.taking = undefined
-        s.engine.pause(true)
-      } else this.clicks = [0, 1, 2, 3].map((i) => s.engine.countIn(s.engine.beatTime(i - 4), !i))
+        engine.withhold()
+        engine.pause(true)
+      } else this.clicks = [0, 1, 2, 3].map((i) => engine.countIn(engine.beatTime(i - 4), !i))
     }
     this.changed()
   }
@@ -169,6 +176,7 @@ export class Hands {
     const now = performance.now()
     for (const key of this.held.values()) this.write(taking, key, now)
     taking.end()
+    s.engine.withhold()
     for (const click of this.clicks) {
       try {
         click.stop()
@@ -181,11 +189,11 @@ export class Hands {
     if (!starting && s.playing && this.now < 0) s.engine.pause(true)
     this.changed()
   }
-  private write(take: Take, { id, pitch, velocity, from, since }: Held, when: number) {
+  private write(take: Take, { id, pitch, velocity, from, lap, since }: Held, when: number) {
     if (id !== take.id || since < take.since || !Take.counts(from)) return
     // By the clock on the wall: the song may have been moved or stopped.
     const to = from + Math.max(0, when - since) / 1000 / secondsPerBeat(this.studio.song)
-    take.add({ pitch, velocity, from, to }, when)
+    take.add({ pitch, velocity, from, to }, lap, when)
   }
 
   /* MIDI keyboards */

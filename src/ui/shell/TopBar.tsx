@@ -15,6 +15,7 @@ import {
   Pause,
   Play,
   Redo2,
+  Repeat,
   SkipBack,
   Square,
   Undo2,
@@ -187,10 +188,11 @@ function ProjectName() {
 
 function TransportButtons() {
   const { studio: s, ui } = useApp()
-  const { locked, playing, metronome } = useStore(s, (s) => ({
+  const { locked, playing, metronome, cycling } = useStore(s, (s) => ({
     locked: s.locked,
     playing: s.playing,
     metronome: s.engine.metronome,
+    cycling: s.engine.cycling,
   }))
   return (
     <div className="transport" role="group" aria-label="Transport">
@@ -231,6 +233,15 @@ function TransportButtons() {
         active={metronome}
         aria-pressed={metronome}
         onClick={() => s.setMetronome(!metronome)}
+      />
+      <IconButton
+        icon={Repeat}
+        label="Repeat some bars"
+        keys="L"
+        active={cycling}
+        aria-pressed={cycling}
+        disabled={locked}
+        onClick={s.toggleCycle}
       />
     </div>
   )

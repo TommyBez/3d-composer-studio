@@ -11,6 +11,14 @@ import type { Span } from "./clip.ts"
 export const ChordLane = memo(function ChordLane({ span: { bar } }: { span: Span }) {
   const { studio: s, ui } = useApp()
   const { progression, locked } = useStore(s, (s) => ({ progression: s.song.progression, locked: s.locked }))
+  const tight = bar < 60
+  const full = progression.length >= maxBars
+  // Whether the name of the chord of this bar fits in the bars it lasts.
+  function fits(at: number) {
+    const chord = progression[at]
+    const end = progression.findIndex((other, i) => i > at && other !== chord)
+    return ((end < 0 ? progression.length : end) - at) * bar > 8 + 6.3 * chord.length
+  }
   return (
     <>
       <div className="chords-head">
@@ -20,37 +28,39 @@ export const ChordLane = memo(function ChordLane({ span: { bar } }: { span: Span
         </button>
       </div>
       <div className="chords">
-        {progression.map((chord, i, { [i - 1]: before }) => (
+        {progression.map((chord, i, { [i - 1]: before, [i + 1]: after }) => (
           <Popover
             key={i}
             label={"Bar " + (i + 1)}
             className="padded chord-editor"
             button={(props) => (
               <button
-                className={"chord" + (before === chord ? " same" : "") + (bar < 60 ? " tight" : "")}
+                className={
+                  "chord" +
+                  (tight ? " tight" : "") +
+                  (before === chord ? " same" : "") +
+                  (after === chord ? " lasts" : "")
+                }
                 aria-label={"Bar " + (i + 1) + ", " + chord}
                 data-tip={"Bar " + (i + 1) + " · " + chord}
                 disabled={locked}
                 {...props}
               >
-                {/* Without room, a chord that lasts is written once. */}
-                <span className="cut">{bar < 60 && before === chord ? "" : chord}</span>
+                {tight ? before !== chord && fits(i) && chord : <span className="cut">{chord}</span>}
               </button>
             )}
           >
             {(close) => <ChordEditor at={i} close={close} />}
           </Popover>
         ))}
-        {progression.length < maxBars && (
-          <IconButton
-            icon={Plus}
-            size={14}
-            className="small add-bar"
-            label="Add a bar"
-            disabled={locked}
-            onClick={() => s.repeatBar(progression.length - 1)}
-          />
-        )}
+        <IconButton
+          icon={Plus}
+          size={14}
+          className="small add-bar"
+          label={full ? `A song can have up to ${maxBars} bars` : "Add a bar"}
+          disabled={locked || full}
+          onClick={() => s.repeatBar(progression.length - 1)}
+        />
       </div>
     </>
   )

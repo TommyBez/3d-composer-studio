@@ -246,6 +246,64 @@ test("un salto cade sul fotogramma del suo quarto, e il metronomo sui quarti", a
   engine.dispose()
 })
 
+test("una sezione si ripete senza che chi ci è dentro senta un taglio, e chi arriva da fuori ci resta", async () => {
+  // A stroke on every beat of the second bar, or a note that is held over it.
+  const strokes = [4, 5, 6, 7].map((at) => ({ at, length: 0.25, velocity: 1, pitch: 36 }))
+  const held = [{ at: 2, length: 7, velocity: 0.8, pitch: 57 }]
+  const dry = { enabled: true, reverb: 0, delay: 0 }
+  const song = setTrack(session(), "drums", { ...dry, instrument: "machine", notes: strokes })
+  const alone = setTrack(session(), "lead", { ...dry, instrument: "flute", notes: held })
+  const section = { from: 4, to: 8 }
+  async function listen(song: Song, repeats: boolean) {
+    const engine = await playing(song)
+    const ctx = contextOf(engine)
+    ctx.play(engine.beatTime(5.5) - ctx.currentTime)
+    if (repeats) engine.repeat(section)
+    // A tenth of a beat at a time, up to the tenth beat.
+    const sound = Array.from({ length: 45 }, () => ctx.play(6 / song.bpm))
+    const { position } = engine
+    engine.dispose()
+    return { sound, position }
+  }
+  const [plain, again] = [await listen(song, false), await listen(song, true)]
+  for (let i = 0; i < 24; i++) assert.ok(residual(plain.sound[i], again.sound[i]) < -90, `${i}`)
+  // Where the song goes on with silence, the section is back at its strokes.
+  assert.ok(db(again.sound[26]) > db(plain.sound[26]) + 20)
+  assert.ok(Math.abs(plain.position - 10) < 0.1 && Math.abs(again.position - 6) < 0.1)
+  // Only the slow movements of the room are not the same.
+  const [long, kept] = [await listen(alone, false), await listen(alone, true)]
+  for (let i = 0; i < 24; i++) assert.ok(Math.abs(db(long.sound[i]) - db(kept.sound[i])) < 3, `${i}`)
+
+  mock.timers.enable({ apis: ["setTimeout"] })
+  const engine = await playing(song)
+  const ctx = contextOf(engine)
+  const wait = (beats: number) => {
+    for (let at = 0; at < beats; at += 0.1) {
+      ctx.play(6 / song.bpm)
+      mock.timers.tick(6000 / song.bpm)
+    }
+  }
+  try {
+    engine.repeat(section)
+    assert.ok(Math.abs(engine.position - 4) < 0.1, "chi è fuori ci salta subito")
+    engine.seek(1)
+    wait(9)
+    assert.ok(engine.position >= 4 && engine.position < 8, `${engine.position}`)
+    // Back to the start of the section, and then to that of the song.
+    engine.pause()
+    engine.seek()
+    assert.equal(engine.position, 4)
+    engine.seek()
+    assert.equal(engine.position, 0)
+    // Bars that go take the section with them.
+    engine.setProject({ song: { ...song, progression: ["C"] } })
+    assert.ok(!engine.section && !engine.cycling)
+  } finally {
+    mock.timers.reset()
+    engine.dispose()
+  }
+})
+
 test("una traccia che entra mentre il brano suona trova un sintetizzatore già pronto", async () => {
   const engine = await playing(song)
   const ctx = contextOf(engine)
