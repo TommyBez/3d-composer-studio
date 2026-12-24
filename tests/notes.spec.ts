@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test"
+import { restBars } from "../src/music/bars.ts"
 import { hitNames } from "../src/music/catalog.ts"
 import { exampleSong } from "../src/music/examples.ts"
 import { projectText } from "../src/music/project.ts"
+import { wholePart } from "../src/music/score.ts"
 import { session, trackName, type Note, type Project, type Song, type TrackId } from "../src/music/session.ts"
 import { openStudio } from "./page.ts"
 
@@ -81,6 +83,9 @@ const openProject = (page: Page, project: Project) =>
 const pieceName = (pitch: number) =>
   ({ 44: "Pedal hat", 46: "Open hat", 54: "Tambourine" })[pitch] ?? hitNames[pitch]
 const undo = (page: Page) => page.getByRole("button", { name: "Undo", exact: true }).click()
+// The panel of the chosen track has the same menu.
+const options = (page: Page, track: string) =>
+  page.getByRole("region", { name: track, exact: true }).getByRole("button", { name: track + " options" })
 const redo = (page: Page) => page.getByRole("button", { name: "Redo", exact: true }).click()
 
 test("Una melodia si scrive a clic, si allunga trascinando e ogni nota è un passo di annulla", async ({
@@ -400,6 +405,19 @@ test("Copiare, incollare, duplicare e i comandi del menu", async ({ page }) => {
   expect(await notes()).toBeUndefined()
 })
 
+test("chi scrive in una traccia che in certe battute riposa non perde le note di quelle battute", async ({
+  page,
+}) => {
+  const song = restBars(session(true), "bass", [0, 2])
+  const { roll, notes } = await openNotes(page, song, "bass")
+  await roll.focus()
+  await page.keyboard.press("Control+a")
+  await page.keyboard.press("ArrowUp")
+  expect((await notes())!.map((n) => [n.at, n.pitch])).toEqual(
+    wholePart(song, "bass").map((n) => [n.at, n.pitch + 1]),
+  )
+})
+
 test("Annulla, Esc, un altro brano o la traccia tolta nel mezzo di un trascinamento", async ({ page }) => {
   const start = [note(0, 60), note(4, 64)]
   const { press, go, drag, notes, roll } = await openNotes(page, songWith("lead", start), "lead")
@@ -444,7 +462,7 @@ test("Annulla, Esc, un altro brano o la traccia tolta nel mezzo di un trasciname
   expect(brief(await notes())![0]).toEqual([1, 63, 1])
   await press(3.5, 65)
   await go(5.5, 67)
-  await page.getByRole("button", { name: "Melody options" }).dispatchEvent("click")
+  await options(page, "Melody").dispatchEvent("click")
   await page.getByRole("menuitem", { name: /^(Delete|Remove)/ }).dispatchEvent("click")
   await expect(roll).toHaveCount(0)
   await page.mouse.move(400, 700)
@@ -496,7 +514,7 @@ test("Suonando, la pagina segue la musica e i tasti si accendono senza passare d
   expect(await beatAt()).toBeCloseTo(under, 2)
   await roll.evaluate((node) => node.scrollTo(0, node.scrollTop))
   await expect(page.getByText("Project opened")).toBeHidden()
-  await page.getByRole("button", { name: /^Play/ }).click()
+  await page.getByRole("button", { name: "Play", exact: true }).click()
   await expect.poll(async () => (await seen()).keys).toBeGreaterThan(1)
   const before = await seen()
   await expect.poll(async () => (await seen()).keys).toBe(8)
@@ -582,10 +600,10 @@ test("La voce mostra la presa, e uno studio vuoto offre da dove cominciare", asy
   const { x, y, width, height } = (await wave.boundingBox())!
   await page.mouse.click(x + width * 0.505, y + height / 2)
   await expect(page.getByRole("group", { name: "Song", exact: true })).toContainText("3.1.1")
-  await page.getByRole("button", { name: "Voice options" }).click()
+  await options(page, "Voice").click()
   await page.getByRole("menuitem", { name: "Remove Voice" }).click()
   await expect(wave).toHaveCount(0)
-  await page.getByRole("button", { name: "Melody options" }).click()
+  await options(page, "Melody").click()
   await page.getByRole("menuitem", { name: "Remove Melody" }).click()
   await expect(page.getByRole("heading", { name: "No notes yet" })).toBeVisible()
   await page.getByRole("button", { name: "Browse instruments" }).click()
@@ -647,7 +665,7 @@ test.describe("Con le dita", () => {
     await touch(1.2, 70)
     await touch(1.2, 70)
     expect(await notes()).toHaveLength(2)
-    await page.getByRole("button", { name: "Undo", exact: true }).click()
+    await undo(page)
     expect(await notes()).toHaveLength(3)
   })
 })

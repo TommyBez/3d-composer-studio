@@ -33,7 +33,7 @@ export type Running = {
 // changed, and moves with the music by itself.
 export class Page {
   view: View = { beats: 16, rows: [], beat: 40, row: 12, left: 0, top: 0, width: 0, height: 0 }
-  look: Look = { color: "#ffffff", heard: true, progression: [], per: 4, lane: 0 }
+  look: Look = { color: "#ffffff", heard: true, progression: [], per: 4, rests: [], lane: 0 }
   // The elements, given by the component.
   scroller!: HTMLDivElement
   ground!: HTMLCanvasElement
@@ -353,7 +353,9 @@ export class Page {
       playing.seen = true
     } else playing.seen = seen
     playing.left = view.left
-    this.shine(on && this.look.heard ? editor.notes : [])
+    const { heard, rests } = this.look
+    const silent = !heard || rests.some(([from, to]) => playing.beat >= from && playing.beat < to)
+    this.shine(on && !silent ? editor.notes : [])
   }
   private place() {
     const { playing, view, playhead } = this

@@ -1,5 +1,5 @@
 import { maxNotes } from "../../../music/notation.ts"
-import { arrangeTrack } from "../../../music/score.ts"
+import { wholePart } from "../../../music/score.ts"
 import { isPitched, loopBeats, type Note, type TrackId } from "../../../music/session.ts"
 import { clamp, mod, plural } from "../../../music/theory.ts"
 import type { Studio } from "../../../studio.ts"
@@ -45,9 +45,10 @@ function insideLoop(part: Note[], beats: number) {
   return last.notes
 }
 
+// With what is written in the bars where the track rests: it may play them again.
 export const partOf = (s: Studio, id: TrackId) => {
   const channel = s.song.tracks[id]
-  return channel ? (channel.notes ?? arrangeTrack(s.song, id)) : nothing
+  return channel ? (channel.notes ?? wholePart(s.song, id)) : nothing
 }
 
 // The part that is open, what is selected in it and every way to change it by
@@ -277,7 +278,7 @@ export class Editor {
     const edit = move(this.part, selected, to, { beats, rows, least: Math.min(1 / per, 0.25) })
     if (edit.notes === this.part || !this.apply(edit, "nudge-" + this.id)) return
     this.settle(edit.selected)
-    if (down) this.hear(edit.selected[0])
+    this.hear(edit.selected[0])
     this.say(this.describe())
   }
   resize(by: number) {

@@ -10,6 +10,8 @@ export type Look = {
   progression: string[]
   // Lines for each beat.
   per: number
+  // From beat to beat, where the track is silent.
+  rests: [from: number, to: number][]
   // What the instrument can play, as written.
   range?: readonly [low: number, high: number]
   // Height of the lane of the velocities, none when there is no room for it.
@@ -189,9 +191,24 @@ export function drawNotes(
   view: View,
   notes: Note[],
   selected: ReadonlySet<Note>,
-  { color, heard, lane }: Look,
+  look: Look,
 ) {
-  const context = surface(canvas, view.width, view.height + lane)
+  const context = surface(canvas, view.width, view.height + look.lane)
+  drawBody(context, view, notes, selected, look)
+  if (look.lane) drawStems(context, view, notes, selected, look)
+  // The bars where the track rests stay there, behind a veil.
+  context.fillStyle = "rgb(18 18 21 / 0.74)"
+  for (const [from, to] of look.rests)
+    context.fillRect(from * view.beat - view.left, 0, (to - from) * view.beat, view.height + look.lane)
+}
+
+function drawBody(
+  context: CanvasRenderingContext2D,
+  view: View,
+  notes: Note[],
+  selected: ReadonlySet<Note>,
+  { color, heard }: Look,
+) {
   const shades = palette(heard ? color : silent)
   const shown = inView(view, notes)
   const buckets: Note[][] = Array.from({ length: steps + 1 }, () => [])
@@ -222,8 +239,18 @@ export function drawNotes(
     context.stroke()
   }
   context.restore()
+}
 
-  if (!lane) return
+function drawStems(
+  context: CanvasRenderingContext2D,
+  view: View,
+  notes: Note[],
+  selected: ReadonlySet<Note>,
+  { color, heard, lane }: Look,
+) {
+  const shades = palette(heard ? color : silent)
+  const shown = inView(view, notes)
+  const chosen = shown.filter((n) => selected.has(n))
   const floor = view.height + lane
   // The softer ones in front, or a chord would hide them.
   const heads = shown.toSorted((a, b) => b.velocity - a.velocity)

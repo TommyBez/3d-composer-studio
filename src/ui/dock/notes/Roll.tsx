@@ -9,6 +9,7 @@ import {
   useState,
   type CSSProperties,
 } from "react"
+import { restSpans } from "../../../music/bars.ts"
 import { entry, type SynthSound } from "../../../music/catalog.ts"
 import { audible, isPitched, trackName, type TrackId } from "../../../music/session.ts"
 import { clamp, plural } from "../../../music/theory.ts"
@@ -41,9 +42,10 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
   const { studio: s } = useApp()
   const editor = editorOf(s)
   const [page] = useState(() => new Page(editor))
-  const { part, progression, instrument, octave, heard, locked } = useStore(s, (s) => ({
+  const { part, progression, instrument, octave, rests, heard, locked } = useStore(s, (s) => ({
     part: partOf(s, id),
     progression: s.song.progression,
+    rests: s.song.tracks[id]?.rests,
     instrument: s.song.tracks[id]?.instrument,
     octave: s.song.tracks[id]?.octave ?? 0,
     heard: !!s.song.tracks[id] && audible(s.song, id),
@@ -137,7 +139,7 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
   const color = trackColor(id)
   const paper = useMemo(
     () => ({}),
-    [beats, rows, bar, row, size, height, pitched, per, color, heard, progression, written, lane],
+    [beats, rows, bar, row, size, height, pitched, per, color, heard, progression, rests, written, lane],
   )
   const drawn = useRef<object>(undefined)
   useLayoutEffect(() => {
@@ -147,7 +149,8 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
     page.finger = finger
     Object.assign(view, { beats, rows, beat: bar / 4, row, width: size.width, height })
     view.stroke = pitched ? undefined : strokeLength(per)
-    Object.assign(look, { color, heard, progression, per, range: written, lane })
+    const silent = rests ? restSpans(s.song, id) : []
+    Object.assign(look, { color, heard, progression, per, rests: silent, range: written, lane })
     const to = anchor.current
     anchor.current = undefined
     const changed = editor.told()

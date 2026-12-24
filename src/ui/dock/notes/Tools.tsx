@@ -15,7 +15,6 @@ import {
   Rows3,
   Scissors,
   Trash2,
-  Undo2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react"
@@ -65,13 +64,12 @@ export const Tools = memo(function Tools({
 }) {
   const { studio: s } = useApp()
   const editor = editorOf(s)
-  const { written, figure, locked, undo } = useStore(s, (s) => {
+  const { written, figure, locked } = useStore(s, (s) => {
     const track = s.song.tracks[id]
     return {
       written: !!track?.notes,
       figure: !!(track?.figure || track?.pattern),
       locked: s.locked,
-      undo: s.previous.length > 0,
     }
   })
   const { tool, grid, allPieces, some, any, loose, clip } = useStore(editor, (editor) => ({
@@ -265,13 +263,6 @@ export const Tools = memo(function Tools({
           />
         </span>
       </div>
-      <IconButton
-        icon={Undo2}
-        label="Undo"
-        className="notes-undo"
-        disabled={!undo || locked}
-        onClick={() => s.undo()}
-      />
     </DockTools>
   )
 })
