@@ -238,6 +238,31 @@ test("l’ultima modifica resta anche se la pagina si ricarica nello stesso ista
   }
 })
 
+test("annullare mentre la modifica si sta scrivendo riporta indietro anche l’archivio", async ({ page }) => {
+  // Un disco lento: la risposta di ogni scrittura arriva dopo.
+  await page.addInitScript(() => {
+    const { set } = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "oncomplete")!
+    Object.defineProperty(IDBTransaction.prototype, "oncomplete", {
+      set(run) {
+        set!.call(this, () => setTimeout(run, 500))
+      },
+    })
+  })
+  await page.goto("/")
+  await page.waitForSelector("main")
+  await writeOldFormat(page, false)
+  await page.reload()
+  const name = page.getByLabel("Song name")
+  await expect(name).toHaveValue("Prima")
+  await name.fill("Dopo")
+  await name.press("Enter")
+  await expect.poll(async () => (await records(page)).songs[0].name).toBe("Dopo")
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(name).toHaveValue("Prima")
+  await expect(page.getByRole("status", { name: "Saved in this browser" })).toBeVisible()
+  expect((await records(page)).songs[0].name).toBe("Prima")
+})
+
 test("due schede sullo stesso brano si seguono, e aprirlo non lo riscrive", async ({ page, context }) => {
   await page.goto("/")
   await page.waitForSelector("main")

@@ -302,15 +302,18 @@ export class Studio {
     this.toSave = undefined
     const { project } = this
     const state = { draft: project === this.untouched, stored: project === this.stored }
+    // Not when it is written: an edit undone in the meantime would find its old
+    // song still there, as if there were nothing to write.
+    this.stored = project
     saveProject(project, state).then(
       () => {
         if (project !== this.project) return
-        this.stored = project
         this.unsaved = false
         this.saved = "saved"
         this.changed()
       },
       (error) => {
+        this.stored = undefined
         // Said once, and tried again: the reason may go away by itself.
         if (!this.unsaved) this.error(unsaved(error))
         this.unsaved = true
@@ -571,8 +574,8 @@ export class Studio {
     try {
       const project = await loadProject(id)
       if (!project) throw new Error()
-      this.stored = project
       this.replaceProject(project)
+      this.stored = project
     } catch {
       this.error("This song could not be opened.")
     }
