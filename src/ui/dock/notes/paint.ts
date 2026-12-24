@@ -1,3 +1,4 @@
+import type { Section } from "../../../music/section.ts"
 import type { Note } from "../../../music/session.ts"
 import { chordAt, clamp, mod, noteName } from "../../../music/theory.ts"
 import { surface } from "../../arranger/clip.ts"
@@ -16,7 +17,10 @@ export type Look = {
   range?: readonly [low: number, high: number]
   // Height of the lane of the velocities, none when there is no room for it.
   lane: number
+  repeated?: Repeated
 }
+// The bars that go round, or that would.
+export type Repeated = { section?: Section; cycling: boolean }
 
 const ground = "#121215"
 const silent = "#5d5c68"
@@ -133,6 +137,14 @@ export function drawGround(canvas: HTMLCanvasElement, view: View, look: Look) {
     context.fillStyle = white(bar ? 0.17 : whole ? (cells ? 0.03 : 0.07) : 0.03)
     context.fillRect(x, 0, 1, height)
   }
+  const { section, cycling } = look.repeated ?? {}
+  if (section && cycling) {
+    const [from, to] = [section.from, section.to].map((at) => Math.round(at * beat - left))
+    context.fillStyle = white(0.035)
+    context.fillRect(from, 0, to - from, height)
+    context.fillStyle = white(0.3)
+    for (const x of [from, to]) context.fillRect(x, 0, 1, height)
+  }
   context.restore()
 
   if (!lane) return
@@ -162,10 +174,15 @@ export function drawRuler(
   canvas: HTMLCanvasElement,
   { beats, beat, left, width }: Pick<View, "beats" | "beat" | "left" | "width">,
   progression: string[],
+  { section, cycling }: Repeated = { cycling: false },
 ) {
   const context = surface(canvas, width, rulerHeight)
   const bar = beat * 4
   const bars = beats / 4
+  if (section) {
+    context.fillStyle = white(cycling ? 0.88 : 0.2)
+    context.fillRect(section.from * beat - left, 0, (section.to - section.from) * beat, 3)
+  }
   // Of so many bars only some are numbered.
   const every = [1, 2, 4, 8, 16].find((n) => n * bar >= 34) ?? 32
   const per = [16, 4, 1].find((n) => bar / n >= 9) ?? 1 / every

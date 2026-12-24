@@ -1,7 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
 import { Mic, Upload } from "lucide-react"
 import { audible, type Take } from "../../../music/session.ts"
-import { mod, plural } from "../../../music/theory.ts"
+import { plural } from "../../../music/theory.ts"
 import { surface } from "../../arranger/clip.ts"
 import { Button } from "../../controls.tsx"
 import { Runner, useFrames } from "../../frames.ts"
@@ -69,11 +69,13 @@ function draw(canvas: HTMLCanvasElement, take: Take, { width, height, beats, col
 
 export const Voice = memo(function Voice() {
   const { studio: s } = useApp()
-  const { take, progression, heard, locked } = useStore(s, (s) => ({
+  const { take, progression, heard, locked, section, cycling } = useStore(s, (s) => ({
     take: s.project.take,
     progression: s.song.progression,
     heard: audible(s.song, "vocal"),
     locked: s.locked,
+    section: s.engine.section,
+    cycling: s.engine.cycling,
   }))
   const beats = progression.length * 4
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -92,8 +94,9 @@ export const Voice = memo(function Voice() {
   useLayoutEffect(() => {
     if (!take || !size.width) return
     draw(canvas.current!, take, { ...size, beats, color: trackColor("vocal"), heard })
-    drawRuler(ruler.current!, { beats, beat: size.width / beats, left: 0, width: size.width }, progression)
-  }, [take, size, beats, heard, progression])
+    const view = { beats, beat: size.width / beats, left: 0, width: size.width }
+    drawRuler(ruler.current!, view, progression, { section, cycling })
+  }, [take, size, beats, heard, progression, section, cycling])
   const record = () => void s.recorder.begin("vocal")
   const again = take && take.beats < beats
   const bar = size.width / progression.length
@@ -145,18 +148,20 @@ export const Voice = memo(function Voice() {
 
 function VoiceHead({ width, beats }: { width: number; beats: number }) {
   const { studio: s } = useApp()
-  const { at, playing, bpm } = useStore(s, (s) => ({
+  const { at, playing, bpm, lap } = useStore(s, (s) => ({
     at: s.playing ? 0 : s.engine.position,
     playing: s.playing,
     bpm: s.song.bpm,
+    lap: s.engine.lap,
   }))
   const head = useRef<HTMLDivElement>(null)
   const runner = useRef<Runner>(undefined)
   useFrames(() => {
     if (!head.current) return
     runner.current ??= new Runner(head.current)
-    const beat = mod(playing ? s.engine.audiblePosition : at, beats)
-    runner.current.move(beat, { beats, bpm, from: 0, to: width }, playing)
+    const [from, to] = [lap.from, lap.to].map((at) => (at / beats) * width)
+    const beat = playing ? s.engine.audiblePosition : at
+    runner.current.move(beat - lap.from, { beats: lap.to - lap.from, bpm, from, to }, playing)
   }, playing)
   return (
     <div className="notes-heads" aria-hidden="true">

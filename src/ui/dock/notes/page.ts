@@ -1,5 +1,6 @@
+import type { Section } from "../../../music/section.ts"
 import type { Note } from "../../../music/session.ts"
-import { clamp, mod, noteName } from "../../../music/theory.ts"
+import { clamp, noteName } from "../../../music/theory.ts"
 import { animate, type Runner } from "../../frames.ts"
 import {
   bestTop,
@@ -56,7 +57,7 @@ export class Page {
   private named?: Element
   private sounding: Note[] = []
   private lit = new Set<Element>()
-  private playing = { beat: 0, on: false, since: 0, follow: false, left: 0 }
+  private playing = { beat: 0, on: false, since: 0, lap: { from: 0, to: 16 }, follow: false, left: 0 }
   // 1 when the notes have changed, 2 when everything has.
   private stale = 0
   private drawn: { notes?: Note[]; selected?: ReadonlySet<Note> } = {}
@@ -86,7 +87,7 @@ export class Page {
     if (!view.width || !this.scroller?.isConnected) return
     if (all) {
       drawGround(this.ground, view, look)
-      drawRuler(this.ruler, view, look.progression)
+      drawRuler(this.ruler, view, look.progression, look.repeated)
       this.bars.style.transform = `translateX(${-view.left}px)`
       this.side.style.transform = `translateY(${-view.top}px)`
     }
@@ -374,13 +375,12 @@ export class Page {
 
   // Called on every frame while the song plays, and whenever the head moves.
   // `since` changes when the music leaps, or changes its pace, but not with laps.
-  play(beat: number, on: boolean, since: number) {
-    const { playing, view, editor } = this
-    const at = mod(beat, view.beats)
+  play(at: number, on: boolean, since: number, lap: Section) {
+    const { playing, editor } = this
     const leapt = on
       ? !playing.on || (since !== playing.since && Math.abs(at - playing.beat) > 0.5)
       : !playing.on && at !== playing.beat
-    Object.assign(playing, { beat: at, on, since })
+    Object.assign(playing, { beat: at, on, since, lap })
     this.place()
     this.follow(leapt)
     const { heard, rests } = this.look
@@ -407,10 +407,10 @@ export class Page {
     this.playing.beat = beat
   }
   private place() {
-    const { playing, view, editor } = this
-    const { beats, beat, left } = view
-    const path = { beats, bpm: editor.s.song.bpm, from: -left, to: beats * beat - left }
-    this.runner.move(playing.beat, path, playing.on)
+    const { view, editor } = this
+    const { beat, on, lap } = this.playing
+    const [from, to] = [lap.from, lap.to].map((at) => at * view.beat - view.left)
+    this.runner.move(beat - lap.from, { beats: lap.to - lap.from, bpm: editor.s.song.bpm, from, to }, on)
   }
   // Lights the notes that sound and their keys, only when they change.
   private shine(notes: Note[]) {

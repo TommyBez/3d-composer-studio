@@ -51,6 +51,10 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
     heard: !!s.song.tracks[id] && audible(s.song, id),
     locked: s.locked,
   }))
+  const { section, cycling } = useStore(s, ({ engine }) => ({
+    section: engine.section,
+    cycling: engine.cycling,
+  }))
   const { taking } = useStore(hands, (hands) => ({ taking: hands.writing && hands.track === id }))
   const set = useStore(editor, ({ grid, zoom, row, allPieces }) => ({ grid, zoom, row, allPieces }))
   if (editor.id !== id || editor.part !== part) editor.follow(id)
@@ -137,7 +141,11 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
     return () => observer.disconnect()
   }, [page, editor, finger])
 
-  // Changes with everything that is drawn below the notes.
+  useLayoutEffect(() => {
+    page.look.repeated = { section, cycling }
+    page.request(true)
+  }, [page, section, cycling])
+  // Changes with everything that is drawn below the notes, but for that.
   const color = trackColor(id)
   const paper = useMemo(
     () => ({}),
@@ -374,9 +382,10 @@ function Live({ editor }: { editor: Editor }) {
 
 function Playhead({ page }: { page: Page }) {
   const { studio: s } = useApp()
-  const { at, playing, since } = useStore(s, (s) => ({
+  const { at, playing, since, lap } = useStore(s, (s) => ({
     at: s.playing ? 0 : s.engine.position,
     playing: s.playing,
+    lap: s.engine.lap,
     since: s.playing ? s.engine.beatTime(0) : 0,
   }))
   // One runner for as long as its line: another would leave the first one running.
@@ -387,7 +396,7 @@ function Playhead({ page }: { page: Page }) {
     },
     [page],
   )
-  useFrames(() => page.play(playing ? s.engine.audiblePosition : at, playing, since), playing)
+  useFrames(() => page.play(playing ? s.engine.audiblePosition : at, playing, since, lap), playing)
   // Going back to the start says nothing when the music is there already.
   useEffect(() => {
     const back = (e: Event) => {
