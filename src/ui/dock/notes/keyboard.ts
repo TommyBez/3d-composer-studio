@@ -16,7 +16,7 @@ export function keyPressed(editor: Editor, page: Page, e: KeyboardEvent<HTMLElem
   // An Escape that has nothing to do here belongs to the studio.
   if (run(editor, shift, page) === false) return
   e.preventDefault()
-  page.ghost.hidden = true
+  page.over()
   // The key and the ruler show where one is, as they do for the pointer.
   const [note] = editor.selected
   page.name(note ?? (editor.typing ? { ...editor.cursor, length: 1 / editor.per } : undefined))

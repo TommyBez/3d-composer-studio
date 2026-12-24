@@ -2,7 +2,7 @@ import type { Section } from "../../../music/section.ts"
 import type { Note } from "../../../music/session.ts"
 import { chordAt, clamp, mod, noteName } from "../../../music/theory.ts"
 import { surface } from "../../arranger/clip.ts"
-import { noteBox, rowOf, type View } from "./editing.ts"
+import { noteBox, rowOf, soundingLength, thinnest, type View } from "./editing.ts"
 
 export type Look = {
   color: string
@@ -57,7 +57,10 @@ function palette(color: string) {
 // Over the hardest stroke of the lane, for the head of its stem.
 const headRoom = 9
 const shadeOf = (velocity: number) => Math.round(clamp(velocity, 0, 1) * steps)
+// One bar in so many has room for its number.
+const everyOf = (bar: number) => [1, 2, 4, 8, 16].find((n) => n * bar >= 34) ?? 32
 
+let strip: HTMLCanvasElement | undefined
 // Rows, beats and, in each bar, the notes of its chord: where a melody can go.
 export function drawGround(canvas: HTMLCanvasElement, view: View, look: Look) {
   const { beats, rows, beat, row, left, top, width, height, stroke } = view
@@ -115,26 +118,28 @@ export function drawGround(canvas: HTMLCanvasElement, view: View, look: Look) {
   // Cells to press for the drums, lines for the melodies.
   const cell = beat / per
   const cells = stroke !== undefined && cell >= 8
+  const every = everyOf(beat * 4)
   if (cells) {
+    // The rows are all alike: one is drawn, and copied to the others.
+    const line = surface((strip ??= document.createElement("canvas")), width, row)
     const from = Math.max(0, Math.floor((left / beat) * per))
     for (const odd of [0, 1]) {
-      context.beginPath()
-      for (let i = from; i < beats * per && i * cell < left + width; i++) {
-        if (Math.floor(i / per + 1e-6) % 2 !== odd) continue
-        for (let r = firstRow; r <= lastRow; r++)
-          context.roundRect(i * cell - left + 1, r * row - top + 2, cell - 2, row - 5, 2.5)
-      }
-      context.fillStyle = white(odd ? 0.032 : 0.062)
-      context.fill()
+      line.beginPath()
+      for (let i = from; i < beats * per && i * cell < left + width; i++)
+        if (Math.floor(i / per + 1e-6) % 2 === odd)
+          line.roundRect(i * cell - left + 1, 2, cell - 2, row - 5, 2.5)
+      line.fillStyle = white(odd ? 0.032 : 0.062)
+      line.fill()
     }
+    for (let i = firstRow; i <= lastRow; i++) context.drawImage(strip, 0, i * row - top, width, row)
   }
   for (let i = Math.max(1, Math.ceil((left / beat) * per)); i < beats * per; i++) {
     const x = Math.round(i * cell - left)
     if (x > width) break
-    const [bar, whole] = [i % (4 * per) === 0, i % per === 0]
+    const [numbered, bar, whole] = [4 * per * every, 4 * per, per].map((n) => i % n === 0)
     if (!whole && (cell < 7 || cells)) continue
     if (whole && !bar && beat < 7) continue
-    context.fillStyle = white(bar ? 0.17 : whole ? (cells ? 0.03 : 0.07) : 0.03)
+    context.fillStyle = white(numbered ? 0.17 : bar || (whole && !cells) ? 0.07 : 0.03)
     context.fillRect(x, 0, 1, height)
   }
   const { section, cycling } = look.repeated ?? {}
@@ -158,7 +163,7 @@ export function drawGround(canvas: HTMLCanvasElement, view: View, look: Look) {
     for (const level of [0.25, 0.5, 0.75, 1])
       context.fillRect(0, Math.round(height + lane - 1 - level * (lane - headRoom)), end, 1)
   for (let bar = Math.max(1, firstBar); bar <= lastBar; bar++) {
-    context.fillStyle = white(0.09)
+    context.fillStyle = white(bar % every ? 0.03 : 0.09)
     context.fillRect(Math.round(bar * 4 * beat - left), height, 1, lane)
   }
 }
@@ -184,7 +189,7 @@ export function drawRuler(
     context.fillRect(section.from * beat - left, 0, (section.to - section.from) * beat, 3)
   }
   // Of so many bars only some are numbered.
-  const every = [1, 2, 4, 8, 16].find((n) => n * bar >= 34) ?? 32
+  const every = everyOf(bar)
   const per = [16, 4, 1].find((n) => bar / n >= 9) ?? 1 / every
   for (let i = Math.max(1, Math.ceil((left / bar) * per)); i < bars * per; i++) {
     const at = i / per
@@ -231,6 +236,17 @@ export function drawRuler(
     }
   }
 }
+// The stretch of a note, at the foot of the ruler.
+export function markRuler(
+  canvas: HTMLCanvasElement,
+  { beat, left }: View,
+  { at, length }: Pick<Note, "at" | "length">,
+  color: string,
+) {
+  const context = canvas.getContext("2d")!
+  context.fillStyle = color
+  context.fillRect(at * beat - left, rulerHeight - 2, Math.max(2, length * beat), 2)
+}
 
 const inView = (view: View, notes: Note[]) => {
   const from = view.left / view.beat
@@ -260,8 +276,28 @@ function shape(context: CanvasRenderingContext2D, view: View, note: Note, inset 
   context.roundRect(x + inset, top + inset, w - inset * 2, h - inset * 2, Math.min(3, w / 3))
 }
 
+// A note too short to have round corners is a mark on whole pixels, as long as it
+// lasts. From afar there are thousands of them. Returns whether it is one.
+function mark(context: CanvasRenderingContext2D, view: View, note: Note) {
+  const length = (view.stroke ?? soundingLength(note, view.beats)) * view.beat
+  if (length >= thinnest) return false
+  const box = noteBox(view, note)
+  const [x, y] = [Math.round(box.x), Math.round(box.y)]
+  // Two notes in a row stay apart, while strokes may fill their cells.
+  const gap = view.stroke === undefined || length > 2.5 ? 1 : 0
+  const width = Math.max(1, Math.round(length) - gap)
+  if (view.stroke === undefined) context.fillRect(x, y, width, view.row - 2)
+  else context.fillRect(x, y + 2, width, view.row - 5)
+  return true
+}
+
+// From afar the heads of the stems are only their tips.
+export const headOf = ({ beat }: View) => clamp(beat / 7, 1, 3)
 function stem(view: View, { at, velocity }: Note, lane: number) {
-  return { x: at * view.beat - view.left + 3, y: view.height + lane - 1 - velocity * (lane - headRoom) }
+  return {
+    x: at * view.beat - view.left + headOf(view),
+    y: view.height + lane - 1 - velocity * (lane - headRoom),
+  }
 }
 // The velocity that a height in the lane stands for.
 export const velocityAt = (view: View, lane: number, y: number) =>
@@ -307,16 +343,17 @@ function drawBody(
     if (!notes.length) return
     context.fillStyle = shades[i]
     context.beginPath()
-    for (const note of notes) if (rowOf(view.rows, note.pitch) >= 0) shape(context, view, note)
+    for (const note of notes)
+      if (rowOf(view.rows, note.pitch) >= 0 && !mark(context, view, note)) shape(context, view, note)
     context.fill()
     context.stroke()
   })
   drawNames(context, view, shown)
   if (chosen.length) {
-    context.strokeStyle = "#ffffff"
+    context.fillStyle = context.strokeStyle = "#ffffff"
     context.lineWidth = 1.5
     context.beginPath()
-    for (const note of chosen) shape(context, view, note, 0.75)
+    for (const note of chosen) if (!mark(context, view, note)) shape(context, view, note, 0.75)
     context.stroke()
   }
   context.restore()
@@ -333,16 +370,35 @@ function drawStems(
   const shown = inView(view, notes)
   const chosen = shown.filter((n) => selected.has(n))
   const floor = view.height + lane
+  const size = headOf(view)
   // The softer ones in front, or a chord would hide them.
   const heads = shown.toSorted((a, b) => b.velocity - a.velocity)
+  // From afar there is one stem in each column, the tallest, with all its tips.
+  const drawTips = (notes: Note[], head: (n: Note) => string) => {
+    const tips = notes.map((note) => {
+      const { x, y } = stem(view, note, lane)
+      return { note, x: Math.round(x - size), y: Math.round(y) - 1 }
+    })
+    const columns = new Set<number>()
+    context.fillStyle = shades[2]
+    for (const { x, y } of tips) {
+      if (!columns.has(x)) context.fillRect(x, y, 1, floor - y)
+      columns.add(x)
+    }
+    for (const { note, x, y } of tips) {
+      context.fillStyle = head(note)
+      context.fillRect(x, y, Math.round(size), 2)
+    }
+  }
   const draw = (notes: Note[], line: (n: Note) => string, head: (n: Note) => string) => {
+    if (size < 2) return drawTips(notes, head)
     for (const note of notes) {
       const { x, y } = stem(view, note, lane)
       context.fillStyle = line(note)
       context.fillRect(x - 0.75, y, 1.5, floor - y)
       context.fillStyle = head(note)
       context.beginPath()
-      context.arc(x, y, 3, 0, Math.PI * 2)
+      context.arc(x, y, size, 0, Math.PI * 2)
       context.fill()
     }
   }
@@ -359,14 +415,15 @@ function drawStems(
     )
 }
 
-// What changes many times a second, on a sheet of its own: the note under the
-// pointer and those that sound.
+// What changes many times a second, on a sheet of its own: the notes that sound,
+// the one under the pointer or the one that a press would write there.
 export function drawLight(
   canvas: HTMLCanvasElement,
   view: View,
-  sounding: Note[],
-  hovered: Note | undefined,
   { color, lane }: Look,
+  sounding: Note[],
+  hovered?: Note,
+  ghost?: Note,
 ) {
   const context = surface(canvas, view.width, view.height + lane)
   context.beginPath()
@@ -379,10 +436,12 @@ export function drawLight(
     context.fill()
     drawNames(context, view, sounding, true)
   }
-  if (hovered) {
-    context.fillStyle = white(0.16)
+  for (const note of [hovered, ghost]) {
+    if (!note) continue
+    context.globalAlpha = note === ghost ? 0.3 : 0.16
+    context.fillStyle = note === ghost ? color : "#ffffff"
     context.beginPath()
-    shape(context, view, hovered)
+    shape(context, view, note)
     context.fill()
   }
 }

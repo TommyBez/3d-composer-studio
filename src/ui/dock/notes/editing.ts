@@ -123,7 +123,19 @@ const together = (a: Note, b: Note) => a.pitch === b.pitch && Math.abs(a.at - b.
 
 // New notes take the place of those that would sound at the very same moment.
 export function add(notes: Note[], fresh: Note[]): Edit | undefined {
-  const kept = notes.filter((n) => !fresh.some((other) => together(n, other)))
+  // There may be thousands: each is compared only with those of its beat.
+  const beats = new Map<number, Note[]>()
+  for (const note of fresh) {
+    const beat = Math.floor(note.at)
+    const others = beats.get(beat)
+    if (others) others.push(note)
+    else beats.set(beat, [note])
+  }
+  const taken = (note: Note) =>
+    [note.at - 0.01, note.at + 0.01].some((at) =>
+      beats.get(Math.floor(at))?.some((other) => together(note, other)),
+    )
+  const kept = notes.filter((n) => !taken(n))
   if (!fresh.length || kept.length + fresh.length > maxNotes) return
   return { notes: inOrder([...kept, ...fresh]), selected: fresh }
 }
@@ -248,7 +260,7 @@ export type Zone = "start" | "body" | "end"
 export type Hit = { note: Note; zone: Zone; beside?: boolean }
 
 // A short note is still something one can see and take.
-const thinnest = 5
+export const thinnest = 5
 export function noteBox(view: View, note: Note) {
   const { beat, row, left, top, beats, rows, stroke } = view
   const width = Math.max(thinnest, (stroke ?? soundingLength(note, beats)) * beat)

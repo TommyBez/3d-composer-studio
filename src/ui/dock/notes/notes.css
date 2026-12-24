@@ -171,12 +171,6 @@
   inset: 0;
   pointer-events: none;
 }
-.notes-ruler .mark {
-  position: absolute;
-  bottom: 0;
-  height: 2px;
-  background: var(--accent);
-}
 
 /* Keys, or the names of the pieces */
 .notes-side {
@@ -186,7 +180,8 @@
   touch-action: none;
 }
 .notes-keys {
-  overflow: hidden;
+  overflow: hidden scroll;
+  scrollbar-width: none;
 }
 .octave {
   position: relative;
@@ -352,11 +347,6 @@
   top: 0;
   left: 0;
 }
-.ghost {
-  border-radius: 3px;
-  background: var(--accent);
-  opacity: 0.3;
-}
 .frame {
   border: 1px solid rgb(255 255 255 / 0.75);
   border-radius: 2px;
@@ -430,12 +420,25 @@
   cursor: ns-resize;
 }
 
-/* The marker needs a little room over the keys at the beginning of the song. */
+/* The marker needs a little room over the keys at the beginning of the song. The
+   page scrolls this box together with the notes. */
 .notes-heads {
   position: absolute;
   inset: 0 0 0 calc(var(--side) - 5px);
-  overflow: hidden;
+  overflow: scroll hidden;
+  scrollbar-width: none;
   pointer-events: none;
+}
+.voice-notes .notes-heads {
+  overflow: hidden;
+}
+/* As wide as the song, and as the scrollbar beside the notes. */
+.notes-heads > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 1px;
+  padding-right: 32px;
 }
 .notes-heads > div {
   margin-left: 5px;

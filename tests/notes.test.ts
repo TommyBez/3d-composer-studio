@@ -139,6 +139,7 @@ test("Una nota nuova prende il posto di quella identica e rispetta il limite", (
     [1, 60, 0.5],
     [20, 60, 1],
   ])
+  assert.equal(add([note(0.995)], [note(1)])!.notes.length, 1)
   assert.equal(add(notes, [note(1, 61)])!.notes.length, 4)
   const full = Array.from({ length: maxNotes }, (_, i) => note((i % 128) / 8, 12 + (i >> 7)))
   assert.equal(add(full, [note(0.01, 100)]), undefined)

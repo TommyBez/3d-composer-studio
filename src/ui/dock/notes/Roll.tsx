@@ -119,10 +119,8 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
       ink: element("ink"),
       light: element("light"),
       ruler: element("ruler"),
-      bars: element("bars"),
       side: element("side"),
-      mark: element("mark"),
-      ghost: element("ghost"),
+      heads: element("heads"),
       frame: element("frame"),
       caret: element("caret"),
       value: element("value"),
@@ -218,6 +216,7 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
         stretchRows(Math.exp(-e.deltaY / 300), Math.max(0, e.clientY - top))
       } else if (!scroller.contains(e.target as Node)) {
         // The keys and the ruler scroll with the notes.
+        e.preventDefault()
         scroller.scrollBy(e.shiftKey ? e.deltaY : e.deltaX, e.shiftKey ? 0 : e.deltaY)
       }
     }
@@ -300,15 +299,18 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
           beatAt={beatAt}
           sought={sought}
           ruler={refs.ruler}
-          bars={refs.bars}
-          mark={refs.mark}
         />
         <div className="notes-side" onPointerDown={play}>
           {/* They end with the notes: the lane and the scrollbar are below. */}
-          <div className="notes-keys" style={{ height }}>
-            <div ref={refs.side} aria-hidden={pitched || undefined}>
-              {pitched ? <Keyboard range={written} /> : <Pieces rows={rows} press={strike} />}
-            </div>
+          <div
+            ref={refs.side}
+            className="notes-keys"
+            style={{ height }}
+            tabIndex={-1}
+            aria-hidden={pitched || undefined}
+            onScroll={page.besides}
+          >
+            {pitched ? <Keyboard range={written} /> : <Pieces rows={rows} press={strike} />}
           </div>
           <div className="lane-name" style={{ top: height, height: lane }} hidden={!lane}>
             <span className="caption">Velocity</span>
@@ -320,7 +322,6 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
           <canvas ref={refs.ink} style={sheet} aria-hidden="true" />
           <canvas ref={refs.light} style={sheet} aria-hidden="true" />
           <div className="notes-over" style={{ height }} aria-hidden="true">
-            <i ref={refs.ghost} className="ghost" hidden />
             <i ref={refs.caret} className="caret" hidden />
             <i ref={refs.frame} className="frame" hidden />
           </div>
@@ -361,7 +362,10 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
             />
           </div>
         </div>
-        <Playhead page={page} />
+        <div ref={refs.heads} className="notes-heads" tabIndex={-1} aria-hidden="true">
+          <Playhead page={page} />
+          <i style={{ width: progression.length * bar }} />
+        </div>
         <Live editor={editor} />
         <p id={help} hidden>
           {plural(count, pitched ? "note" : "hit")} in {plural(progression.length, "bar")}. Arrow keys move
@@ -418,9 +422,5 @@ function Playhead({ page }: { page: Page }) {
       window.removeEventListener("click", back)
     }
   }, [page])
-  return (
-    <div className="notes-heads" aria-hidden="true">
-      <div ref={line} />
-    </div>
-  )
+  return <div ref={line} />
 }

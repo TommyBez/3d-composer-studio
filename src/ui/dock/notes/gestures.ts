@@ -60,7 +60,6 @@ export function press(page: Page, e: Press<HTMLElement>) {
   if (point.x > view.width || point.y > view.height + page.look.lane) return
   page.scroller.focus({ preventScroll: true })
   if (editor.typing) editor.set({ typing: false })
-  page.ghost.hidden = true
   page.over()
   if (editor.refuse()) return
 

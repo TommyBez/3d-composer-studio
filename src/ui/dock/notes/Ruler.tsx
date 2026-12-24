@@ -51,8 +51,6 @@ export const Ruler = memo(function Ruler({
   beatAt,
   sought,
   ruler,
-  bars,
-  mark,
 }: {
   beats: number
   bar: number
@@ -60,9 +58,6 @@ export const Ruler = memo(function Ruler({
   beatAt: BeatAt
   sought?: (beat: number) => void
   ruler: Ref<HTMLCanvasElement>
-  // What moves with the page, and the stretch under the pointer in it.
-  bars?: Ref<HTMLDivElement>
-  mark?: Ref<HTMLElement>
 }) {
   const { studio: s } = useApp()
   return (
@@ -72,11 +67,6 @@ export const Ruler = memo(function Ruler({
       onPointerDown={seeking(s, { bar, beats, beatAt, sought })}
     >
       <canvas ref={ruler} style={{ width, height: rulerHeight }} />
-      {mark && (
-        <div ref={bars}>
-          <i ref={mark} className="mark" hidden />
-        </div>
-      )}
     </div>
   )
 })

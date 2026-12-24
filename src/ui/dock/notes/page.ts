@@ -6,7 +6,6 @@ import {
   bestTop,
   lineBefore,
   noteAt,
-  noteBox,
   rowOf,
   soundingLength,
   strokesIn,
@@ -15,7 +14,16 @@ import {
 } from "./editing.ts"
 import type { Editor } from "./editor.ts"
 import { adds, copies, type Keys } from "./gestures.ts"
-import { drawGround, drawLight, drawNotes, drawRuler, velocityAt, type Look } from "./paint.ts"
+import {
+  drawGround,
+  drawLight,
+  drawNotes,
+  drawRuler,
+  headOf,
+  markRuler,
+  velocityAt,
+  type Look,
+} from "./paint.ts"
 
 // A place on the page: from the corner of the view, and in the music.
 export type Point = { x: number; y: number; beat: number; row: number }
@@ -42,10 +50,8 @@ export class Page {
   ink!: HTMLCanvasElement
   light!: HTMLCanvasElement
   ruler!: HTMLCanvasElement
-  bars!: HTMLElement
   side!: HTMLElement
-  mark!: HTMLElement
-  ghost!: HTMLElement
+  heads!: HTMLElement
   frame!: HTMLElement
   caret!: HTMLElement
   runner!: Runner
@@ -54,7 +60,12 @@ export class Page {
   gesture?: Running
   private pointer?: Parameters<Page["hover"]>[0]
   private hovered?: Note
+  // What a press would write, and the note whose place is lit on the ruler.
+  private ghost?: Note
+  private marked?: Pick<Note, "at" | "length">
   private named?: Element
+  private blank = false
+  private rest?: ReturnType<typeof setTimeout>
   private sounding: Note[] = []
   private lit = new Set<Element>()
   private playing = { beat: 0, on: false, since: 0, lap: { from: 0, to: 16 }, follow: false, left: 0 }
@@ -87,9 +98,11 @@ export class Page {
     if (!view.width || !this.scroller?.isConnected) return
     if (all) {
       drawGround(this.ground, view, look)
-      drawRuler(this.ruler, view, look.progression, look.repeated)
-      this.bars.style.transform = `translateX(${-view.left}px)`
-      this.side.style.transform = `translateY(${-view.top}px)`
+      this.drawRuler()
+      // An element moved from here at every step would have the browser go through
+      // all the layers of the page again: these two are scrolled.
+      this.side.scrollTop = view.top
+      this.heads.scrollLeft = view.left
     }
     // React and the selection may both ask for the same picture.
     const { notes, selected } = editor
@@ -103,7 +116,16 @@ export class Page {
     this.place()
   }
   private drawLight() {
-    drawLight(this.light, this.view, this.sounding, this.hovered, this.look)
+    const { sounding, hovered, ghost } = this
+    const blank = !sounding.length && !hovered && !ghost
+    if (blank && this.blank) return
+    this.blank = blank
+    drawLight(this.light, this.view, this.look, sounding, hovered, ghost)
+  }
+  private drawRuler() {
+    const { view, look, marked } = this
+    drawRuler(this.ruler, view, look.progression, look.repeated)
+    if (marked) markRuler(this.ruler, view, marked, look.color)
   }
   private drawCaret() {
     const { editor, view, caret } = this
@@ -160,8 +182,20 @@ export class Page {
     view.top = scroller.scrollTop
     this.keep()
     this.gesture?.again()
-    if (this.pointer && !this.gesture) this.hover(this.pointer)
+    if (this.pointer && !this.gesture) this.settle(this.pointer)
     this.request(true)
+  }
+  // What is under the pointer is looked for again once the page is still.
+  private settle(pointer: { clientX: number; clientY: number } & Keys) {
+    this.hover()
+    this.pointer = pointer
+    clearTimeout(this.rest)
+    this.rest = setTimeout(() => this.pointer === pointer && !this.gesture && this.hover(pointer), 90)
+  }
+  // The keys can be scrolled as well, by whoever reads the page aloud.
+  besides = () => {
+    const { side, view } = this
+    if (side.scrollTop !== view.top) this.scrollTo(view.left, side.scrollTop)
   }
   scrollTo(left: number, top = this.view.top) {
     const { scroller, view } = this
@@ -279,7 +313,7 @@ export class Page {
     let least = finger ? 18 : 7
     let height = Infinity
     for (const note of editor.notes) {
-      const aside = Math.abs(note.at * view.beat - view.left + 3 - x)
+      const aside = Math.abs(note.at * view.beat - view.left + headOf(view) - x)
       if (aside > least + 0.5) continue
       const above = Math.abs(velocityAt(view, look.lane, y) - note.velocity)
       if (aside < least - 0.5 || above < height) [best, height] = [note, above]
@@ -290,18 +324,19 @@ export class Page {
   cursor(kind: Cursor) {
     if (this.scroller.dataset.cursor !== kind) this.scroller.dataset.cursor = kind
   }
-  over(note?: Note) {
-    if (note === this.hovered) return
+  over(note?: Note, ghost?: Note) {
+    const [hovered, last] = [this.hovered, this.ghost]
     this.hovered = note
-    this.drawLight()
+    this.ghost = ghost
+    const same = ghost?.at === last?.at && ghost?.pitch === last?.pitch && ghost?.length === last?.length
+    if (note !== hovered || !same) this.drawLight()
   }
 
   // What a press would do here is shown before it happens.
   hover(event?: { clientX: number; clientY: number } & Keys) {
     this.pointer = event
-    const { editor, view, ghost } = this
+    const { editor, view } = this
     if (!event || editor.s.locked) {
-      ghost.hidden = true
       this.over()
       this.name()
       this.show()
@@ -311,7 +346,6 @@ export class Page {
     const point = this.point(event)
     if (point.y >= view.height) {
       const note = point.x <= view.width && this.inLane(point) ? this.stem(point) : undefined
-      ghost.hidden = true
       this.over(note)
       this.name(note)
       this.show(note?.velocity)
@@ -323,16 +357,10 @@ export class Page {
     const copying = !!hit && copies(event)
     const drawing = editor.tool === "draw" && !adds(event)
     const strokes = !editor.pitched && drawing && !copying ? this.strokes(point) : []
-    this.over(hit?.note ?? strokes[0])
-    ghost.hidden = !!hit || !!strokes.length || !cell || !drawing
-    if (hit || strokes.length) this.name(hit?.note ?? strokes[0])
-    else if (cell) this.name({ ...cell, length: drawing ? this.newLength(cell.at) : 0 })
-    else this.name()
-    if (!ghost.hidden) {
-      const { pitch, at } = cell!
-      const box = noteBox(view, { at, pitch, length: this.newLength(at), velocity: 1 })
-      this.set(ghost, box.x, box.y, box.width - 1, view.row - 1)
-    }
+    const note = hit?.note ?? strokes[0]
+    const place = cell && { ...cell, length: drawing ? this.newLength(cell.at) : 0, velocity: 1 }
+    this.over(note, !note && drawing ? place : undefined)
+    this.name(note ?? place)
     if (strokes.length) this.cursor("erase")
     else if (hit && !event.shiftKey) this.cursor(copying ? "copy" : hit.zone === "body" ? "grab" : hit.zone)
     else this.cursor(!cell ? "" : drawing ? "draw" : "frame")
@@ -353,18 +381,17 @@ export class Page {
 
   // The key of a row and the stretch of the ruler light up with the pointer.
   name(note?: Pick<Note, "at" | "pitch" | "length">) {
-    const { view, mark, side } = this
-    const key = note && side.querySelector(`[data-pitch="${note.pitch}"]`)
+    const { view, marked } = this
+    const key = note && this.side.querySelector(`[data-pitch="${note.pitch}"]`)
     if (key !== this.named) {
       this.named?.removeAttribute("data-near")
       key?.setAttribute("data-near", noteName(note!.pitch))
       this.named = key ?? undefined
     }
-    mark.hidden = !note
-    if (!note) return
-    const width = (view.stroke ?? soundingLength({ ...note, velocity: 1 }, view.beats)) * view.beat
-    mark.style.transform = `translateX(${(note.at * view.beat).toFixed(1)}px)`
-    mark.style.width = Math.max(2, width).toFixed(1) + "px"
+    const length = note && (view.stroke ?? soundingLength({ ...note, velocity: 1 }, view.beats))
+    if (note?.at === marked?.at && length === marked?.length) return
+    this.marked = note && { at: note.at, length: length! }
+    this.drawRuler()
   }
   show(velocity?: number) {
     const text = velocity === undefined ? "" : String(Math.round(velocity * 127))
@@ -409,7 +436,7 @@ export class Page {
   private place() {
     const { view, editor } = this
     const { beat, on, lap } = this.playing
-    const [from, to] = [lap.from, lap.to].map((at) => at * view.beat - view.left)
+    const [from, to] = [lap.from, lap.to].map((at) => at * view.beat)
     this.runner.move(beat - lap.from, { beats: lap.to - lap.from, bpm: editor.s.song.bpm, from, to }, on)
   }
   // Lights the notes that sound and their keys, only when they change.
