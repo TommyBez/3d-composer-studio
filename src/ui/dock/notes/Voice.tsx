@@ -8,6 +8,7 @@ import { Runner, useFrames } from "../../frames.ts"
 import { trackColor } from "../../instruments.ts"
 import { useApp, useStore } from "../../workspace.ts"
 import { DockTools } from "../DockTools.tsx"
+import { drawRuler } from "./paint.ts"
 import { Ruler, seeking } from "./Ruler.tsx"
 import { TrackPicker } from "./Tools.tsx"
 
@@ -76,6 +77,7 @@ export const Voice = memo(function Voice() {
   }))
   const beats = progression.length * 4
   const canvas = useRef<HTMLCanvasElement>(null)
+  const ruler = useRef<HTMLCanvasElement>(null)
   const page = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
@@ -88,8 +90,10 @@ export const Voice = memo(function Voice() {
     return () => observer.disconnect()
   }, [!take])
   useLayoutEffect(() => {
-    if (take && size.width) draw(canvas.current!, take, { ...size, beats, color: trackColor("vocal"), heard })
-  }, [take, size, beats, heard])
+    if (!take || !size.width) return
+    draw(canvas.current!, take, { ...size, beats, color: trackColor("vocal"), heard })
+    drawRuler(ruler.current!, { beats, beat: size.width / beats, left: 0, width: size.width }, progression)
+  }, [take, size, beats, heard, progression])
   const record = () => void s.recorder.begin("vocal")
   const again = take && take.beats < beats
   const bar = size.width / progression.length
@@ -120,11 +124,8 @@ export const Voice = memo(function Voice() {
         </div>
       </DockTools>
       {take ? (
-        <div
-          className="notes voice-notes"
-          style={{ "--accent": trackColor("vocal"), "--bar": bar + "px" } as CSSProperties}
-        >
-          <Ruler progression={progression} bar={bar} beatAt={beatAt} />
+        <div className="notes voice-notes" style={{ "--accent": trackColor("vocal") } as CSSProperties}>
+          <Ruler beats={beats} bar={bar} width={size.width} beatAt={beatAt} ruler={ruler} />
           <div ref={page} className="notes-view" onPointerDown={seeking(s, { bar, beats, beatAt })}>
             <canvas
               ref={canvas}

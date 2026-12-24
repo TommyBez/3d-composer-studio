@@ -37,7 +37,7 @@ function usualRow({ notes }: Editor, height: number, finger: boolean) {
 }
 
 // The notes of a track as a drawing that one edits: a canvas for what is many,
-// elements for the ruler, the keys and what follows the pointer or the music.
+// elements for the keys and what follows the pointer or the music.
 export const Roll = memo(function Roll({ id }: { id: TrackId }) {
   const { studio: s, hands } = useApp()
   const editor = editorOf(s)
@@ -110,6 +110,7 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
       ground: element("ground"),
       ink: element("ink"),
       light: element("light"),
+      ruler: element("ruler"),
       bars: element("bars"),
       side: element("side"),
       mark: element("mark"),
@@ -255,14 +256,20 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
   const play = usePlaying(s, id)
   const strike = useCallback((pitch: number) => s.engine.press(id, pitch, 0.8), [s, id])
   const beatAt = useCallback(
-    (place: { clientX: number }) => {
+    ({ clientX }: { clientX: number }) => {
       page.measure()
-      return page.point({ clientY: 0, ...place }).beat
+      return page.point({ clientX, clientY: 0 }).beat
     },
     [page],
   )
-  // What is pasted next goes where the music has been moved to.
-  const sought = useCallback((beat: number) => void (editor.cursor.at = beat), [editor])
+  const sought = useCallback(
+    (beat: number) => {
+      page.sought(beat)
+      // What is pasted next goes there.
+      editor.cursor.at = beat
+    },
+    [page, editor],
+  )
   const help = useId()
   const count = editor.notes.length
   const sheet = { width: size.width, height: height + lane }
@@ -275,10 +282,12 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
         style={{ "--accent": trackColor(id), "--row": row + "px", "--bar": bar + "px" } as CSSProperties}
       >
         <Ruler
-          progression={progression}
+          beats={beats}
           bar={bar}
+          width={size.width}
           beatAt={beatAt}
           sought={sought}
+          ruler={refs.ruler}
           bars={refs.bars}
           mark={refs.mark}
         />
@@ -365,9 +374,10 @@ function Live({ editor }: { editor: Editor }) {
 
 function Playhead({ page }: { page: Page }) {
   const { studio: s } = useApp()
-  const { at, playing } = useStore(s, (s) => ({
+  const { at, playing, since } = useStore(s, (s) => ({
     at: s.playing ? 0 : s.engine.position,
     playing: s.playing,
+    since: s.playing ? s.engine.beatTime(0) : 0,
   }))
   // One runner for as long as its line: another would leave the first one running.
   const line = useCallback(
@@ -377,7 +387,21 @@ function Playhead({ page }: { page: Page }) {
     },
     [page],
   )
-  useFrames(() => page.play(playing ? s.engine.audiblePosition : at, playing), playing)
+  useFrames(() => page.play(playing ? s.engine.audiblePosition : at, playing, since), playing)
+  // Going back to the start says nothing when the music is there already.
+  useEffect(() => {
+    const back = (e: Event) => {
+      const key = e instanceof KeyboardEvent
+      if (key ? e.key !== "Home" : !(e.target as Element).closest("[aria-keyshortcuts=Home]")) return
+      setTimeout(() => (!key || e.defaultPrevented) && page.follow(true))
+    }
+    window.addEventListener("keydown", back)
+    window.addEventListener("click", back)
+    return () => {
+      window.removeEventListener("keydown", back)
+      window.removeEventListener("click", back)
+    }
+  }, [page])
   return (
     <div className="notes-heads" aria-hidden="true">
       <div ref={line} />

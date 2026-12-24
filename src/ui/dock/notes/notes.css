@@ -143,39 +143,10 @@
   border-bottom: 1px solid var(--line);
   touch-action: none;
 }
-.notes-ruler > div {
-  position: relative;
-  display: flex;
-  height: 100%;
-}
-.notes-ruler span {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 7px;
-  width: var(--bar);
-  padding: 0 7px;
-  overflow: hidden;
-  border-left: 1px solid var(--edge);
-  color: var(--text-3);
-  font-size: 11px;
-  line-height: 1;
+.notes-ruler > * {
+  position: absolute;
+  inset: 0;
   pointer-events: none;
-}
-.notes-ruler span:first-of-type {
-  border-left-color: transparent;
-}
-.notes-ruler b {
-  font-size: 10.5px;
-}
-.notes-ruler em {
-  color: var(--text-2);
-  font-style: normal;
-  font-weight: 640;
-}
-.notes-ruler .same em {
-  color: var(--text-3);
-  font-weight: 560;
 }
 .notes-ruler .mark {
   position: absolute;

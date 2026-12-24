@@ -545,6 +545,37 @@ test("Dopo una pausa nell'editor non si muove più niente, e Home riporta la lin
   await expect.poll(line).toBe(0)
 })
 
+test("Home, un clic sul righello dell'arrangiamento e l'avvio portano l'editor dov'è la musica", async ({
+  page,
+}) => {
+  const { roll } = await openNotes(page, songWith("lead", [note(0, 60)]), "lead")
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom the notes in" }).click()
+  const left = () => roll.evaluate((node) => Math.round(node.scrollLeft))
+  const scroll = (left: number) => roll.evaluate((node, left) => node.scrollTo(left, node.scrollTop), left)
+  expect(await left()).toBeGreaterThan(500)
+  // La musica è già alla prima battuta.
+  await page.keyboard.press("Home")
+  await expect.poll(left).toBe(0)
+  const ruler = (await page.getByRole("slider", { name: "Position" }).boundingBox())!
+  await page.mouse.click(ruler.x + ruler.width * 0.6, ruler.y + ruler.height / 2)
+  await expect.poll(left).toBeGreaterThan(1000)
+  const there = await left()
+  await scroll(0)
+  await page.getByRole("button", { name: "Play", exact: true }).click()
+  await expect.poll(left).toBeGreaterThanOrEqual(there)
+  // Nel suo righello la musica segue il puntatore, e la pagina resta dov'è.
+  await page.getByRole("button", { name: /^Pause/ }).click()
+  await scroll(0)
+  const { x, y } = (await page.locator(".notes-ruler").boundingBox())!
+  await page.mouse.move(x + 5, y + 10)
+  await page.mouse.down()
+  await page.mouse.move(x + 500, y + 10, { steps: 5 })
+  await page.mouse.up()
+  const line = page.locator(".notes-heads > div").first()
+  await expect.poll(async () => (await line.boundingBox())!.x - x).toBeGreaterThan(400)
+  expect(await left()).toBe(0)
+})
+
 test("Nella corsia si disegna un crescendo e un accordo si muove insieme", async ({ page }) => {
   const start = [note(0, 60, 1, 0.5), note(1, 62, 1, 0.5), note(2, 64, 1, 0.5), note(3, 60, 1, 0.4)]
   start.push(note(3, 64, 1, 0.8))

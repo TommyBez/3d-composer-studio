@@ -151,6 +151,70 @@ export function drawGround(canvas: HTMLCanvasElement, view: View, look: Look) {
   }
 }
 
+export const rulerHeight = 21
+const figures = "500 10.5px 'IBM Plex Mono', ui-monospace, monospace"
+const [plain, quiet] = ["#b4b3bc", "#9897a2"]
+
+// The bars with their chords, and as one comes closer the beats and the
+// sixteenths of each. The bar at the edge of the page keeps its name there until
+// the next one pushes it away.
+export function drawRuler(
+  canvas: HTMLCanvasElement,
+  { beats, beat, left, width }: Pick<View, "beats" | "beat" | "left" | "width">,
+  progression: string[],
+) {
+  const context = surface(canvas, width, rulerHeight)
+  const bar = beat * 4
+  const bars = beats / 4
+  // Of so many bars only some are numbered.
+  const every = [1, 2, 4, 8, 16].find((n) => n * bar >= 34) ?? 32
+  const per = [16, 4, 1].find((n) => bar / n >= 9) ?? 1 / every
+  for (let i = Math.max(1, Math.ceil((left / bar) * per)); i < bars * per; i++) {
+    const at = i / per
+    const x = Math.round(at * bar - left)
+    if (x > width) break
+    const [height, alpha] = !(at % every) ? [rulerHeight, 0.22] : (at * 4) % 1 ? [4, 0.14] : [8, 0.2]
+    context.fillStyle = white(alpha)
+    context.fillRect(x, rulerHeight - height, 1, height)
+  }
+
+  context.textBaseline = "middle"
+  const middle = rulerHeight / 2 + 0.5
+  const write = (text: string, x: number, font: string, colour: string) => {
+    context.font = font
+    context.fillStyle = colour
+    context.fillText(text, x, middle)
+  }
+  const sizeOf = (text: string, font: string) => {
+    context.font = font
+    return context.measureText(text).width
+  }
+  // The longest name of a beat and of a sixteenth, with room around it.
+  const [short, long] = [".4", ".4.4"].map((end) => sizeOf(bars + end, figures) + 32)
+  const step = [0.25, 0.5].find((part) => part * beat >= long) ?? (beat >= short ? 1 : 4)
+  for (let i = Math.floor(left / bar / every) * every; i < bars && i * bar < left + width; i += every) {
+    const start = i * bar - left
+    const number = String(i + 1)
+    const chord = progression[i]
+    const same = i > 0 && progression[i - 1] === chord
+    const name = `${same ? 560 : 640} 11px 'Manrope Variable', system-ui, sans-serif`
+    const wide = sizeOf(number, figures) + 7
+    const whole = wide + sizeOf(chord, name)
+    const named = bar >= 58 && whole + 13 <= bar
+    const size = named ? whole : wide - 7
+    const x = Math.min(Math.max(start, 0) + 7, start + every * bar - 6 - size)
+    write(number, x, figures, plain)
+    if (named) write(chord, x + wide, name, same ? quiet : plain)
+    for (let at = step; at < 4; at += step) {
+      const place = start + at * beat + 7
+      if (place < x + size + 10) continue
+      const part = (at % 1) * 4
+      const label = number + "." + (Math.floor(at) + 1) + (part ? "." + (part + 1) : "")
+      write(label, place, figures, quiet)
+    }
+  }
+}
+
 const inView = (view: View, notes: Note[]) => {
   const from = view.left / view.beat
   const to = (view.left + view.width) / view.beat

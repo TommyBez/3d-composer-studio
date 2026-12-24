@@ -14,7 +14,7 @@ import {
 } from "./editing.ts"
 import type { Editor } from "./editor.ts"
 import { adds } from "./gestures.ts"
-import { drawGround, drawLight, drawNotes, velocityAt, type Look } from "./paint.ts"
+import { drawGround, drawLight, drawNotes, drawRuler, velocityAt, type Look } from "./paint.ts"
 
 // A place on the page: from the corner of the view, and in the music.
 export type Point = { x: number; y: number; beat: number; row: number }
@@ -39,6 +39,7 @@ export class Page {
   ground!: HTMLCanvasElement
   ink!: HTMLCanvasElement
   light!: HTMLCanvasElement
+  ruler!: HTMLCanvasElement
   bars!: HTMLElement
   side!: HTMLElement
   mark!: HTMLElement
@@ -54,7 +55,7 @@ export class Page {
   private named?: Element
   private sounding: Note[] = []
   private lit = new Set<Element>()
-  private playing = { beat: 0, on: false, seen: true, left: -1 }
+  private playing = { beat: 0, on: false, since: 0, follow: false, left: 0 }
   // 1 when the notes have changed, 2 when everything has.
   private stale = 0
   private drawn: { notes?: Note[]; selected?: ReadonlySet<Note> } = {}
@@ -84,6 +85,7 @@ export class Page {
     if (!view.width || !this.scroller?.isConnected) return
     if (all) {
       drawGround(this.ground, view, look)
+      drawRuler(this.ruler, view, look.progression)
       this.bars.style.transform = `translateX(${-view.left}px)`
       this.side.style.transform = `translateY(${-view.top}px)`
     }
@@ -369,23 +371,38 @@ export class Page {
   /* The music */
 
   // Called on every frame while the song plays, and whenever the head moves.
-  play(beat: number, on: boolean) {
-    const { playing, view, editor, scroller } = this
-    if (on && !playing.on) playing.seen = true
-    playing.beat = mod(beat, view.beats)
-    playing.on = on
+  // `since` changes when the music leaps, or changes its pace, but not with laps.
+  play(beat: number, on: boolean, since: number) {
+    const { playing, view, editor } = this
+    const at = mod(beat, view.beats)
+    const leapt = on
+      ? !playing.on || (since !== playing.since && Math.abs(at - playing.beat) > 0.5)
+      : !playing.on && at !== playing.beat
+    Object.assign(playing, { beat: at, on, since })
     this.place()
-    const x = playing.beat * view.beat - view.left
-    const seen = x >= 0 && x <= view.width - 20
-    // The page turns when the music leaves it, not when the user looks elsewhere.
-    if (on && playing.seen && !seen && playing.left === view.left && !this.gesture) {
-      if (scroller.scrollWidth > view.width + 1) this.scrollTo(playing.beat * view.beat - 24)
-      playing.seen = true
-    } else playing.seen = seen
-    playing.left = view.left
+    this.follow(leapt)
     const { heard, rests } = this.look
     const silent = !heard || rests.some(([from, to]) => playing.beat >= from && playing.beat < to)
     this.shine(on && !silent ? editor.notes : [])
+  }
+  // The page goes where the music starts or is taken, and turns when the music
+  // leaves it. Whoever scrolls away stays there until the music comes by again.
+  follow(leapt: boolean) {
+    const { playing, view } = this
+    if (!view.width) return
+    const x = playing.beat * view.beat
+    const seen = x >= view.left && x <= view.left + view.width - (playing.on ? 24 : 0)
+    if (seen || leapt) playing.follow = true
+    else if (this.gesture || playing.left !== view.left) playing.follow = false
+    if (!seen && playing.follow && (leapt || playing.on)) {
+      const left = clamp(x - 24, 0, Math.max(0, view.beats * view.beat - view.width))
+      if (Math.abs(left - view.left) > 1) this.scrollTo(left)
+    }
+    playing.left = view.left
+  }
+  // The pointer has taken the music to a place that it sees already.
+  sought(beat: number) {
+    this.playing.beat = beat
   }
   private place() {
     const { playing, view, editor } = this

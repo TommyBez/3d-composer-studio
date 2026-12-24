@@ -1,8 +1,9 @@
-import { memo, type PointerEvent } from "react"
+import { memo, type PointerEvent, type Ref } from "react"
 import { clamp } from "../../../music/theory.ts"
 import type { Studio } from "../../../studio.ts"
 import { drag } from "../../pointer.ts"
 import { useApp } from "../../workspace.ts"
+import { rulerHeight } from "./paint.ts"
 
 type Place = { clientX: number }
 // Called at every press, so that it can look where the page is.
@@ -41,40 +42,41 @@ export function seeking(
   }
 }
 
-// Bars and chords. The ruler of the arrangement is the one for the keyboard and
-// for assistive technology.
+// A drawing of the bars. The ruler of the arrangement is the one for the keyboard
+// and for assistive technology.
 export const Ruler = memo(function Ruler({
-  progression,
+  beats,
   bar,
+  width,
   beatAt,
   sought,
+  ruler,
   bars,
   mark,
 }: {
-  progression: string[]
+  beats: number
   bar: number
+  width: number
   beatAt: BeatAt
   sought?: (beat: number) => void
-  bars?: (node: HTMLElement | null) => void
-  mark?: (node: HTMLElement | null) => void
+  ruler: Ref<HTMLCanvasElement>
+  // What moves with the page, and the stretch under the pointer in it.
+  bars?: Ref<HTMLDivElement>
+  mark?: Ref<HTMLElement>
 }) {
   const { studio: s } = useApp()
-  const every = [1, 2, 4, 8].find((n) => n * bar >= 30) ?? 8
   return (
     <div
       className="notes-ruler"
       aria-hidden="true"
-      onPointerDown={seeking(s, { bar, beats: progression.length * 4, beatAt, sought })}
+      onPointerDown={seeking(s, { bar, beats, beatAt, sought })}
     >
-      <div ref={bars}>
-        {mark && <i ref={mark} className="mark" hidden />}
-        {progression.map((chord, i) => (
-          <span key={i} className={i && progression[i - 1] === chord ? "same" : ""}>
-            <b className="digits">{i % every ? "" : i + 1}</b>
-            {bar >= 58 && <em className="cut">{chord}</em>}
-          </span>
-        ))}
-      </div>
+      <canvas ref={ruler} style={{ width, height: rulerHeight }} />
+      {mark && (
+        <div ref={bars}>
+          <i ref={mark} className="mark" hidden />
+        </div>
+      )}
     </div>
   )
 })
