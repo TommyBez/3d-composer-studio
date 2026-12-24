@@ -18,7 +18,7 @@ import { shownTrack, useApp, useLayout, useStore } from "../workspace.ts"
 import type { RowProps } from "./Arranger.tsx"
 import { drawNotes, drawVoice } from "./clip.ts"
 
-const height = 44
+const coarse = matchMedia("(pointer: coarse)")
 
 export const TrackRow = memo(function TrackRow({ id, ...span }: RowProps) {
   const { studio: s, ui } = useApp()
@@ -275,6 +275,8 @@ function Clip({ id, heard, bar, bars, width, left }: RowProps & { heard: boolean
     rests: song.tracks[id].rests,
   }))
   const canvas = useRef<HTMLCanvasElement>(null)
+  // The rows of a phone are taller, for the finger.
+  const height = useLayout() === "narrow" && coarse.matches ? 60 : 44
   useLayoutEffect(() => {
     if (!width) return
     const look = {
@@ -284,6 +286,6 @@ function Clip({ id, heard, bar, bars, width, left }: RowProps & { heard: boolean
     }
     if (take) drawVoice(canvas.current!, take, look)
     else drawNotes(canvas.current!, s.song, id, notes, look)
-  }, [s, id, notes, take, sound, rests, heard, bar, bars, width, left])
+  }, [s, id, notes, take, sound, rests, heard, bar, bars, width, left, height])
   return <canvas ref={canvas} style={{ width, height }} aria-hidden="true" />
 }

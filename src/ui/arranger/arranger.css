@@ -527,15 +527,56 @@
   .lane {
     padding: 10px 1px 10px 0;
   }
+  .track-lamps {
+    gap: 6px;
+  }
+  /* They answer to 36 px both ways, a little more than one sees. */
   .track-head .lamp {
+    position: relative;
     width: 36px;
-    height: 25px;
+    height: 28px;
+  }
+  .track-head .lamp::after {
+    position: absolute;
+    inset: -4px 0;
+    content: "";
+  }
+  /* On a phone they stand side by side under the name, which keeps the width. */
+  .narrow .track {
+    height: 76px;
+  }
+  .narrow .track-head {
+    grid-template: 31px 1fr / minmax(0, 1fr) 4px;
+  }
+  .narrow :is(.track-name, .track-field) {
+    grid-row: 1;
+  }
+  .narrow .track-lamps {
+    flex-direction: row;
+    grid-row: 2;
+    gap: 8px;
   }
   .narrow .track-head .lamp {
-    width: 34px;
-    height: 25px;
+    flex: 1;
+    height: 28px;
+  }
+  .narrow .lane {
+    padding: 8px 1px 8px 0;
+  }
+  .chord-editor {
+    width: 320px;
+  }
+  .chord-ideas {
+    gap: 6px;
+  }
+  .chord-ideas button {
+    height: 40px;
   }
   .link::after {
     inset: -13px -12px;
+  }
+  /* The first track begins right below it. */
+  .chords-head .link::after {
+    bottom: -8px;
   }
 }

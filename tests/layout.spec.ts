@@ -195,4 +195,25 @@ test.describe("sul telefono", () => {
     await expect(reverb).not.toHaveValue(amount)
     expect(errors).toEqual([])
   })
+
+  test("Mute risponde anche al dito che non lo prende in pieno, qui e sul tablet", async ({ page }) => {
+    await openStudio(page, { project: { song: demo } })
+    const [mute, solo] = ["Mute Bass", "Solo Bass"].map((name) => page.getByRole("button", { name }))
+    for (const width of [390, 1024]) {
+      await page.setViewportSize({ width, height: 844 })
+      const box = (await mute.boundingBox())!
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+      for (const [i, [dx, dy]] of [
+        [-17, 0],
+        [17, 0],
+        [0, -17],
+        [0, 17],
+      ].entries()) {
+        await page.touchscreen.tap(x + dx, y + dy)
+        await expect(mute).toHaveAttribute("aria-pressed", String(i % 2 === 0))
+      }
+      expect((await solo.boundingBox())!.x - box.x - box.width).toBeGreaterThanOrEqual(6)
+    }
+    await expect(solo).toHaveAttribute("aria-pressed", "false")
+  })
 })
