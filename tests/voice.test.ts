@@ -302,6 +302,7 @@ test("la voce parte mentre si parla verso il solo modello del server e i suoni d
     }
   }
   const saved = globalThis.WebSocket
+  const savedFetch = globalThis.fetch
   Object.assign(globalThis, { WebSocket: FakeSocket })
   try {
     const pcm = Buffer.from(new Int16Array(50000).map((_, i) => i % 3000).buffer)
@@ -332,17 +333,48 @@ test("la voce parte mentre si parla verso il solo modello del server e i suoni d
     socket.say({ type: "finish", text: " [Music] Mute the drums. ♪" })
     assert.equal(await words, "Mute the drums.")
 
+    // Without a WebSocket the whole phrase goes over HTTPS, only once it is over.
+    const posts: { url: string; init: RequestInit }[] = []
+    let status = 200
+    globalThis.fetch = async (url, init) => {
+      posts.push({ url: String(url), init: init! })
+      return Response.json({ text: "Mute the drums. [Music]" }, { status })
+    }
     const refused = listen("chiave")
+    refused.push(pcm.subarray(0, 70000))
     sockets[1].close()
-    await assert.rejects(refused.finish(), /Check the AI key/)
+    refused.push(pcm.subarray(70000))
+    assert.equal(posts.length, 0)
+    assert.equal(await refused.finish(), "Mute the drums.")
+    assert.equal(posts.length, 1)
+    assert.equal(posts[0].url, "https://ai-gateway.vercel.sh/v4/ai/transcription-model")
+    const headers = new Headers(posts[0].init.headers)
+    assert.equal(headers.get("authorization"), "Bearer chiave")
+    assert.equal(headers.get("ai-model-id"), "google/gemini-transcribe-1")
+    assert.equal(refused.model, "google/gemini-transcribe-1")
+    const sent = JSON.parse(String(posts[0].init.body))
+    assert.equal(sent.mediaType, "audio/wav")
+    assert.deepEqual(Buffer.from(sent.audio, "base64").subarray(44), pcm)
+    status = 401
+    const denied = listen("chiave")
+    const answer = denied.finish()
+    sockets[2].close()
+    await assert.rejects(answer, /AI key is invalid/)
+    // A phrase hung up before connecting is not sent.
+    const dropped = listen("chiave")
+    const nothing = dropped.finish()
+    dropped.close()
+    await assert.rejects(nothing, /interrupted/)
+    assert.equal(posts.length, 2)
     const cut = listen("chiave")
-    sockets[2].open()
-    sockets[2].say({ type: "error", error: { message: "dettaglio" } })
+    sockets[4].open()
+    sockets[4].say({ type: "error", error: { message: "dettaglio" } })
     await assert.rejects(cut.finish(), /did not process/)
     assert.throws(() => listen(""), /AI_GATEWAY_API_KEY/)
-    assert.equal(sockets.length, 3)
+    assert.equal(sockets.length, 5)
   } finally {
     globalThis.WebSocket = saved
+    globalThis.fetch = savedFetch
   }
 })
 
