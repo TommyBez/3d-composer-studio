@@ -2,18 +2,26 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { examples, instructions, parseCommands } from "../server/prompt.ts"
 import { cloudCompose } from "../server/cloud.ts"
+import { compOf, driveOf, masterOf } from "../src/audio/house.ts"
+import { isResting, restBars } from "../src/music/bars.ts"
 import { entry, kitHits, synthSounds } from "../src/music/catalog.ts"
 import { applyEdits, applyStyle, describe, limits, playBand, scoreError } from "../src/music/edits.ts"
+import { exampleSong } from "../src/music/examples.ts"
 import { drumLanes, lanesOf } from "../src/music/notation.ts"
 import { maxFile, parseProject, projectText } from "../src/music/project.ts"
 import { arrangeTrack, score } from "../src/music/score.ts"
 import {
+  echoes,
   isNewProject,
   loopBeats,
+  masterParams,
   maxTracks,
+  roles,
   session,
   roleOf,
   setTrack,
+  spaces,
+  stripParams,
   styleInfo,
   styles,
   trackIds,
@@ -291,6 +299,7 @@ test("nessun nome del prototipo è una traccia, una corsia o un suono", () => {
 test("l'interprete non cade su nessuna stringa malformata", () => {
   const words = [
     ..."notes add rhythm figure clear chords style swing feel duck band remove sound on key vary".split(" "),
+    ..."rest rest low comp space echo master none hall glue 1-4 3 6 45".split(" "),
     ..."lead lead2 drums drums2 percussion piano vocal kick hat 1 2 3 off C Dm7 violin congas Free".split(
       " ",
     ),
@@ -311,6 +320,9 @@ test("l'interprete non cade su nessuna stringa malformata", () => {
     const result = applyEdits(song, edits)
     assert.equal(result.accepted.length + result.rejected.length, edits.length)
     song = result.song
+    for (const id of trackIds(song))
+      for (const [i, bar] of song.tracks[id].rests?.entries() ?? [])
+        assert.ok(bar < song.progression.length && !(bar <= song.tracks[id].rests![i - 1]))
     if (i % 50 === 0) {
       assert.deepEqual(Object.keys(parseProject(projectText({ song })).song.tracks), Object.keys(song.tracks))
       describe(song, result.last)
@@ -342,6 +354,213 @@ test("una parte illeggibile non blocca le altre e non fa partire quella automati
     scoreError(applyEdits(session(), ["sound bass sub", "chords C Zz"]))!,
     /Unrecognized chord · Zz/,
   )
+})
+
+test("rest fa tacere una traccia in alcune battute e conserva quello che vi è scritto", () => {
+  const groove = play([bars(16), "sound drums tr909", "rhythm kick 0 4 8 12", "notes lead 0:C4:4 | 0:D4:4"])
+  const heard = (song: Song, id: TrackId) => [
+    ...new Set(arrangeTrack(song, id).map((n) => Math.floor(n.at / 4) + 1)),
+  ]
+  const result = applyEdits(groove, ["rest drums 1-4 16", "rest lead 9"])
+  assert.deepEqual(result.labels, ["Drums · Rests in bars 1-4, 16", "Melody · Rests in bar 9"])
+  assert.equal(result.last, "lead")
+  const { song } = result
+  assert.deepEqual(heard(song, "drums"), [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+  assert.equal(song.tracks.drums.notes, groove.tracks.drums.notes)
+  assert.equal(song.tracks.harmony, groove.tracks.harmony)
+  assert.match(describe(song), /^drums .*\nrest drums 1-4 16\nrhythm drums kick 0 4 8 12$/m)
+  assert.match(describe(song), /^lead .*\nrest lead 9\nnotes lead 0:60:4 \| 0:62:4$/m)
+  reopens(song)
+  // Each rest replaces the last one, in whatever way the bars are written.
+  for (const [words, rests] of [
+    ["2", [1]],
+    ["1,3-4", [0, 2, 3]],
+    ["3, 1 2", [0, 1, 2]],
+    ["1 | 2 |", [0, 1]],
+    ["5–6 6", [4, 5]],
+    ["1-16", Array.from({ length: 16 }, (_, i) => i)],
+    ["none", undefined],
+    ["off", undefined],
+  ] as const)
+    assert.deepEqual(play(["rest drums " + words], song).tracks.drums.rests, rests)
+  assert.deepEqual(applyEdits(song, ["rest drums none"]).labels, ["Drums · No rests"])
+  assert.doesNotMatch(describe(play(["rest drums none", "rest lead none"], song)), /^rest/m)
+  // The part may change under them. Only a track that is removed forgets them.
+  for (const edit of ["rhythm kick 0", "clear drums", "vary drums", "sound drums tr808", "off drums"])
+    assert.deepEqual(play([edit], song).tracks.drums.rests, song.tracks.drums.rests, edit)
+  for (const id of ["drums", "vocal"] as const)
+    assert.equal(play([`rest ${id} 1`, `remove ${id}`], song).tracks[id].rests, undefined)
+  // A track that is off stays so, and says that it would rest.
+  const off = play(["rest bass 1-2"], song)
+  assert.equal(off.tracks.bass.enabled, false)
+  assert.match(describe(off), /^bass .* OFF .*\nrest bass 1-2$/m)
+  const wrong = [
+    "rest",
+    "rest drums",
+    "rest drums 0",
+    "rest drums 17",
+    "rest drums 8-17",
+    "rest drums 4-1",
+    "rest drums 1-",
+    "rest drums -1",
+    "rest drums 1.5",
+    "rest drums none 3",
+    "rest drums all",
+    "rest kick 1",
+    "rest lead2 1",
+    "rest 1-4 drums",
+    "clear lead -1",
+    "clear lead 2-3 4",
+    "clear lead 16-17",
+  ]
+  const refused = applyEdits(song, wrong)
+  assert.deepEqual(refused.rejected, wrong)
+  assert.equal(refused.song, song)
+  assert.match(applyEdits(song, ["rest drums 8-17"]).problem!, /Bar 17 does not exist, the last one is 16/)
+  // Both ways to name a row of bars clear the same ones.
+  assert.deepEqual(play(["clear lead 2-5"], song), play(["clear lead 2 5"], song))
+})
+
+test("modificare una parte automatica in pausa non perde le note delle battute in silenzio", () => {
+  const disco = session(true)
+  const resting = play(["rest drums 1-2", "rest lead 1"], disco)
+  for (const edit of ["rhythm crash 4| 0", "add drums 4| 12:tom:1", "clear drums 4", "rhythm hat off"]) {
+    const changed = play([edit], resting)
+    assert.ok(arrangeTrack(changed, "drums").every((n) => n.at >= 8))
+    sameNotes(play(["rest drums none"], changed).tracks.drums.notes, play([edit], disco).tracks.drums.notes)
+  }
+  // Its lanes are those of the whole part, even when it never plays.
+  const never = play(["rest drums 1-4"], disco)
+  assert.equal(describe(never).replace("\nrest drums 1-4", ""), describe(disco))
+})
+
+test("nel Notturno la batteria entra alla terza battuta, sugli altri che già suonano", () => {
+  const song = exampleSong("Nocturne")
+  const starts = (["piano", "bass", "lead", "drums"] as const).map((id) => arrangeTrack(song, id)[0].at)
+  assert.deepEqual(starts, [0, 0, 0, 8])
+  // The crash that marked the first bar goes with it.
+  assert.deepEqual(
+    arrangeTrack(song, "drums")
+      .filter((n) => n.pitch === 49)
+      .map((n) => n.at),
+    [8],
+  )
+  reopens(song)
+})
+
+test("nuovi accordi tengono le pause delle battute che restano, e solo quelle", () => {
+  const song = play([bars(8), "rest drums 1-2 7-8", "rest bass 8"])
+  const shorter = play([bars(4)], song)
+  assert.deepEqual([shorter.tracks.drums.rests, shorter.tracks.bass.rests], [[0, 1], undefined])
+  assert.deepEqual(play([bars(16)], shorter).tracks.drums.rests, [0, 1])
+  assert.deepEqual(play([bars(16)], song).tracks.drums.rests, [0, 1, 6, 7])
+  // The length comes first, as the instructions say.
+  assert.deepEqual(applyEdits(shorter, ["rest lead 5", bars(8)]).rejected, ["rest lead 5"])
+  assert.deepEqual(applyEdits(shorter, [bars(8), "rest lead 5"]).rejected, [])
+  // Repeating the same chords is not a change of anything else.
+  assert.equal(play([bars(8)], song).tracks, song.tracks)
+})
+
+test("ogni regolazione del suono si scrive, si rilegge nelle stesse parole e si salva", () => {
+  // Nothing is said about what nobody has touched.
+  assert.doesNotMatch(describe(session(true)), /low=|mid=|high=|comp=|drive=|space|echo|Whole/)
+  for (const id of roles)
+    for (const [i, param] of stripParams.entries()) {
+      const on = setTrack(session(), id, { enabled: true })
+      const song = play([`${param} ${id} ${20 + i * 15}`], on)
+      assert.equal(song.tracks[id][param], (20 + i * 15) / 100)
+      assert.match(describe(song), new RegExp(`^${id} .*\\b${param}=${20 + i * 15}\\b`, "m"))
+      reopens(song)
+    }
+  const labels = (...edits: string[]) => applyEdits(session(), edits).labels
+  assert.deepEqual(labels("low bass 65", "mid bass 35", "high bass 50", "comp bass 70", "drive bass 0"), [
+    "Low · Bass +3.6 dB",
+    "Mid · Bass −3.6 dB",
+    "High · Bass 0.0 dB",
+    "Compression · Bass 70%",
+    "Drive · Bass 0%",
+  ])
+  assert.deepEqual(labels("comp drums 250", "low lead -9"), [
+    "Compression · Drums 100%",
+    "Low · Melody −12.0 dB",
+  ])
+  for (const space of spaces) {
+    for (const name of [space, space.toLowerCase()]) assert.equal(play(["space " + name]).space, space)
+    assert.match(
+      describe(play(["space " + space])),
+      new RegExp(`^Whole song: space ${space.toLowerCase()}\\.$`, "m"),
+    )
+  }
+  for (const beats of echoes) {
+    const song = play([`echo ${beats * 4} 60`])
+    assert.deepEqual([song.echo, song.repeats], [beats, 0.6])
+    assert.match(describe(song), new RegExp(`^Whole song: echo ${beats * 4} 60\\.$`, "m"))
+    // Without the repeats they stay as they were.
+    assert.equal(play(["echo 1"], song).repeats, 0.6)
+    assert.equal(play([`echo ${beats * 4}`]).repeats, undefined)
+  }
+  assert.deepEqual(labels("echo 3", "echo 6 45", "space plate"), [
+    "Echo 1/8 dotted",
+    "Echo 1/4 dotted · Repeats 45%",
+    "Space · Plate",
+  ])
+  let song = session()
+  for (const [i, param] of masterParams.entries()) song = play([`master ${param} ${10 + i}`], song)
+  assert.deepEqual(
+    masterParams.map((param) => song.master![param]),
+    masterParams.map((_, i) => (10 + i) / 100),
+  )
+  assert.equal(song.volume, session().volume)
+  assert.match(describe(song), /^Whole song: master low 10, master mid 11, .*master loudness 16\.$/m)
+  assert.deepEqual(labels("master 70", "master volume 60", "master high 60", "master loudness 55"), [
+    "Volume 70%",
+    "Volume 60%",
+    "Master · Air +1.2 dB",
+    "Master · Loudness 55%",
+  ])
+  reopens(play(["space plate", "echo 2 100"], song))
+  const wrong = [
+    "low bass|low 40|low kick 40|comp bass x|comp|high bass 1 2|attack vocal 40|eq bass 40",
+    "space|space moon|space hall 40|space constructor",
+    "echo|echo 50|echo 0|echo 5|echo hall|echo 3 x|echo 3 40 50",
+    "master|master low|master low x|master air 40|master 50 50 50|master toString 40|master low 1 2",
+  ].flatMap((edits) => edits.split("|"))
+  const refused = applyEdits(song, wrong)
+  assert.deepEqual(refused.rejected, wrong)
+  assert.equal(refused.song, song)
+})
+
+test("un brano qualunque si ricostruisce dalla sua descrizione", () => {
+  const amounts = ["volume", "tone", "reverb", "delay", "pan", ...stripParams, "attack", "motion"]
+  for (let round = 0; round < 80; round++) {
+    const count = pick([1, 4, 8, 32])
+    const ids = ["harmony", "bass", "lead", "lead2", "drums", "arp3"].filter(() => random() < 0.7)
+    const some = <T>(list: readonly T[]) => list.filter(() => random() < 0.3)
+    const level = () => Math.floor(random() * 101)
+    const bar = () => 1 + Math.floor(random() * count)
+    const song = play([
+      bars(count),
+      "remove harmony",
+      ...ids.flatMap((id) => [
+        `on ${id}`,
+        ...some(amounts).map((param) => `${param} ${id} ${level()}`),
+        ...some([`rest ${id} ${bar()} ${bar()} ${bar()}`]),
+        ...some([`clear ${id}`]),
+      ]),
+      ...some(spaces.map((space) => "space " + space)),
+      ...some(echoes.map((beats) => `echo ${beats * 4} ${level()}`)),
+      ...some(masterParams.map((param) => `master ${param} ${level()}`)),
+    ])
+    const lines = describe(song).split("\n")
+    const whole = lines.find((line) => line.startsWith("Whole song: "))
+    const edits = [bars(count), "remove harmony", ...(whole?.slice(12, -1).split(", ") ?? [])]
+    for (const line of lines.slice(lines.findIndex((line) => line.startsWith("Active tracks")) + 1)) {
+      const [, id, settings] = /^(\S+) \S+ \(.+?\) (.+)$/.exec(line) ?? []
+      if (/^(rest|clear) /.test(line)) edits.push(line)
+      else if (id) edits.push(`on ${id}`, ...settings.split(" ").map((one) => one.replace("=", ` ${id} `)))
+    }
+    assert.equal(describe(play(edits)), describe(song))
+  }
 })
 
 test("lo stile è solo un punto di partenza: non tocca tempo, strumenti e parti scritte", () => {
@@ -527,6 +746,22 @@ test("la band di un altro preset prende il posto della precedente, per ogni copp
   assert.deepEqual(lineup(swapped.song), bandOf("Bebop"))
 })
 
+test("la band che prende il posto di un'altra riposa nelle stesse battute", () => {
+  let song = play([bars(8)], playBand(withStyle("House")))
+  for (const id of enabled(song)) song = restBars(song, id, [0, 1])
+  song = restBars(song, "drums", [7])
+  const next = playBand(withStyle("Bossa nova", song))
+  assert.deepEqual(lineup(next), bandOf("Bossa nova"))
+  for (const id of enabled(next)) {
+    // Who comes in a place that nobody had has no form to follow.
+    const before = Object.hasOwn(song.tracks, id) && song.tracks[id].enabled
+    assert.equal(isResting(next, id, 0), before, id)
+    assert.equal(isResting(next, id, 7), id === "drums", id)
+  }
+  // Whoever was taken away takes the rests along.
+  assert.equal(play(["remove drums", "band"], song).tracks.drums.rests, undefined)
+})
+
 test("il secondo basso della band raddoppia il primo", () => {
   const starts = [session(), play(["sound bass tuba"]), play(["sound bass sub", "vary bass"])]
   for (const style of styles.filter((s) => styleInfo[s].band.filter(([role]) => role === "bass").length > 1))
@@ -542,11 +777,12 @@ test("il secondo basso della band raddoppia il primo", () => {
 
 test("gli esempi delle istruzioni sono esatti e le istruzioni nominano ogni suono", () => {
   let song = session()
-  const [waltz, rain, touch] = examples.map(({ edits }) => edits)
+  const [waltz, rain, touch, twice] = examples.map(({ edits }) => edits)
   const lonely = play(rain)
   song = play(touch, play(waltz))
+  const long = play(twice, play(waltz))
   assert.deepEqual([song.progression.length, lonely.progression.length], [8, 16])
-  for (const each of [song, lonely]) {
+  for (const each of [song, lonely, long]) {
     assert.equal(each.style, "Free")
     reopens(each)
     for (const id of trackIds(each)) {
@@ -561,6 +797,36 @@ test("gli esempi delle istruzioni sono esatti e le istruzioni nominano ogni suon
         )
     }
   }
+  // Tracks that enter one at a time, the clarinet silent in bar 3, a break.
+  const silence = (song: Song, id: TrackId) => {
+    const heard = new Set(arrangeTrack(song, id).map((n) => Math.floor(n.at / 4)))
+    return song.progression.flatMap((_, bar) => (heard.has(bar) ? [] : [bar + 1]))
+  }
+  const silences = (song: Song, ...ids: TrackId[]) => ids.map((id) => silence(song, id))
+  assert.deepEqual(silences(song, "lead", "bass", "drums", "percussion"), [[3], [], [1, 2], [1, 2, 3, 4]])
+  assert.ok(song.tracks.lead.notes!.some((n) => Math.floor(n.at / 4) === 2))
+  assert.ok(arrangeTrack(song, "drums").some((n) => n.at >= 31))
+  assert.equal(long.progression.length, 16)
+  assert.deepEqual(silences(long, "lead", "harmony", "bass"), [[], [], [13, 14]])
+  assert.deepEqual(silences(long, "drums", "percussion"), [
+    [1, 2, 13, 14],
+    [1, 2, 3, 4, 13, 14],
+  ])
+  // The sound of the examples is what the instructions advise.
+  assert.ok(song.tracks.drums.comp! > compOf(session(), "drums") && song.tracks.harmony.low! < 0.5)
+  assert.deepEqual([lonely.space, lonely.echo], ["Cathedral", 1.5])
+  assert.ok(lonely.tracks.arp.delay > 0 && lonely.progression.length === 16)
+  for (const name of [...stripParams, ...masterParams, ...spaces])
+    assert.match(instructions, new RegExp("[ |]" + name.toLowerCase() + "\\b"))
+  // Where everything starts is read from the engine.
+  const start = masterOf(session())
+  for (const param of masterParams)
+    if (start[param] !== 0.5) assert.ok(instructions.includes(`${param} ${Math.round(start[param] * 100)},`))
+  const spread = (of: typeof compOf) => {
+    const all = roles.map((id) => Math.round(of(session(), id) * 100)).sort((a, b) => a - b)
+    return all[0] + "-" + all.at(-1)
+  }
+  assert.ok(instructions.includes(`at ${spread(compOf)} and ${spread(driveOf)}.`))
   for (const sound of synthSounds) assert.match(instructions, new RegExp("[ :]" + sound + "\\b"))
   for (const lane of drumLanes.keys()) assert.ok(instructions.includes(lane))
   assert.doesNotThrow(() => examples.forEach(({ edits }) => parseCommands(edits)))
@@ -609,6 +875,11 @@ test("32 tracce piene di 32 battute si salvano e si descrivono entro il limite",
   // The last track and the first ones are kept in full.
   for (const id of ["lead9", "harmony", "bass"]) assert.ok(state.includes(`\nnotes ${id} `), id)
   for (const id of ids) assert.match(state, new RegExp("^" + id + " ", "m"))
+  // A part that is left out still says where it rests.
+  const form = describe(play(["rest vocal 9", ...ids.map((id) => `rest ${id} 1-4 32`)], song), "lead9")
+  assert.ok(form.length <= limits.described, String(form.length))
+  assert.match(form, /left out here/)
+  for (const id of ids) assert.match(form, new RegExp(`^rest ${id} 1-4 32$`, "m"))
   const worst =
     "notes X 1| " + Array.from({ length: 64 }, (_, i) => `${i / 4}:${40 + i}:1`).join(" ") + " 2-32=1"
   const packed = play([

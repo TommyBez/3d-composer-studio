@@ -111,6 +111,9 @@ export interface Channel {
   notes?: Note[]
   figure?: string
   pattern?: PianoPattern
+  // The bars in which the track is silent, from zero and in order. What is
+  // written in them stays.
+  rests?: number[]
 }
 // The room behind the reverb faders, from the closest to the largest.
 export const spaces = ["Room", "Plate", "Hall", "Cathedral"] as const
@@ -284,6 +287,7 @@ export function isNewProject(project: Project) {
       !channel.notes &&
       !channel.figure &&
       !channel.pattern &&
+      !channel.rests?.length &&
       synthParams.every((p) => (channel[p] ?? 0.5) === 0.5) &&
       stripParams.every((p) => channel[p] === undefined) &&
       (Object.keys(initial.tracks[id]) as (keyof Channel)[]).every(
@@ -291,6 +295,12 @@ export function isNewProject(project: Project) {
       )
     )
   })
+}
+
+// Each bar once, in order, and nothing at all for a track that always plays.
+function restsFrom(bars: number[]) {
+  const rests = [...new Set(bars)].filter((bar) => Number.isInteger(bar) && bar >= 0 && bar < maxBars)
+  return rests.length ? rests.sort((a, b) => a - b) : undefined
 }
 
 export function setTrack(song: Song, id: TrackId, patch: Partial<Channel>): Song {
@@ -307,9 +317,13 @@ export function setTrack(song: Song, id: TrackId, patch: Partial<Channel>): Song
     edited.figure = undefined
     edited.notes = undefined
   }
+  if (patch.rests) edited.rests = restsFrom(patch.rests)
   if (!edited.enabled) edited.solo = false
   if (!tracks[roleOf(id)].sounds.includes(edited.instrument)) throw new Error("Incompatible instrument")
-  return { ...song, tracks: { ...song.tracks, [id]: edited } }
+  const next = { ...song, tracks: { ...song.tracks, [id]: edited } }
+  // They are the same tracks: a drag does not sort them again at every step.
+  if (song.tracks[id]) lists.set(next.tracks, trackIds(song))
+  return next
 }
 
 // Another player for a role. It starts from the settings of the first one, on

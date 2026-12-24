@@ -1,9 +1,21 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import {
+  changeChords,
+  isResting,
+  removeBar,
+  repeatBar,
+  restBars,
+  restSpans,
+  restText,
+} from "../src/music/bars.ts"
 import { applyEdits, describe } from "../src/music/edits.ts"
 import {
   changeKey,
   loopBeats,
+  isNewProject,
+  isFree,
+  maxBars,
   session,
   setTrack,
   styles,
@@ -19,7 +31,7 @@ import {
   type TrackId,
 } from "../src/music/session.ts"
 import { keyboardVoicings } from "../src/music/voicing.ts"
-import { arrangeTrack, auditionNotes, score } from "../src/music/score.ts"
+import { arrangeTrack, auditionNotes, score, wholePart } from "../src/music/score.ts"
 import { chordAt, parseChord, transposed, qualities } from "../src/music/theory.ts"
 import { entry, kitHits, type SynthSound } from "../src/music/catalog.ts"
 import { occurrences } from "../src/audio/timeline.ts"
@@ -263,6 +275,7 @@ test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifi
       ["piano", "harmony"].includes(roleOf(id))
         ? { pattern: { period: pick([4, 8]), strokes: [{ at: random() * 3, length: 0.5, velocity: 0.8 }] } }
         : { notes: undefined },
+    () => ({ rests: pick([undefined, [], [0], [1, 2], [0, 3, 9]]) }),
   ]
   let song = session(true)
   const history = [song]
@@ -291,8 +304,10 @@ test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifi
     // A new instance of the module has nothing in memory.
     const fresh = await import("../src/music/score.ts?" + step)
     assert.deepEqual(score(song), fresh.score(song))
-    for (const each of trackIds(song))
+    for (const each of trackIds(song)) {
       assert.deepEqual(arrangeTrack(song, each), fresh.arrangeTrack(song, each))
+      assert.deepEqual(wholePart(song, each), fresh.wholePart(song, each))
+    }
     assert.deepEqual(auditionNotes(song, id, 4), fresh.auditionNotes(song, id, 4))
     // A move of the mixer alone returns the very same arrays.
     const played = score(song)
@@ -317,4 +332,138 @@ test("la partitura in memoria coincide sempre con un calcolo da zero dopo modifi
     const fresh = await import("../src/music/score.ts?trio-" + history.push(song))
     assert.deepEqual(score(song), fresh.score(song))
   }
+})
+
+test("una traccia in pausa salta le note di quelle battute e ferma alla stanghetta quelle tenute", () => {
+  const n = (at: number, length: number, pitch = 60) => ({ at, length, pitch, velocity: 0.8 })
+  const notes = [
+    n(0, 9),
+    n(3, 1, 62),
+    n(3.98, 1, 64),
+    n(4, 1, 65),
+    n(7.5, 4, 67),
+    n(7.98, 1, 69),
+    n(13, 3, 71),
+  ]
+  const written = setTrack(session(), "lead", { enabled: true, notes })
+  const song = setTrack(written, "lead", { rests: [1] })
+  // An attack a hair before the line belongs to the bar it announces.
+  assert.deepEqual(arrangeTrack(song, "lead"), [n(0, 4), n(3, 1, 62), n(7.98, 1, 69), n(13, 3, 71)])
+  assert.equal(song.tracks.lead.notes, notes)
+  assert.equal(wholePart(song, "lead"), arrangeTrack(written, "lead"))
+  // At the seam of the loop the next bar is the first one.
+  const seam = setTrack(written, "lead", { notes: [n(15.98, 0.02)], rests: [0] })
+  assert.deepEqual(arrangeTrack(seam, "lead"), [])
+  assert.equal(arrangeTrack(setTrack(seam, "lead", { rests: [3] }), "lead").length, 1)
+  assert.deepEqual(score(setTrack(song, "lead", { rests: [0, 1, 2, 3] })).lead, [])
+})
+
+test("ogni parte automatica suona uguale nelle battute in cui la traccia non tace", () => {
+  const progression = ["Dm9", "G13", "Cmaj9", "A7alt", "Dm9", "G7"]
+  const rests = [0, 2, 3]
+  const silent = (at: number) => rests.includes(Math.floor(at / 4))
+  for (const style of styles) {
+    let full: Song = { ...session(), style, progression }
+    for (const id of roles) if (id !== "vocal") full = setTrack(full, id, { enabled: true, variant: 3 })
+    let song = full
+    for (const id of roles) song = setTrack(song, id, { rests })
+    for (const id of roles) {
+      const whole = arrangeTrack(full, id)
+      const part = arrangeTrack(song, id)
+      assert.deepEqual(
+        part.map(({ length: _, ...n }) => n),
+        whole.filter((n) => !silent(n.at)).map(({ length: _, ...n }) => n),
+      )
+      for (const n of part)
+        for (const bar of rests) assert.ok(n.at >= bar * 4 + 4 || n.at + n.length <= bar * 4 + 1e-6)
+      // The timing and the touch of the players do not change either.
+      const attacks = new Set(score(full)[id].map((n) => [n.at, n.pitch, n.velocity].join()))
+      for (const n of score(song)[id]) assert.ok(attacks.has([n.at, n.pitch, n.velocity].join()))
+    }
+  }
+})
+
+test("una pausa non tocca le altre tracce, e annullare ritrova le stesse note", () => {
+  const song = setTrack(session(true), "lead", { rests: [1] })
+  const parts = score(song)
+  const changed = restBars(song, "drums", [0, 1])
+  for (const id of trackIds(song)) assert.equal(score(changed)[id] === parts[id], id !== "drums")
+  // The band stays as it was heard: a resting bass is still the bass.
+  const trio = setTrack(setTrack(session(), "bass", { enabled: true }), "piano", { enabled: true })
+  assert.equal(arrangeTrack(restBars(trio, "bass", [0]), "piano"), arrangeTrack(trio, "piano"))
+  // Other songs, or other versions of this one, may be asked for in between.
+  const others = [session(true), changed, { ...song, progression: ["Am", "F"] }, changeKey(song, "G")]
+  for (const other of others) score(other)
+  for (const id of trackIds(song)) {
+    assert.equal(score(song)[id], parts[id])
+    assert.equal(arrangeTrack(setTrack(song, id, { volume: 0.3 }), id), arrangeTrack(song, id))
+  }
+})
+
+test("le pause seguono le battute che si ripetono, si tolgono o cambiano numero", () => {
+  let seed = 7
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const below = (n: number) => Math.floor(random() * n)
+  const chords = ["C", "F", "G", "Am", "Dm", "Em"]
+  for (let round = 0; round < 400; round++) {
+    const bars = 1 + below(8)
+    const rests = Array.from({ length: 4 }, () => below(bars))
+    const notes = Array.from({ length: bars }, (_, i) => ({
+      at: i * 4,
+      length: 1,
+      pitch: 60 + i,
+      velocity: 0.8,
+    }))
+    const progression = Array.from({ length: bars }, () => chords[below(6)])
+    const song = setTrack({ ...session(), progression }, "lead", { enabled: true, notes, rests })
+    const at = below(bars)
+    const all = Array.from({ length: bars }, (_, i) => i)
+    const pitches = (from: number[]) => from.filter((i) => !isResting(song, "lead", i)).map((i) => 60 + i)
+    const heard = (song: Song) => arrangeTrack(song, "lead").map((n) => n.pitch)
+    assert.deepEqual(heard(song), pitches(all))
+    const longer = repeatBar(song, at)
+    assert.deepEqual(heard(longer), pitches(all.toSpliced(at, 0, at)))
+    assert.deepEqual(removeBar(longer, at), song)
+    if (bars > 1) assert.deepEqual(heard(removeBar(song, at)), pitches(all.toSpliced(at, 1)))
+    // Rests that no longer exist do not come back with other bars.
+    const shorter = changeChords(song, progression.slice(0, at + 1))
+    assert.deepEqual(heard(shorter), pitches(all.slice(0, at + 1)))
+    const again = changeChords(shorter, progression)
+    for (const bar of all)
+      assert.equal(isResting(again, "lead", bar), bar <= at && isResting(song, "lead", bar))
+  }
+  const full = { ...session(), progression: Array(maxBars).fill("C") as string[] }
+  const last = restBars(full, "bass", [maxBars - 1])
+  assert.deepEqual(removeBar(last, 0).tracks.bass.rests, [maxBars - 2])
+  assert.deepEqual(repeatBar(removeBar(last, 0), 0).tracks.bass.rests, [maxBars - 1])
+})
+
+test("le battute di pausa si accendono e si spengono, senza doppioni e solo dentro il brano", () => {
+  const song = { ...session(), progression: Array(16).fill("C") as string[] }
+  const resting = restBars(song, "vocal", [15, 2, 0, 1, 2, 3, 16, -1, 1.5])
+  assert.deepEqual(resting.tracks.vocal.rests, [0, 1, 2, 3, 15])
+  assert.equal(restText(resting, "vocal"), "1-4 16")
+  // Where a recorded voice has to be silent, in beats.
+  assert.deepEqual(restSpans(resting, "vocal"), [
+    [0, 16],
+    [60, 64],
+  ])
+  for (let beat = 0.5; beat < 64; beat++) {
+    const inside = restSpans(resting, "vocal").some(([from, to]) => beat >= from && beat < to)
+    assert.equal(inside, isResting(resting, "vocal", Math.floor(beat / 4)))
+  }
+  // Nothing to undo when nothing changes.
+  assert.equal(restBars(resting, "vocal", [0, 1, 40]), resting)
+  assert.equal(restBars(resting, "vocal", [5], false), resting)
+  const back = restBars(resting, "vocal", [0, 1, 2, 3, 15], false)
+  assert.equal(back.tracks.vocal.rests, undefined)
+  assert.deepEqual(restSpans(back, "vocal"), [])
+  assert.equal(restText(back, "vocal"), "")
+  // A track with rests is not new, nor free. Without them it is again.
+  assert.equal(isNewProject({ song: resting }), false)
+  assert.equal(isNewProject({ song: { ...back, progression: song.progression.slice(0, 4) } }), true)
+  const bass = restBars(song, "bass", [3])
+  assert.equal(isFree(bass, "bass"), false)
+  assert.equal(isFree(restBars(bass, "bass", [3], false), "bass"), true)
+  assert.equal(addTrack(bass, "bass").song.tracks.bass2!.rests, undefined)
 })

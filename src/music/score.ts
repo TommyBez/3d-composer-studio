@@ -26,27 +26,65 @@ export { drumNames } from "./catalog.ts"
 
 const playsChords = (id: TrackId) => roleOf(id) === "piano" || roleOf(id) === "harmony"
 // Who else is playing, for the parts that depend on it.
-const withBass = (song: Song) => trackIds(song).some((id) => roleOf(id) === "bass" && song.tracks[id].enabled)
+const sections = new WeakMap<Song["tracks"], { bass: boolean; chords: TrackId[] }>()
+function sectionOf(song: Song) {
+  let section = sections.get(song.tracks)
+  if (!section) {
+    const on = trackIds(song).filter((id) => song.tracks[id].enabled)
+    section = { bass: on.some((id) => roleOf(id) === "bass"), chords: on.filter(playsChords) }
+    sections.set(song.tracks, section)
+  }
+  return section
+}
+const withBass = (song: Song) => sectionOf(song).bass
 const alone = (song: Song, id: TrackId) =>
-  !withBass(song) &&
-  !trackIds(song).some((other) => other !== id && playsChords(other) && song.tracks[other].enabled)
+  !withBass(song) && sectionOf(song).chords.every((other) => other === id)
 
-type Memo = Partial<Record<TrackId, { key: unknown[]; notes: Note[] }>>
+type Memo = Partial<Record<TrackId, { key: unknown[]; notes: Note[] }[]>>
 const written: Memo = {}
+const rested: Memo = {}
 const played: Memo = {}
 // Songs are edited by copy, so identical inputs are the same musical part.
-// Keep the last one of each track: moving a fader must not arrange it again,
-// and an unchanged part keeps its identity. The arrays are shared, never edit them.
+// Keep the last ones of each track: moving a fader must not arrange it again,
+// nor an undo, nor another song drawn next to the open one. An unchanged part
+// keeps its identity. The arrays are shared, never edit them.
+const kept = 12
 function remember(memo: Memo, id: TrackId, key: unknown[], make: () => Note[]) {
-  const last = memo[id]
-  if (last?.key.every((value, i) => value === key[i])) return last.notes
-  const notes = make()
-  memo[id] = { key, notes }
-  return notes
+  const last = (memo[id] ??= [])
+  const found = last.findIndex((part) => part.key.every((value, i) => value === key[i]))
+  if (found === 0) return last[0].notes
+  const part = found > 0 ? last.splice(found, 1)[0] : { key, notes: make() }
+  last.unshift(part)
+  last.length = Math.min(last.length, kept)
+  return part.notes
 }
 
-// Every field read by arrange() must be listed in this key.
 export function arrangeTrack(song: Song, id: TrackId): Note[] {
+  const notes = wholePart(song, id)
+  const { rests } = song.tracks[id]
+  if (!rests?.length) return notes
+  return remember(rested, id, [notes, rests], () => leaveOut(notes, rests, song.progression.length))
+}
+
+// A note that begins in a silent bar goes, one that would ring into it stops at
+// the bar line. An attack this early, in beats, is that of the next bar.
+const early = 0.045
+function leaveOut(notes: Note[], rests: number[], bars: number) {
+  const silent = new Set(rests)
+  return notes.flatMap((n) => {
+    const first = Math.floor((n.at + early) / 4)
+    if (silent.has(first % bars)) return []
+    const end = n.at + n.length - 1e-6
+    for (let bar = first + 1; bar * 4 < end; bar++)
+      if (silent.has(bar)) return [{ ...n, length: bar * 4 - n.at }]
+    return [n]
+  })
+}
+
+// The part as if the track never rested: whoever turns it into written notes
+// starts from here, or those of the silent bars would be lost. Every field read
+// by arrange() must be listed in this key.
+export function wholePart(song: Song, id: TrackId): Note[] {
   const { notes, figure, pattern, variant, instrument } = song.tracks[id]
   // Only the keyboards and guitars listen to the rest of the rhythm section.
   const listens = playsChords(id)
@@ -310,7 +348,7 @@ export function auditionNotes(song: Song, id: TrackId, beat: number, selected?: 
   const notes = perform(song, id)
   if (!notes.length) return []
   const bar = Math.floor(beat / 4) * 4
-  const start = (notes.find((n) => n.at >= bar - 0.045) ?? notes[0]).at
+  const start = (notes.find((n) => n.at >= bar - early) ?? notes[0]).at
   const stop = start + Math.min(1.95, 1.15 * beatsPerSecond)
   return notes
     .filter((n) => n.at >= start && n.at < stop)

@@ -70,6 +70,11 @@ const channel = z.object({
       })
       .check(z.refine((p) => p.strokes.every((h) => h.at < p.period))),
   ),
+  rests: z.optional(
+    z
+      .array(integer(0, maxBars - 1))
+      .check(z.refine((bars) => bars.every((bar, i) => !i || bar > bars[i - 1]))),
+  ),
   instrument: z.enum(Object.keys(instruments) as Instrument[]),
 })
 const master = z.object({
