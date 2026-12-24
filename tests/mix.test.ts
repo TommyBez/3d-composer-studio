@@ -281,7 +281,7 @@ test("tracce aggiunte, tolte e progetti cambiati mentre suona non lasciano nulla
   // changes.
   function steady(engine: InstanceType<typeof Engine>) {
     const ctx = contextOf(engine)
-    const laps = Math.ceil(engine.position / 4) + 5
+    const laps = Math.ceil(engine.elapsed / 4) + 5
     ctx.play(engine.beatTime(4 * laps) - ctx.currentTime)
     return ctx.play(lap / 48000)
   }

@@ -5,6 +5,7 @@
 import type { Depth, Report } from "./delivery.ts"
 import type { Command } from "./desk.ts"
 import { encodeWav } from "./encoding.ts"
+import { clamp } from "../music/theory.ts"
 
 export type Pcm = Float32Array<ArrayBuffer>[]
 // Tracks added up, both sides of every bus, in the whole numbers of
@@ -73,6 +74,10 @@ const tolerance = 1e-6
 const calm = 2
 // What has not ended by itself, like an echo without end, fades out in seconds.
 const farewell = 4
+// A song is over for whoever listens when nothing goes above -80 dB any more:
+// the file ends there, in half a second, and not with a long silence.
+const hush = 1e-4
+const curtain = 0.5
 // Milliseconds of work between one look at the messages and the next.
 const turn = 25
 
@@ -321,9 +326,23 @@ const jobs = {
 }
 export type Jobs = typeof jobs
 
+function ended(sound: Pcm, { rate, lap, laps }: Span) {
+  const { length } = sound[0]
+  let end = length
+  while (end > lap * laps && sound.every((channel) => Math.abs(channel[end - 1]) < hush)) end--
+  const fade = Math.min(Math.round(curtain * rate), length - end)
+  return sound.map((channel) => {
+    const file = channel.slice(0, end + fade)
+    for (let i = 0; i < fade; i++) file[end + i] *= 1 - i / fade
+    return file
+  })
+}
+
 // The laps in the middle of a long file are copies. The last lap of a song is
 // not like them: a limiter that looks ahead sees nothing after it.
-function repeat(sound: Pcm, { lap, laps, copies, loop }: Span) {
+function repeat(recorded: Pcm, span: Span) {
+  const { lap, laps, copies, loop } = span
+  const sound = loop ? recorded : ended(recorded, span)
   if (!copies) return sound
   const end = lap * (loop ? laps : laps - 1)
   return sound.map((channel) => {
@@ -387,9 +406,9 @@ function limiterDelay(rate: number) {
 
 // Brings a mix, still without a limiter, to a loudness. Limiting takes some of
 // it back, so the gain is corrected until the file is where it has to be, or
-// until its peaks would lose too much.
+// until its peaks would lose too much. How much comes back is learnt on the way.
 const passes = 5
-const deepest = 6
+const deepest = 9
 async function master(mix: Pcm, span: Span, target: Loudness, pace: Pace) {
   const { rate, lap, loop } = span
   const { dsp } = desk
@@ -400,6 +419,7 @@ async function master(mix: Pcm, span: Span, target: Loudness, pace: Pace) {
   // A song fades once more, after the end of the mix.
   const whole = loop ? span : { ...span, lap: mix[0].length, laps: 1 }
   let gain = Math.min(most, target.loudness - before.integrated)
+  let last = { gain: 0, loudness: before.integrated }
   for (let pass = 1; ; pass++) {
     const area = dsp.prepare_limiter(rate, 10 ** (target.ceiling / 20), 10 ** (gain / 20))
     const render = (frame: number, count: number) => {
@@ -409,8 +429,12 @@ async function master(mix: Pcm, span: Span, target: Loudness, pace: Pace) {
     }
     const audio = repeat(punctual(await record(whole, 0, calm, render, pace), delay, loop), span)
     const report = await measure(audio, rate, pace)
-    const next = Math.min(most, gain + target.loudness - report.integrated)
-    if (pass === passes || Math.abs(next - gain) < 0.05) return { audio, report }
+    const loudness = report.integrated
+    const missing = target.loudness - loudness
+    const given = gain === last.gain ? 1 : clamp((loudness - last.loudness) / (gain - last.gain), 0.3, 1)
+    const next = Math.min(most, gain + missing / given)
+    if (pass === passes || Math.abs(missing) < 0.05 || Math.abs(next - gain) < 0.05) return { audio, report }
+    last = { gain, loudness }
     gain = next
   }
 }

@@ -108,6 +108,9 @@ test("un loop si ripete senza cucitura, una canzone parte dal silenzio e si speg
     assert.ok(tail > 0.4 * rate && tail < 20 * rate, `${tail / rate} s`)
     const last = cut(whole, whole[0].length - 2000, whole[0].length)
     assert.ok(power(last) / 4000 < 1e-9)
+    // The file ends with the sound, not with a silence.
+    const [closing] = cut(whole, whole[0].length - 0.55 * rate, whole[0].length)
+    assert.ok(closing.some((x) => Math.abs(x) > 5e-5))
   }
 })
 
@@ -241,6 +244,7 @@ test("la consegna raggiunge il volume richiesto, o dice fin dove è arrivata", a
   for (const [target, loudness] of [
     ["streaming", -14],
     ["broadcast", -23],
+    ["loud", -9],
   ] as const) {
     const { report } = await renderMix({ song }, { ...loopDelivery, target, repeats: 4 })
     assert.ok(Math.abs(report.integrated - loudness) <= 0.2, `${target}: ${report.integrated} LUFS`)

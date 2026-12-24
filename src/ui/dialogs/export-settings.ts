@@ -144,7 +144,7 @@ export function verdict({ integrated, truePeak }: Report, target: Target): Verdi
     if (off < -0.6)
       return {
         tone: "careful",
-        text: `The peaks stop it at ${lufs(integrated)}. More loudness in the master brings it closer.`,
+        text: `The peaks stop it at ${lufs(integrated)}. Drive on the loudest track, or a part that holds its notes, brings it closer.`,
       }
     if (off > 0.6) return { tone: "careful", text: `Louder than asked by ${off.toFixed(1)} dB.` }
     return { tone: "good", text: ready[target as keyof typeof ready] }

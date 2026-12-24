@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { maxNotes } from "../src/music/notation.ts"
 import { session, type Note } from "../src/music/session.ts"
 import {
   add,
@@ -139,7 +140,7 @@ test("Una nota nuova prende il posto di quella identica e rispetta il limite", (
     [20, 60, 1],
   ])
   assert.equal(add(notes, [note(1, 61)])!.notes.length, 4)
-  const full = Array.from({ length: 4096 }, (_, i) => note((i % 128) / 8, 12 + (i >> 7)))
+  const full = Array.from({ length: maxNotes }, (_, i) => note((i % 128) / 8, 12 + (i >> 7)))
   assert.equal(add(full, [note(0.01, 100)]), undefined)
   assert.deepEqual(remove(notes, new Set([notes[1]])).notes, [notes[0], notes[2]])
 })
