@@ -264,6 +264,24 @@ export async function savedSongs(): Promise<Saved[]> {
   return saved.map((song) => ({ ...song, title: titles.get(song.id)! })).sort((a, b) => b.changed - a.changed)
 }
 
+// Only the row: the take is the same one. The date hardly moves, or the song
+// would leave its place in the list. Other tabs see that it is not the one they know.
+async function rewrite(id: string, change: (row: Row) => Row, to = id) {
+  const tx = await begin("songs", "readwrite")
+  const done = settled(tx)
+  const songs = tx.objectStore("songs")
+  const row = (await answer(songs.get(id))) as Row | undefined
+  if (row) songs.put(change(row), to)
+  await done
+  tabs().postMessage(to)
+  watchers.forEach((changed) => changed())
+}
+export const renameSong = (id: string, name?: string) =>
+  rewrite(id, (row) => ({ ...row, name, changed: row.changed + 1 }))
+// Another one, right under it.
+export const copySong = (id: string, to: string, name: string) =>
+  rewrite(id, (row) => ({ ...row, name, changed: row.changed - 1 }), to)
+
 export async function deleteSong(id: string) {
   const tx = await begin("songs", "readwrite")
   const done = settled(tx)

@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Circle,
   CircleHelp,
+  Copy,
   Download,
   FileDown,
   FilePlus2,
@@ -88,6 +89,9 @@ function ProjectMenu() {
             <Menu label="Project">
               <MenuItem icon={FilePlus2} onClick={run(() => (ui.set({ begun: false }), s.newSong()))}>
                 New song
+              </MenuItem>
+              <MenuItem icon={Copy} disabled={s.isNew} onClick={run(s.duplicate)}>
+                Duplicate song
               </MenuItem>
               <MenuItem icon={LibraryBig} onClick={run(() => ui.open("library"))}>
                 Songs and examples…

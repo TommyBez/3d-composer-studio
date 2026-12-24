@@ -62,7 +62,7 @@ import { pianoPattern } from "./voice/rhythm.ts"
 import { quantize, type MelodyTrack } from "./voice/melody.ts"
 import { analysePhrase, evidence, type Articulation } from "./voice/analysis.ts"
 import { noteName, plural } from "./music/theory.ts"
-import { fileTitle, tellApart, titleOf, type Titled } from "./music/title.ts"
+import { fileTitle, nextTitle, tellApart, titleOf, type Titled } from "./music/title.ts"
 import type { Picture } from "./scene/picture.ts"
 
 export type LogEntry = {
@@ -528,6 +528,14 @@ export class Studio {
   newSong = () => {
     const back = this.newSession()
     if (back) this.notify("New song", kept, false, back)
+  }
+  // Another version, to work on while the first one stays as it is.
+  duplicate = () => {
+    const { project, selected } = this
+    const name = nextTitle(this.title, [...tellApart(this.titles).values()])
+    const back = this.replaceProject({ song: project.song, take: project.take, name })
+    this.selected = selected
+    this.notify("Song duplicated", "You are in " + name + " now", false, back)
   }
   example = (name: ExampleName = "Disco") => {
     const back = this.replaceProject({ song: exampleSong(name), name })

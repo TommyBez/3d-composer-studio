@@ -1,9 +1,17 @@
 import { useEffect, useSyncExternalStore } from "react"
-import { deleteSong, loadProject, savedSongs, type Saved } from "../../music/library.ts"
-import { projectText } from "../../music/project.ts"
+import {
+  copySong,
+  deleteSong,
+  loadProject,
+  newId,
+  renameSong,
+  savedSongs,
+  type Saved,
+} from "../../music/library.ts"
+import { named, projectText } from "../../music/project.ts"
 import { loopBeats, type Song } from "../../music/session.ts"
 import { plural } from "../../music/theory.ts"
-import { fileTitle, kindOf } from "../../music/title.ts"
+import { fileTitle, kindOf, nextTitle, titleOf } from "../../music/title.ts"
 import type { Studio } from "../../studio.ts"
 import { useApp, useStore, type Workspace } from "../workspace.ts"
 
@@ -71,6 +79,32 @@ export function useSongs() {
   const { saved, open } = useStore(s, (s) => ({ saved: s.saved, open: s.project.id }))
   useEffect(() => void read(), [saved, open])
   return useSyncExternalStore(subscribe, () => view)
+}
+
+// Another version under a song, which stays as it is, and a new name. They are
+// seen at once, and then as the store has them.
+export function duplicate(s: Studio, saved: Saved) {
+  const name = nextTitle(
+    saved.title,
+    all!.map(({ title }) => title),
+  )
+  const copy = { ...saved, id: newId(), name, title: name, changed: saved.changed - 1 }
+  all = all!.flatMap((song) => (song.id === saved.id ? [song, copy] : song))
+  show()
+  copySong(saved.id, copy.id, name).then(read, unkept(s))
+}
+export function rename(s: Studio, saved: Saved, text: string) {
+  const { name } = named(text)
+  if (name === saved.title) return
+  const now = { ...saved, name, title: titleOf({ name, song: saved.song }) }
+  all = all!.map((song) => (song.id === saved.id ? now : song))
+  show()
+  if (saved.id === s.project.id) s.rename(text)
+  else renameSong(saved.id, name).then(read, unkept(s))
+}
+const unkept = (s: Studio) => () => {
+  s.error("This browser could not keep the change.")
+  void read()
 }
 
 // A song that is deleted disappears at once and leaves the store later: if

@@ -361,6 +361,35 @@ test("un brano senza nome si chiama allo stesso modo ovunque, e due uguali hanno
   expect(file.suggestedFilename()).toBe("House in A minor 2.composer")
 })
 
+test("un brano si duplica dal menu e dalla libreria, dove cambia anche nome", async ({ page }) => {
+  const { errors } = await openStudio(page, { project: { song: exampleSong("Vespers"), name: "Uno" } })
+  await button(page, "Project menu").click()
+  await page.getByRole("menuitem", { name: "Duplicate song" }).click()
+  await expect(page.getByLabel("Song name")).toHaveValue("Uno 2")
+  await expect(button(page, "Back to Uno")).toBeVisible()
+  await openLibrary(page)
+  const names = songs(page).locator("b")
+  await expect(names).toHaveText(["Uno 2", "Uno"])
+  await button(page, "Duplicate Uno").click()
+  await expect(names).toHaveText(["Uno 2", "Uno", "Uno 3"])
+  await expect(page.locator("[aria-current=true]")).toContainText("Uno 2")
+  await button(page, "Rename Uno 3").click()
+  await page.keyboard.type("Sera")
+  await page.keyboard.press("Enter")
+  await expect(names).toHaveText(["Uno 2", "Uno", "Sera"])
+  // Pressed once a name opens the song, pressed twice it can be written.
+  await names.nth(1).dblclick()
+  await page.keyboard.type("Nessuno")
+  await page.keyboard.press("Escape")
+  await expect(names).toHaveText(["Uno 2", "Uno", "Sera"])
+  await page.reload()
+  await openLibrary(page)
+  await expect(names).toHaveText(["Uno 2", "Uno", "Sera"])
+  await names.nth(2).click()
+  await expect(page.getByLabel("Song name")).toHaveValue("Sera")
+  expect(errors).toEqual([])
+})
+
 test("la pagina iniziale riapre i brani più recenti, un file e lo studio vuoto", async ({ page }) => {
   const { errors, saved } = await openStudio(page)
   await keep(page, [

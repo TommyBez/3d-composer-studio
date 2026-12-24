@@ -545,6 +545,7 @@
 /* A long name on the button gives way to the words beside it. */
 .notice:has(.button) > span {
   flex: none;
+  max-width: min(60vw, 420px);
 }
 .notice .button {
   min-width: 0;

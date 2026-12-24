@@ -7,22 +7,35 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent,
 } from "react"
-import { Download, FilePlus2, FolderOpen, Trash2 } from "lucide-react"
+import { Copy, Download, Ellipsis, FilePlus2, FolderOpen, Pencil, Trash2 } from "lucide-react"
 import { openable } from "../../files.ts"
 import type { Saved } from "../../music/library.ts"
+import { maxName } from "../../music/project.ts"
 import { audible, instruments, trackIds } from "../../music/session.ts"
 import { kindOf } from "../../music/title.ts"
 import { useKeys } from "../browser/keys.ts"
 import { plain } from "../browser/plain.ts"
 import { SearchField } from "../browser/SearchField.tsx"
-import { Button, Dialog, IconButton } from "../controls.tsx"
+import { Button, Dialog, IconButton, Menu, MenuItem, Popover } from "../controls.tsx"
 import { examples } from "../start/beginnings.ts"
 import { singlePress } from "../start/press.ts"
 import { Sketch } from "../start/Sketch.tsx"
-import { ago, describe, openSong, putAside, putBack, saveCopy, throwAway, useSongs } from "../start/songs.ts"
+import {
+  ago,
+  describe,
+  duplicate,
+  openSong,
+  putAside,
+  putBack,
+  rename,
+  saveCopy,
+  throwAway,
+  useSongs,
+} from "../start/songs.ts"
 import { Tile } from "../start/Tile.tsx"
-import { useApp, useStore } from "../workspace.ts"
+import { useApp, useLayout, useStore } from "../workspace.ts"
 import "./library.css"
 
 // With more songs than one can see at once, one looks for them by name.
@@ -303,19 +316,39 @@ const Row = memo(function Row({
   remove: (saved: Saved) => void
 }) {
   const { studio: s } = useApp()
+  const narrow = useLayout() === "narrow"
   const { title } = saved
+  const [renaming, setRenaming] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  // A mouse on the name may be about to press twice, to change it.
+  const waiting = useRef(0)
+  useEffect(() => () => clearTimeout(waiting.current), [])
+  function open(e: MouseEvent) {
+    singlePress(e)
+    show(saved.id)
+  }
+  const actions = [
+    { icon: Pencil, label: "Rename", of: "Rename ", run: () => setRenaming(true) },
+    { icon: Copy, label: "Duplicate", of: "Duplicate ", run: () => duplicate(s, saved) },
+    { icon: Download, label: "Save a copy", of: "Save a copy of ", run: () => void saveCopy(s, saved) },
+    { icon: Trash2, label: "Delete", of: "Delete ", keys: "Del", run: () => remove(saved) },
+  ]
   return (
     <li>
       <button
+        ref={button}
         type="button"
         className="library-open"
         data-id={saved.id}
         data-tip={title.length > 48 ? title : undefined}
         aria-current={current || undefined}
         onClick={(e) => {
-          singlePress(e)
-          show(saved.id)
+          clearTimeout(waiting.current)
+          const { pointerType } = e.nativeEvent as PointerEvent
+          if (!e.detail || pointerType === "touch" || !onName(e)) open(e)
+          else if (e.detail === 1) waiting.current = window.setTimeout(open, 250, e)
         }}
+        onDoubleClick={(e) => onName(e) && setRenaming(true)}
       >
         <Sketch song={saved.song} />
         <span>
@@ -326,8 +359,60 @@ const Row = memo(function Row({
           {current ? "Open now" : ago(saved.changed)}
         </time>
       </button>
-      <IconButton icon={Download} label={"Save a copy of " + title} onClick={() => void saveCopy(s, saved)} />
-      <IconButton icon={Trash2} label={"Delete " + title} keys="Del" onClick={() => remove(saved)} />
+      {renaming && (
+        <input
+          className="field library-name"
+          aria-label={"New name for " + title}
+          defaultValue={title}
+          maxLength={maxName}
+          spellCheck="false"
+          autoComplete="off"
+          autoFocus
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={(e) => {
+            setRenaming(false)
+            rename(s, saved, e.currentTarget.value)
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation()
+            if (e.key !== "Enter" && e.key !== "Escape") return
+            e.preventDefault()
+            if (e.key === "Escape") e.currentTarget.value = title
+            button.current!.focus()
+          }}
+        />
+      )}
+      {narrow ? (
+        <Popover
+          menu
+          side="bottom-end"
+          label={title + " options"}
+          button={(props) => <IconButton icon={Ellipsis} label={title + " options"} {...props} />}
+        >
+          {(close) => (
+            <Menu label={title + " options"}>
+              {actions.map(({ icon, label, run }) => (
+                <MenuItem
+                  key={label}
+                  icon={icon}
+                  danger={label === "Delete"}
+                  onClick={() => {
+                    close()
+                    run()
+                  }}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </Menu>
+          )}
+        </Popover>
+      ) : (
+        actions.map(({ icon, of, keys, run }) => (
+          <IconButton key={of} icon={icon} label={of + title} keys={keys} onClick={run} />
+        ))
+      )}
     </li>
   )
 })
+const onName = (e: MouseEvent) => !!(e.target as Element).closest("b")

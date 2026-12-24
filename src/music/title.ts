@@ -32,6 +32,12 @@ export function tellApart(songs: Titled[]) {
   return titles
 }
 
+// What a copy is called. "Disco 3" follows "Disco 2", but "Route 66" is a name.
+export function nextTitle(title: string, taken: string[]) {
+  const [, base, last] = /^(.+) (1?\d)$/.exec(title) ?? [undefined, title, 1]
+  for (let n = +last + 1; ; n++) if (!taken.includes(base + " " + n)) return base + " " + n
+}
+
 // File systems refuse some characters.
 export const fileTitle = (title: string, otherwise = "Untitled song") =>
   title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim() || otherwise
