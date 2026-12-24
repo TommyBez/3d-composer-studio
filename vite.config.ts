@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => ({
   ],
   server: { fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.models/**"] } },
   optimizeDeps: {
-    include: ["pitchy", "lucide-react", "react-dom/client", "mediabunny"],
+    include: ["pitchy", "lucide-react", "react-dom/client", "mediabunny", "@mediabunny/mp3-encoder"],
   },
   build: {
     target: "es2023",
