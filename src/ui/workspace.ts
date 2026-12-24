@@ -11,6 +11,11 @@ export type DialogName = "library" | "browser" | "export" | "record" | "song" | 
 // What the instrument browser does with the sound that is chosen.
 export type Browsing = { replace?: TrackId }
 
+// The editor has its share of a tall window, and on a touch screen a strip to hold it by.
+const touch = matchMedia("(pointer: coarse)")
+export const usualDock = () =>
+  Math.round(clamp(300 + (innerHeight - 900) * 0.6, 300, 520)) + (touch.matches ? 16 : 0)
+
 const key = "3d-composer-workspace"
 type Kept = { view: View; dock?: DockTab; dockSize: number; inspector: boolean; zoom: number }
 
@@ -18,7 +23,7 @@ type Kept = { view: View; dock?: DockTab; dockSize: number; inspector: boolean; 
 export class Workspace {
   view: View = "studio"
   dock?: DockTab = "notes"
-  dockSize = 300
+  dockSize = usualDock()
   inspector = true
   // Width of a bar in the arrangement. Zero fits the whole loop.
   zoom = 0

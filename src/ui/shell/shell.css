@@ -360,18 +360,18 @@
     display: none;
   }
 }
-/* The stage has one more button. */
+/* The name of the song is worth more than a meter that the desk has too. */
 @media (max-width: 1160px) {
-  .master-meter .level-bars {
-    max-width: 44px;
+  .master-meter {
+    display: none;
   }
-  .master-meter small,
+}
+@media (max-width: 1240px) {
   .stage .master-meter {
     display: none;
   }
 }
 @media (max-width: 1079px) {
-  .master-meter,
   .medium .display .select {
     display: none;
   }

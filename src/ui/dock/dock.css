@@ -103,3 +103,21 @@
 .dock-resize:focus-visible::after {
   background: var(--text);
 }
+@media (pointer: coarse) {
+  .dock:not(.closed) > header {
+    height: 54px;
+    padding-top: 14px;
+  }
+  .dock [role="tab"] {
+    height: 32px;
+    padding: 0 12px;
+  }
+  .dock-resize {
+    height: 16px;
+  }
+  .dock-resize::after {
+    top: 6px;
+    width: 40px;
+    opacity: 1;
+  }
+}

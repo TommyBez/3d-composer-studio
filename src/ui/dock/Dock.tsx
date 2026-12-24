@@ -12,7 +12,7 @@ import { Boundary, later, PanelFault } from "../Boundary.tsx"
 import { IconButton } from "../controls.tsx"
 import { SoundPanel } from "../inspector/Inspector.tsx"
 import { drag } from "../pointer.ts"
-import { useApp, useLayout, useStore, type DockTab } from "../workspace.ts"
+import { useApp, useLayout, usualDock, useStore, type DockTab } from "../workspace.ts"
 import "./dock.css"
 
 const NotesEditor = later(() => import("./notes/NotesEditor.tsx"))
@@ -110,7 +110,7 @@ function Resize({ size }: { size: number }) {
       aria-valuemin={180}
       aria-valuemax={640}
       tabIndex={0}
-      onDoubleClick={() => set(300)}
+      onDoubleClick={() => set(usualDock())}
       onKeyDown={(e) => {
         const step = { ArrowUp: 24, ArrowDown: -24 }[e.key]
         if (!step) return
