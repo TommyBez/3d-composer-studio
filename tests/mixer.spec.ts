@@ -337,6 +337,14 @@ test("la sonorità misurata è sempre quella della canzone aperta", async ({ pag
   await expect(loudness).toContainText("Press play to measure the song.")
   await page.getByRole("button", { name: "Play", exact: true }).click()
   await expect(loudness).toContainText(/the level of streaming|Streaming will/)
+  // What was heard before a change of the main volume no longer counts.
+  await page.getByRole("tab", { name: "Mixer" }).click()
+  await fader(page, "Main volume").press("ArrowLeft")
+  await page.keyboard.press("Home")
+  await page.getByRole("tab", { name: "Master" }).click()
+  await expect(loudness).toContainText("Nothing to hear yet.")
+  await undo(page).click()
+  await expect(loudness).toContainText(/the level of streaming|Streaming will/)
   await page.getByRole("button", { name: "Pause", exact: true }).click()
   await expect(loudness).toContainText(/the level of streaming|Streaming will/)
 

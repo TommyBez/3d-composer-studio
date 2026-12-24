@@ -124,6 +124,9 @@ export class Engine {
   private unlocking = 0
   private watchers = 0
   private clicking = false
+  private remeasuring?: number
+  // When the measure of the whole song last started again, on the clock of the page.
+  remeasured = -Infinity
   playing = false
   performance: Score
   readonly meters: Meters = silence()
@@ -330,6 +333,12 @@ export class Engine {
     return () => {
       if (!--this.watchers) this.send([["measure", 0]])
     }
+  }
+
+  // The loudness of the whole song and its highest peak are counted from here.
+  measureAgain() {
+    this.remeasured = performance.now()
+    this.send([["meters_reset"]])
   }
 
   // Clicks on every beat of the speakers, never in an export.
@@ -673,6 +682,11 @@ export class Engine {
           commands.push(...this.perform(id, frame, before[id]))
       this.send(commands)
       this.approach()
+    }
+    // What was measured so far was another sound. The knob may still be turning.
+    if (this.playing && (old.song.master !== song.master || old.song.volume !== song.volume)) {
+      window.clearTimeout(this.remeasuring)
+      this.remeasuring = window.setTimeout(() => this.playing && this.measureAgain(), 500)
     }
     if (old.take !== next.take || voiceKey(old.song) !== voiceKey(song)) {
       if (old.take !== next.take) {

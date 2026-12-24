@@ -1,6 +1,8 @@
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
+import { RotateCcw } from "lucide-react"
 import { clamp } from "../../../music/theory.ts"
 import { surface } from "../../arranger/clip.ts"
+import { IconButton } from "../../controls.tsx"
 import { useFrames, write } from "../../frames.ts"
 import { inks, showDb } from "../../levels.ts"
 import { useApp, useStore } from "../../workspace.ts"
@@ -106,9 +108,11 @@ export const Loudness = memo(function Loudness() {
 
     if (!playing || now >= state.nextText) {
       state.nextText = now + 200
-      const integrated = known ? meters.integrated : -Infinity
-      write(texts.whole.current, showDb(integrated))
-      write(texts.verdict.current, verdict(integrated, playing))
+      // A measure that has just started again knows too little to speak.
+      const early = playing && now - s.engine.remeasured < 3000
+      const whole = known ? meters[early ? "short" : "integrated"] : -Infinity
+      write(texts.whole.current, showDb(whole))
+      write(texts.verdict.current, verdict(whole, playing))
       write(texts.short.current, showDb(playing ? meters.short : -Infinity))
       write(texts.peak.current, showDb(known ? meters.truePeak : -Infinity))
       write(texts.glue.current, showDb(-state.glue))
@@ -124,8 +128,22 @@ export const Loudness = memo(function Loudness() {
         <span ref={texts.then} className="caption digits" aria-hidden="true" />
       </header>
       <div className="loudness-now">
-        <div className="loudness-whole" data-tip="Since the music started, as streaming services measure it">
-          <b ref={texts.whole} className="digits" /> <small>LUFS</small>
+        <div
+          className="loudness-whole"
+          data-tip="Since the music started or the master last changed, as streaming services measure it"
+        >
+          <b ref={texts.whole} className="digits" />
+          <span>
+            <IconButton
+              icon={RotateCcw}
+              label="Measure again"
+              size={13}
+              className="small"
+              disabled={!playing}
+              onClick={() => s.engine.measureAgain()}
+            />
+            <small>LUFS</small>
+          </span>
         </div>
         <dl>
           <div data-tip="Loudness of the last 3 seconds">

@@ -199,11 +199,25 @@
   gap: 8px;
 }
 .loudness-whole b {
-  margin-right: 3px;
+  margin-right: 8px;
   font-size: 26px;
   font-weight: 560;
   letter-spacing: -0.04em;
   line-height: 30px;
+}
+.loudness-whole span {
+  position: relative;
+}
+/* Over the unit, where there is room at every width. */
+.loudness-whole .icon-button {
+  position: absolute;
+  bottom: 9px;
+  left: 50%;
+  color: var(--text-3);
+  translate: -50% 0;
+}
+.loudness-whole span .icon-button:hover:not(:disabled) {
+  background: none;
 }
 .loudness small,
 .loudness dt {
@@ -294,6 +308,9 @@
   }
   .choice .toggle {
     height: 38px;
+  }
+  .loudness-whole .icon-button {
+    bottom: 4px;
   }
   .tone-point {
     width: 46px;
