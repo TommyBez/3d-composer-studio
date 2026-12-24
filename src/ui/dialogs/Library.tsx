@@ -22,7 +22,6 @@ import { Sketch } from "../start/Sketch.tsx"
 import {
   ago,
   describe,
-  keyOf,
   kindOf,
   openSong,
   putAside,
@@ -269,12 +268,12 @@ export default function Library() {
         <section className="library-examples" aria-label="Examples">
           <h3>Examples</h3>
           <ul>
-            {examples.map(({ name, preview }) => (
+            {examples.map(({ name, detail, preview }) => (
               <Tile
                 key={name}
                 song={preview}
                 title={name}
-                detail={preview().bpm + " BPM · " + keyOf(preview())}
+                detail={detail}
                 play={() => {
                   s.example(name)
                   ui.close()

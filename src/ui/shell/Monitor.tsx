@@ -6,10 +6,8 @@ import type { Scene } from "../../scene/view.ts"
 import { IconButton } from "../controls.tsx"
 import { shownTrack, useApp, useStore } from "../workspace.ts"
 
-// Fetched together with the interface, which does not wait for it. Compiling the
-// shaders takes longer than drawing the controls, so let one frame go first.
-const frame = new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)))
-const scene = Promise.all([import("../../scene/view.ts"), frame]).then(([view]) => view)
+// Fetched together with the interface, which does not wait for it.
+const scene = import("../../scene/view.ts")
 
 // The score in three dimensions: a window of the studio, or the whole stage.
 // It is the same canvas, so nothing is loaded again to go from one to the other.
@@ -41,9 +39,14 @@ export const Monitor = memo(function Monitor() {
       into.mic = recorder.level
       into.listening = recorder.listening || !!recorder.recording
     }
-    void scene.then(({ startScene }) => {
-      if (mounted) stop = startScene(canvas, read, s.subscribe)
-    })
+    // Compiling the shaders takes longer than drawing the controls: they are
+    // shown first.
+    requestAnimationFrame(() =>
+      setTimeout(async () => {
+        const { startScene } = await scene
+        if (mounted) stop = startScene(canvas, read, s.subscribe)
+      }),
+    )
     return () => {
       mounted = false
       stop()

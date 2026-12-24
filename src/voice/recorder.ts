@@ -87,7 +87,7 @@ export class Recorder {
   private revision = 0
   private callbacks: Callbacks
   private engine: Engine
-  private detector = PitchDetector.forFloat32Array(2048)
+  private detector?: PitchDetector<Float32Array>
   private window = new Float32Array(2048)
   // Recordings whose notes are being found, one beside the other.
   private analyses = new Set<AbortController>()
@@ -270,6 +270,7 @@ export class Recorder {
       this.window.copyWithin(0, latest.length)
       this.window.set(latest, this.window.length - latest.length)
     }
+    this.detector ??= PitchDetector.forFloat32Array(2048)
     const [pitch, clarity] = this.detector.findPitch(this.window, rate)
     if (clarity < 0.77 || pitch < 72 || pitch > 950) return
     for (const click of rec.clicks) click.stop()

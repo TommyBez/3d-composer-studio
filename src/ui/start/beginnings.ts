@@ -34,8 +34,16 @@ export const bands = chords.map(([style, chords]) => {
   }
 })
 
-export const examples = (["Disco", "Vespers", "Nocturne"] satisfies ExampleName[]).map((name) => ({
+// What they are is written here, so that a page can name them without having
+// composed them.
+const songs: [ExampleName, string][] = [
+  ["Disco", "122 BPM · D minor"],
+  ["Vespers", "116 BPM · A minor"],
+  ["Nocturne", "92 BPM · F minor"],
+]
+export const examples = songs.map(([name, detail]) => ({
   name,
+  detail,
   preview: once(() => exampleSong(name)),
 }))
 

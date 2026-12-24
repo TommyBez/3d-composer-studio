@@ -8,7 +8,7 @@ import { CommandBar } from "../shell/CommandBar.tsx"
 import { useApp, useLayout, useStore } from "../workspace.ts"
 import { bands, examples, requests } from "./beginnings.ts"
 import { singlePress } from "./press.ts"
-import { ago, describe, keyOf, openSong, titleOf, useSongs } from "./songs.ts"
+import { ago, describe, openSong, titleOf, useSongs } from "./songs.ts"
 import { Tile } from "./Tile.tsx"
 import "./start.css"
 
@@ -124,14 +124,8 @@ function Songs({ latest }: { latest: Saved[] }) {
         </Shelf>
       )}
       <Shelf title="Examples">
-        {examples.map(({ name, preview }) => (
-          <Tile
-            key={name}
-            song={preview}
-            title={name}
-            detail={preview().bpm + " BPM · " + keyOf(preview())}
-            play={() => s.example(name)}
-          />
+        {examples.map(({ name, detail, preview }) => (
+          <Tile key={name} song={preview} title={name} detail={detail} play={() => s.example(name)} />
         ))}
       </Shelf>
     </div>

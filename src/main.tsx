@@ -1,3 +1,4 @@
+import { previous } from "./first.ts"
 import "@fontsource-variable/manrope"
 import "@fontsource/ibm-plex-mono/latin-500.css"
 import "./ui/tokens.css"
@@ -11,7 +12,7 @@ import { Held, loadProject } from "./music/library.ts"
 import { Studio } from "./studio.ts"
 
 let problem = ""
-const previous = await loadProject().catch((error) => {
+const project = await previous.catch((error) => {
   problem = error instanceof Held ? error.message : "The saved project could not be loaded."
   // The songs come as soon as the other tab is closed.
   if (error instanceof Held)
@@ -20,7 +21,7 @@ const previous = await loadProject().catch((error) => {
     })
   return undefined
 })
-const studio = new Studio(previous)
+const studio = new Studio(project)
 const hands = new Hands(studio)
 const root = createRoot(document.getElementById("root")!)
 root.render(<App studio={studio} ui={new Workspace()} hands={hands} />)
