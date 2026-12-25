@@ -185,7 +185,9 @@ test("chi aspetta vede i progressi e può annullare, senza lasciare tracce nel f
   const other: Song = { ...song, bpm: 171 }
   const seen: number[] = []
   const { audio } = await renderMix({ song: other }, loopDelivery, { progress: (x) => seen.push(x) })
-  assert.ok(seen.length > 5 && seen.every((x, i) => x >= (seen[i - 1] ?? 0) - 1e-9 && x <= 1))
+  // How many there are depends on the computer: one every eighty milliseconds.
+  assert.ok(seen.length > 1 && seen[0] < 1)
+  assert.ok(seen.every((x, i) => x >= (seen[i - 1] ?? 0) - 1e-9 && x <= 1))
   assert.ok(Math.abs(seen.at(-1)! - 1) < 1e-6)
 
   const next: Song = { ...song, bpm: 172 }

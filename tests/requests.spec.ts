@@ -59,8 +59,9 @@ test("“annulla e rallenta” è una risposta sola, e un solo passo indietro la
     "true",
   )
   await ask("again")
-  await expect(bpm(page)).toHaveValue("120")
+  await expect(bpm(page)).toHaveValue("96")
   await ask("again")
+  await expect(page.getByText("Nothing to redo")).toBeVisible()
   await expect(bpm(page)).toHaveValue("96")
   await ask("undo that")
   await expect(bpm(page)).toHaveValue("120")
