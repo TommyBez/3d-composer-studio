@@ -54,6 +54,7 @@ export function press(page: Page, e: Press<HTMLElement>) {
   const rubbing = e.button === 2 || (e.button === 0 && e.ctrlKey && mac)
   if ((e.button && !rubbing) || page.gesture || !e.isPrimary) return
   const finger = (page.finger = e.pointerType === "touch")
+  if (finger && page.moving) return
   page.measure()
   const point = page.point(e)
   // The scrollbars belong to the browser.

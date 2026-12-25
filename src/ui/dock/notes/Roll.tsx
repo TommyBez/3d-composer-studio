@@ -243,6 +243,7 @@ export const Roll = memo(function Roll({ id }: { id: TrackId }) {
         if (page.gesture?.begun && e.cancelable) e.preventDefault()
         return
       }
+      if (page.moving) return
       page.measure()
       page.finger = true
       const point = page.point(a)

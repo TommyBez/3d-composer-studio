@@ -740,10 +740,29 @@ test.describe("Con le dita", () => {
     await touch(1.1, 69)
     expect(brief(await notes())).toContainEqual([1, 69, 0.5])
     // Il dito che scorre porta altrove la pagina senza scrivere né spostare niente.
-    const top = await roll.evaluate((node) => node.scrollTop)
+    const place = () => roll.evaluate((node) => node.scrollTop)
+    // Without the finger the page goes on by itself for a while.
+    async function still() {
+      let last: number | undefined
+      for (let now = await place(); now !== last; now = await place()) {
+        last = now
+        await page.waitForTimeout(150)
+      }
+      return last!
+    }
+    const top = await place()
     await slide(await at(0.5, 72), await at(0.5, 69))
-    await expect.poll(() => roll.evaluate((node) => node.scrollTop)).toBeLessThan(top - 55)
+    await expect.poll(place).toBeLessThan(top - 55)
+    const there = await still()
     expect(await notes()).toHaveLength(3)
+    // Chi la ferma con un tocco mentre va da sola non scrive neanche lui.
+    const { x, y } = await at(3.5, 70)
+    await slide(await at(0.5, 66), await at(0.5, 73))
+    await tap.call(page.touchscreen, x, y)
+    expect(await still()).toBeGreaterThan(there + 100)
+    expect(await notes()).toHaveLength(3)
+    await roll.evaluate((node, top) => node.scrollTo(0, top), there)
+    await still()
     // Una nota toccata è scelta: da lì in poi il dito la porta con sé.
     await touch(2.5, 67)
     await slide(await at(2.5, 67), await at(1.5, 70))

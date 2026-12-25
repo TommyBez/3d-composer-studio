@@ -58,6 +58,8 @@ export class Page {
   value!: HTMLElement
   finger = false
   gesture?: Running
+  // When a hand has last moved the page, which then goes on by itself.
+  private swept = -Infinity
   private pointer?: Parameters<Page["hover"]>[0]
   private hovered?: Note
   // What a press would write, and the note whose place is lit on the ruler.
@@ -175,9 +177,14 @@ export class Page {
     })
   }
 
+  // A finger on it now wants to stop it, and nothing else.
+  get moving() {
+    return performance.now() - this.swept < 100
+  }
   scrolled = () => {
     const { scroller, view } = this
     if (view.left === scroller.scrollLeft && view.top === scroller.scrollTop) return
+    this.swept = performance.now()
     view.left = scroller.scrollLeft
     view.top = scroller.scrollTop
     this.keep()
