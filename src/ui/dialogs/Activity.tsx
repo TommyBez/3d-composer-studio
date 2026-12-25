@@ -63,9 +63,7 @@ export default function Activity() {
 // The notice at the bottom of the studio is behind this window.
 function Working() {
   const { studio: s } = useApp()
-  const { working } = useStore(s, (s) => ({
-    working: s.working || (s.recorder.analysing && "Finding the notes…"),
-  }))
+  const { working } = useStore(s, (s) => ({ working: s.working || s.recorder.task }))
   if (!working) return null
   return (
     <div className="activity-now" role="status">

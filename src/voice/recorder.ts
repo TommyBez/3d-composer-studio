@@ -44,7 +44,8 @@ type Callbacks = {
   // Until the song can be written: another recording may have begun meanwhile.
   unlocked: (signal: AbortSignal) => Promise<void>
   // What has been recorded, and the bars it belongs to, if not to all of them.
-  take: (take: Take, section?: Section) => void | Promise<void>
+  // A voice takes a while to join the one of the song.
+  take: (take: Take, signal: AbortSignal, section?: Section) => void | Promise<void>
   piano: (phrase: PianoPattern, section?: Section) => void
   melody: (target: MelodyTrack, notes: Note[], section?: Section) => void
 }
@@ -93,8 +94,8 @@ export class Recorder {
   private engine: Engine
   private detector?: PitchDetector<Float32Array>
   private window = new Float32Array(2048)
-  // Recordings whose notes are being found, one beside the other.
-  private analyses = new Set<AbortController>()
+  // What has been recorded and is not in the song yet, one beside the other.
+  private arrivals = new Map<AbortController, CaptureTarget>()
   private recent: Chunk[] = []
   private live?: {
     controller: AbortController
@@ -108,8 +109,11 @@ export class Recorder {
     this.engine = engine
   }
 
-  get analysing() {
-    return this.analyses.size > 0
+  // What is being done with it.
+  get task() {
+    const targets = [...this.arrivals.values()]
+    if (targets.some((target) => target !== "vocal")) return "Finding the notes…"
+    return targets.length ? "Preparing the voice…" : ""
   }
   get status() {
     const rec = this.recording
@@ -377,6 +381,8 @@ export class Recorder {
   async insert(data: Float32Array, rate: number, target: CaptureTarget, offset = 0, lap?: Section) {
     const controller = new AbortController()
     const { signal } = controller
+    this.arrivals.set(controller, target)
+    this.callbacks.changed()
     try {
       const { song: whole } = this.engine
       const song = lap ? songOf(whole, lap) : whole
@@ -391,13 +397,10 @@ export class Recorder {
       samples.set(data.subarray(0, length))
       const clean = prepareRecording(samples, rate)
       if (target === "vocal") {
-        await this.callbacks.unlocked(signal)
         const sung = { samples: align(clean, offset, beats), sampleRate: rate, bpm: song.bpm, beats }
-        await this.callbacks.take(sung, section)
+        await this.callbacks.take(sung, signal, section)
         return
       }
-      this.analyses.add(controller)
-      this.callbacks.changed()
       const { notes: raw, strikes } = await analysePhrase(clean, rate, signal)
       await this.callbacks.unlocked(signal)
       if (signal.aborted) return
@@ -414,11 +417,16 @@ export class Recorder {
     } catch (error) {
       if (!signal.aborted) this.callbacks.error(error instanceof Error ? error.message : "Invalid recording.")
     } finally {
-      if (this.analyses.delete(controller)) this.callbacks.changed()
+      this.arrivals.delete(controller)
+      this.callbacks.changed()
     }
   }
-  dropAnalyses() {
-    for (const analysis of this.analyses) analysis.abort()
+  dropArrivals() {
+    if (!this.arrivals.size) return
+    for (const controller of this.arrivals.keys()) controller.abort()
+    this.arrivals.clear()
+    // Nothing takes the place of the old part any more.
+    if (!this.recording) this.engine.withhold()
   }
 
   private endRecording() {
@@ -440,7 +448,7 @@ export class Recorder {
     this.engine.withhold()
   }
   reset() {
-    this.dropAnalyses()
+    this.dropArrivals()
     this.cancel()
   }
 }

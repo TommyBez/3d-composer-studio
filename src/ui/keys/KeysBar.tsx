@@ -416,8 +416,8 @@ function useComputerKeys() {
         s.notify("Strength " + Math.round(hands.velocity * 100) + "%")
       } else if (e.key === "Escape" && !s.projection) {
         // What is under way stops first.
-        const { listening, analysing } = s.recorder
-        if (listening || analysing || s.working || openLayer()) return
+        const { listening, task } = s.recorder
+        if (listening || task || s.working || openLayer()) return
         ui.set({ keys: false })
       } else if (!playing.has(e.code)) return
       e.preventDefault()

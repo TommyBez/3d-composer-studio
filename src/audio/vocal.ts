@@ -267,8 +267,8 @@ export async function punchIn(
   const ramp = Math.round(sampleRate / 100)
   let samples = new Float32Array(place(beats))
   if (old) {
-    // At the tempo and the rate of now, as it is heard.
-    const bare = setTrack(song, "vocal", { instrument: "original" })
+    // At the tempo and the rate of what has been sung, as it is heard.
+    const bare = setTrack({ ...song, bpm }, "vocal", { instrument: "original" })
     const { audio } = await prepareVocal(old, bare, sampleRate)
     samples = laidOut(audio.getChannelData(0), samples.length, ramp)
   }

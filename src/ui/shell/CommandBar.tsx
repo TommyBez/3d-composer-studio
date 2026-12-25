@@ -16,7 +16,7 @@ export const CommandBar = memo(function CommandBar({ large }: { large?: boolean 
     listening: s.recorder.listening,
     opening: s.recorder.opening,
     hasSound: !!s.hasSound,
-    working: s.working || (s.recorder.analysing ? "Finding the notes…" : ""),
+    working: s.working || s.recorder.task,
     locked: s.locked,
   }))
   const narrow = useLayout() === "narrow"

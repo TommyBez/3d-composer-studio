@@ -45,7 +45,7 @@ export function useShortcuts() {
     function escape() {
       const { recorder } = s
       if (recorder.listening || recorder.opening || s.locked) recorder.cancel()
-      else if (s.working || recorder.analysing) s.abortCommands()
+      else if (s.working || recorder.task) s.abortCommands()
       else if (s.projection) s.toggleProjection()
       else if (ui.view === "stage") ui.set({ view: "studio" })
       else return false

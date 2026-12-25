@@ -103,6 +103,9 @@ test("una ripresa di poche battute entra nella voce del brano senza scatti", asy
     return most
   }
   assert.ok(steepest(take.samples) < 1.1 * steepest(sung.samples), "nessuno scatto alle giunture")
+  // Both are at the tempo of what has been sung, even if the song has another by now.
+  const later = await punchIn(old, { ...song, bpm: 90 }, sung, { from: 8, to: 16 })
+  assert.ok(later.samples.every((x, i) => x === take.samples[i]))
   // Without a voice there is silence around what is sung.
   const alone = await punchIn(undefined, song, sung, { from: 8, to: 16 })
   assert.ok(alone.samples.subarray(0, 4 * rate).every((x) => !x) && alone.samples[5 * rate + 24] !== 0)

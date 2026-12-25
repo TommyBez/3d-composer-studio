@@ -111,6 +111,57 @@ test("dal microfono iniettato al loop, il conteggio si conclude e il microfono v
   expect(errors).toEqual([])
 })
 
+test("una voce che si sta unendo alla presa resta nel suo brano, e non si perde se se ne canta un'altra", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { Studio } = await import("/src/studio.ts")
+    const { prepareVocal } = await import("/src/audio/vocal.ts")
+    const { session, setTrack } = await import("/src/music/session.ts")
+    const sampleRate = 8000
+    const voice = (seconds: number, level: number) => new Float32Array(seconds * sampleRate).fill(level)
+    // The song has changed tempo after its take, which has to be stretched.
+    const song = { ...session(true), bpm: 120, progression: ["Am", "Am"] }
+    const take = { samples: voice(4.8, 0.2), sampleRate, bpm: 100, beats: 8 }
+    const sing = (s: InstanceType<typeof Studio>, bar: number) =>
+      s.recorder.insert(voice(2, 0.5), sampleRate, "vocal", 0, { from: bar * 4, to: bar * 4 + 4 })
+
+    const left = new Studio({ song, take })
+    const joining = sing(left, 0)
+    const tasks = [left.recorder.task]
+    left.newSong()
+    tasks.push(left.recorder.task)
+    await joining
+    const elsewhere = { tasks, take: !!left.project.take, notice: left.notice?.message }
+    left.dispose()
+
+    const s = new Studio({ song, take: { ...take } })
+    const first = sing(s, 0)
+    // The next bar is being sung when the first one is ready.
+    s.recorder.recording = {} as never
+    const old = s.project.take!
+    await prepareVocal(old, setTrack(song, "vocal", { instrument: "original" }), sampleRate)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const waiting = { untouched: s.project.take === old, notice: s.notice?.message }
+    s.recorder.recording = undefined
+    s.changed()
+    await Promise.all([first, sing(s, 1)])
+    const { samples, bpm } = s.project.take!
+    const levels = [1, 3].map((second) => samples[second * sampleRate])
+    s.dispose()
+    return { elsewhere, waiting, bpm, levels }
+  })
+  expect(result.elsewhere).toEqual({
+    tasks: ["Preparing the voice…", ""],
+    take: false,
+    notice: "New song",
+  })
+  expect(result.waiting).toEqual({ untouched: true, notice: undefined })
+  expect(result.bpm).toBe(120)
+  for (const level of result.levels) expect(level).toBeGreaterThan(0.7)
+})
+
 test("un rifiuto del microfono lascia disponibili i controlli manuali", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {

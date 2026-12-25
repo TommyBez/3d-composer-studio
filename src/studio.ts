@@ -679,7 +679,7 @@ export class Studio {
   abortCommands() {
     this.requests.forEach(({ controller }) => controller.abort())
     this.requests.clear()
-    this.recorder.dropAnalyses()
+    this.recorder.dropArrivals()
     this.working = ""
     this.changed()
   }
@@ -893,8 +893,14 @@ export class Studio {
     this.notify(name + " · " + count, labels.slice(0, 12).join("  "), false, "details")
     if (!this.playing) void this.play()
   }
-  private insertTake = async (sung: Take, section?: Section) => {
-    const take = section ? await punchIn(this.project.take, this.song, sung, section) : sung
+  private insertTake = async (sung: Take, signal: AbortSignal, section?: Section): Promise<void> => {
+    const { take: old } = this.project
+    const take = section ? await punchIn(old, this.song, sung, section) : sung
+    // After a change of tempo it takes seconds: there may be another song by now,
+    // another recording under way, or one that has changed the voice to join.
+    await this.unlocked(signal)
+    if (signal.aborted) return
+    if (section && this.project.take !== old) return this.insertTake(sung, signal, section)
     const song = section
       ? restBars(setTrack(this.song, "vocal", { enabled: true }), "vocal", barsOf(section), false)
       : setTrack(this.song, "vocal", { enabled: true, rests: undefined })
