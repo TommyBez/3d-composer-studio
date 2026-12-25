@@ -6,6 +6,7 @@ import {
   newId,
   renameSong,
   savedSongs,
+  watchSongs,
   type Saved,
 } from "../../music/library.ts"
 import { named, projectText } from "../../music/project.ts"
@@ -78,6 +79,9 @@ export function useSongs() {
   const { studio: s } = useApp()
   const { saved, open } = useStore(s, (s) => ({ saved: s.saved, open: s.project.id }))
   useEffect(() => void read(), [saved, open])
+  // They change in other tabs too, and from the list itself. A page that nobody
+  // sees reads them again when it is looked at.
+  useEffect(() => watchSongs(() => document.hidden || read()), [])
   return useSyncExternalStore(subscribe, () => view)
 }
 
@@ -91,7 +95,7 @@ export function duplicate(s: Studio, saved: Saved) {
   const copy = { ...saved, id: newId(), name, title: name, changed: saved.changed - 1 }
   all = all!.flatMap((song) => (song.id === saved.id ? [song, copy] : song))
   show()
-  copySong(saved.id, copy.id, name).then(read, unkept(s))
+  copySong(saved.id, copy.id, name).catch(unkept(s))
 }
 export function rename(s: Studio, saved: Saved, text: string) {
   const { name } = named(text)
@@ -100,7 +104,7 @@ export function rename(s: Studio, saved: Saved, text: string) {
   all = all!.map((song) => (song.id === saved.id ? now : song))
   show()
   if (saved.id === s.project.id) s.rename(text)
-  else renameSong(saved.id, name).then(read, unkept(s))
+  else renameSong(saved.id, name).catch(unkept(s))
 }
 const unkept = (s: Studio) => () => {
   s.error("This browser could not keep the change.")

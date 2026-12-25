@@ -129,6 +129,10 @@ export function watchSongs(changed: () => void) {
     watchers.delete(changed)
   }
 }
+function tell(id: string) {
+  tabs().postMessage(id)
+  watchers.forEach((changed) => changed())
+}
 
 type Saving = {
   draft?: boolean
@@ -273,8 +277,7 @@ async function rewrite(id: string, change: (row: Row) => Row, to = id) {
   const row = (await answer(songs.get(id))) as Row | undefined
   if (row) songs.put(change(row), to)
   await done
-  tabs().postMessage(to)
-  watchers.forEach((changed) => changed())
+  tell(to)
 }
 export const renameSong = (id: string, name?: string) =>
   rewrite(id, (row) => ({ ...row, name, changed: row.changed + 1 }))
@@ -287,6 +290,6 @@ export async function deleteSong(id: string) {
   const done = settled(tx)
   tx.objectStore("songs").delete(id)
   await done
-  watchers.forEach((changed) => changed())
+  tell(id)
   await tidy()
 }

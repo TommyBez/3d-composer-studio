@@ -484,6 +484,35 @@ test("la libreria cerca, apre, elimina e riporta i brani", async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test("l'elenco dei brani segue quello che accade in un'altra scheda", async ({ page, context }) => {
+  const { errors, saved } = await openStudio(page, { project: { song: session(true), name: "Aperto" } })
+  await saved()
+  await openLibrary(page)
+  const names = songs(page).locator("b")
+  await expect(names).toHaveText(["Aperto"])
+  const other = await context.newPage()
+  await openStudio(other)
+  await keep(other, [{ song: exampleSong("Vespers"), name: "Sera" }])
+  await expect(names).toHaveText(["Sera", "Aperto"])
+  await openLibrary(other)
+  await button(other, "Rename Sera").click()
+  await other.keyboard.type("Notte")
+  await other.keyboard.press("Enter")
+  await expect(names).toHaveText(["Notte", "Aperto"])
+  await button(other, "Delete Notte").click()
+  await other.keyboard.press("Escape")
+  await expect(names).toHaveText(["Aperto"])
+  // The start page has the same songs, the latest ones.
+  await page.keyboard.press("Escape")
+  await button(page, "Project menu").click()
+  await page.getByRole("menuitem", { name: "New song" }).click()
+  const own = page.getByRole("region", { name: "Your songs" }).getByRole("listitem")
+  await expect(own).toHaveCount(1)
+  await keep(other, [{ song: exampleSong("Nocturne"), name: "Alba" }])
+  await expect(own.first()).toContainText("Alba")
+  expect(errors).toEqual([])
+})
+
 test("il brano aperto si elimina e torna con la sua voce", async ({ page }) => {
   const song = session(true)
   song.tracks.vocal.enabled = true
