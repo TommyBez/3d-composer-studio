@@ -1,0 +1,123 @@
+.dock {
+  display: flex;
+  flex-direction: column;
+  max-height: max(120px, 100dvh - 304px);
+}
+.with-keys .dock {
+  max-height: max(120px, 100dvh - 422px);
+}
+.narrow .dock {
+  max-height: none;
+}
+.dock > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 7px;
+  border-bottom: 1px solid var(--line);
+}
+.dock.closed > header {
+  border-bottom: 0;
+}
+.dock [role="tablist"] {
+  display: flex;
+  gap: 2px;
+}
+.dock [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-s);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 630;
+  transition:
+    background var(--quick),
+    color var(--quick);
+}
+.dock [role="tab"]:hover {
+  color: var(--text);
+}
+.dock [role="tab"][aria-selected="true"] {
+  background: var(--control);
+  color: var(--text);
+}
+#dock-tools {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.dock-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+}
+.dock-page {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.dock-resize {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 4;
+  height: 7px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.dock-resize::after {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 34px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--pressed);
+  content: "";
+  opacity: 0;
+  translate: -50% 0;
+  transition: opacity var(--quick);
+}
+.dock-resize:hover::after,
+.dock-resize:focus-visible::after {
+  opacity: 1;
+}
+.dock-resize:focus-visible {
+  outline: none;
+}
+.dock-resize:focus-visible::after {
+  background: var(--text);
+}
+@media (pointer: coarse) {
+  .dock:not(.closed) > header {
+    height: 54px;
+    padding-top: 14px;
+  }
+  .dock [role="tab"] {
+    height: 32px;
+    padding: 0 12px;
+  }
+  .dock-resize {
+    height: 16px;
+  }
+  .dock-resize::after {
+    top: 6px;
+    width: 40px;
+    opacity: 1;
+  }
+}

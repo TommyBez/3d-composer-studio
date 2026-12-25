@@ -68,7 +68,8 @@ const scores = {
       "rhythm kick 0@78 8@65 10@55 | 0@75 6@50 11@68",
       "rhythm snare 4@75 7@28 12@72 15@25 | 4@74 9@30 12@76 14@28",
       "rhythm hat 0@60 2@38 4@58 6@35 8@62 10@38 12@56 14@40 | 0@58 2@35 4@60 6@38 8@55 10@40 12@62 14@36",
-      "rhythm crash 1| 0@42",
+      "rhythm crash 3| 0@42",
+      "rest drums 1-2",
     ],
     [
       "sound lead flute",

@@ -5,11 +5,11 @@ import { clamp, midiPitch, mod, noteName } from "../music/theory.ts"
 import { intensity, type Chunk } from "./input.ts"
 import { quantize, type VocalNote } from "./melody.ts"
 
-export function placeInLoop(notes: Note[], offset: number, beats: number) {
+export function placeInLoop(notes: Note[], offset: number, beats: number, from = 0) {
   return notes
     .map((note) => {
       const at = mod(note.at + offset, beats)
-      return { ...note, at, length: Math.min(note.length, beats - at) }
+      return { ...note, at: from + at, length: Math.min(note.length, beats - at) }
     })
     .sort((a, b) => a.at - b.at)
 }
@@ -25,10 +25,13 @@ export class TakeMonitor {
   private last = -Infinity
   private lastBin = -1
   private rate: number
+  // Where the bars that are sung begin in the song.
+  private from: number
 
-  constructor(target: CaptureTarget, rate: number) {
+  constructor(target: CaptureTarget, rate: number, from = 0) {
     this.part = { target, notes: [] }
     this.rate = rate
+    this.from = from
   }
 
   push(chunk: Chunk, song: Song, start: number, offset: number) {
@@ -43,7 +46,8 @@ export class TakeMonitor {
       const level = clamp(intensity(samples) * 5.5, 0, 1)
       if (bin !== this.lastBin) {
         this.lastBin = bin
-        this.part.notes.push({ at: mod(offset + bin / 6, beats), pitch: 60, length: 1 / 6, velocity: level })
+        const at = this.from + mod(offset + bin / 6, beats)
+        this.part.notes.push({ at, pitch: 60, length: 1 / 6, velocity: level })
       } else {
         const prev = this.part.notes.at(-1)!
         prev.velocity = Math.max(prev.velocity, level)
@@ -74,6 +78,6 @@ export class TakeMonitor {
       this.detected.push({ start: Math.max(0, elapsed - 0.022), end, midi, level: Math.min(1, level * 5) })
     }
     const stable = this.detected.filter((n) => n.end - n.start >= 0.071)
-    this.part.notes = placeInLoop(quantize(stable, song, target), offset, beats)
+    this.part.notes = placeInLoop(quantize(stable, song, target), offset, beats, this.from)
   }
 }

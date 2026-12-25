@@ -1,6 +1,6 @@
 //! Electronic basses: the lowest octave stays pure and centred, the movement
 //! happens above it.
-use super::osc::{saws, Stack, Steep};
+use super::osc::{Stack, Steep, Voices};
 use super::{fall, Key, Lanes};
 use crate::math::{saturate, sine, sines, step, Chunk, Filter, CHUNK};
 use crate::simd::F4;
@@ -8,7 +8,7 @@ use crate::simd::F4;
 // Detuned saws beating slowly against each other behind a dark filter. The
 // beat is measured in hertz, so low notes roll as calmly as high ones.
 pub struct Reese {
-    saws: Stack<1>,
+    saws: Voices<4>,
     phase: f32,
     tone: Steep,
 }
@@ -23,14 +23,13 @@ impl Reese {
         ];
         Self {
             phase: (key.elapsed * key.hz).fract(),
-            saws: Stack::new(key, 0.35, &voices),
+            saws: Voices::new(key, 0.35, voices),
             tone: Steep::new(),
         }
     }
     pub fn render(&mut self, key: &mut Key, left: &mut Chunk, right: &mut Chunk) {
         key.tune(|k, t| k.slide(t, 0.055));
-        self.saws
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saws.saws(&key.pitch, left, right);
         let t = key.time();
         let roll = 0.45 * key.motion * sine(t * 0.37 + 0.1) + 0.7 * fall(t, 0.07);
         let cutoff = (260. + 4.2 * key.hz) * key.open(3.2) * roll.exp2();
@@ -136,7 +135,7 @@ impl Fmbass {
 // eighth notes at 120 beats a minute in the middle. The wave restarts open at
 // every note, so equal notes always speak alike.
 pub struct Wobble {
-    saws: Stack<1>,
+    saws: Voices<4>,
     phase: f32,
     tone: Steep,
 }
@@ -150,14 +149,13 @@ impl Wobble {
         ];
         Self {
             phase: (key.elapsed * key.hz).fract(),
-            saws: Stack::new(key, 0.2, &voices),
+            saws: Voices::new(key, 0.2, voices),
             tone: Steep::new(),
         }
     }
     pub fn render(&mut self, key: &mut Key, left: &mut Chunk, right: &mut Chunk) {
         key.tune(|k, t| k.slide(t, 0.05));
-        self.saws
-            .render(&key.pitch, left, right, |_, _, p, dx| saws(p, dx));
+        self.saws.saws(&key.pitch, left, right);
         let rate = (4. * key.motion).exp2();
         let mouth = 0.5 + 0.5 * sine(key.time() * rate + 0.25);
         let cutoff = (90. + 1.5 * key.hz) * ((2.6 + 2.6 * key.energy) * mouth).exp2();

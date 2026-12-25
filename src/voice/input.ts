@@ -1,5 +1,6 @@
 import { clamp } from "../music/theory.ts"
-import { blockSize, EchoCanceller } from "./echo.ts"
+import { receiver, type Block, type Cleaned } from "./cleaning.ts"
+import { blockSize } from "./echo.ts"
 
 // `level` is how loud a voice may be in it, and `masking` the level under which
 // the speakers may explain the sound. All but the time may be corrected for a
@@ -14,8 +15,8 @@ export type Chunk = {
   corrected?: boolean
 }
 const captureReady = new WeakMap<AudioContext, Promise<void>>()
-// The room learnt with one microphone still holds when it is opened again.
-const rooms = new WeakMap<AudioContext, { device: string; echo: EchoCanceller }>()
+// It remembers the room, so it stays for the next time.
+let cleaner: Worker | undefined
 
 // A Bluetooth headset that also records drops its playback to call quality.
 // Prefer the computer's own microphone, or any other real one, and leave the
@@ -93,15 +94,20 @@ export async function connectMic(
       channelCountMode: "explicit",
       processorOptions: { size: blockSize(ctx.sampleRate) },
     })
-    const device = stream.getTracks()[0]?.label ?? ""
-    const room = rooms.get(ctx)
-    const echo = new EchoCanceller(ctx.sampleRate, room?.device === device ? room.echo : undefined)
-    rooms.set(ctx, { device, echo })
-    capture.port.onmessage = ({
-      data: { at, samples, left, right },
-    }: MessageEvent<Chunk & { left?: Float32Array; right?: Float32Array }>) =>
-      // Not a copy, because the canceller may still correct it.
-      onChunk(Object.assign(echo.process(samples, left, right), { at }))
+    const worker = (cleaner ??= new Worker(new URL("./echo.worker.ts", import.meta.url), {
+      type: "module",
+      name: "Microphone",
+    }))
+    worker.postMessage({ rate: ctx.sampleRate, device: stream.getTracks()[0]?.label ?? "" })
+    const receive = receiver(onChunk)
+    worker.onmessage = ({ data }: MessageEvent<Cleaned>) => receive(data)
+    capture.port.onmessage = ({ data }: MessageEvent<Block>) => {
+      const { samples, left, right } = data
+      worker.postMessage(
+        data,
+        [samples, left, right].flatMap((x) => (x ? [x.buffer] : [])),
+      )
+    }
     capture.onprocessorerror = onDisconnect
     source.connect(capture).connect(ctx.destination)
     playing?.connect(capture, 0, 1)
@@ -112,6 +118,7 @@ export async function connectMic(
         track.stop()
       }
       capture.port.onmessage = null
+      worker.onmessage = null
       capture.port.postMessage("stop")
       capture.port.close()
       source.disconnect()

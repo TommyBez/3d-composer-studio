@@ -1,0 +1,233 @@
+.inspector {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sound {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px 14px;
+}
+/* Side by side only in the editor, see below. */
+.sound-column {
+  display: contents;
+}
+.sound-column > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+}
+.sound-column > header h2 {
+  flex: 1;
+  font-size: 13.5px;
+}
+.dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sound-empty {
+  padding: 40px 32px;
+  color: var(--text-3);
+  text-align: center;
+  text-wrap: balance;
+}
+.instrument {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: 9px;
+  background: var(--control);
+}
+.instrument > .icon-button {
+  width: 28px;
+  height: 100%;
+}
+.instrument-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  height: 46px;
+  padding: 0 8px;
+  text-align: left;
+  transition: background var(--quick);
+}
+.instrument-name:hover:not(:disabled) {
+  background: var(--hover);
+}
+.instrument-name span {
+  min-width: 0;
+}
+.instrument-name b {
+  display: block;
+  font-weight: 650;
+}
+.instrument-name small {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.instrument-name svg {
+  flex: none;
+  color: var(--text-3);
+}
+.group {
+  padding-top: 9px;
+}
+.group > h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 20px;
+  margin-bottom: 6px;
+}
+.knobs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  justify-items: center;
+  row-gap: 10px;
+}
+.stepper {
+  display: grid;
+  grid-column: span 2;
+  align-content: end;
+  justify-items: center;
+}
+.stepper span {
+  display: flex;
+  align-items: center;
+  height: 34px;
+}
+.stepper b {
+  min-width: 2.4ch;
+  text-align: center;
+}
+.stepper small {
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+}
+.effects,
+.voices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.effects {
+  padding-top: 10px;
+}
+.part {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 5px 0 11px;
+  border-radius: 9px;
+  background: var(--control);
+}
+.part > span {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 620;
+}
+.part small {
+  display: block;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 550;
+}
+.part .icon-button {
+  width: 28px;
+}
+.bars-played {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 2px;
+  touch-action: pan-y;
+}
+.bars-played button {
+  height: 20px;
+  border-radius: 3px;
+  background: var(--control);
+  transition: background var(--quick);
+}
+.bars-played button[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--accent) 62%, var(--control));
+}
+/* Bars are counted by four. */
+.bars-played button:nth-child(4n + 1):not(:nth-child(16n + 1)) {
+  margin-left: 2px;
+}
+.bars-played button:hover:not(:disabled) {
+  background: var(--pressed);
+}
+.bars-played button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent);
+}
+@media (pointer: coarse) {
+  .bars-played {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .bars-played button {
+    height: 34px;
+  }
+  .bars-played button:nth-child(4n + 1):nth-child(8n + 1) {
+    margin-left: 0;
+  }
+}
+/* The editor of a tablet has room to the side: in columns everything is in sight. */
+@media (min-width: 760px) {
+  .dock-page .sound {
+    flex: 1 0 auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    padding: 0;
+  }
+  .dock-page .sound-column {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 14px 12px;
+  }
+  .dock-page .sound-column + .sound-column {
+    border-left: 1px solid var(--line);
+  }
+  .dock-page .sound-column > .group:first-child {
+    padding-top: 4px;
+  }
+}
+/* A long song stays within the panel. */
+.bars-played.crowded {
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+}
+.bars-played.crowded button {
+  height: 11px;
+  border-radius: 2px;
+}
+@media (pointer: coarse) {
+  .bars-played.crowded button {
+    height: 26px;
+  }
+}
+.button.wide {
+  width: 100%;
+  margin-top: 8px;
+}
+.voice {
+  display: grid;
+  gap: 9px;
+}
+.voice p {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.voice .row {
+  display: flex;
+  gap: 5px;
+}

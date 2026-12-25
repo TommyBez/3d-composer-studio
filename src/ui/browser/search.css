@@ -1,0 +1,45 @@
+.search-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+}
+.search-field > svg {
+  position: absolute;
+  left: 11px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.search-field .field {
+  width: 100%;
+  padding: 0 34px;
+  text-overflow: ellipsis;
+}
+.search-field .icon-button {
+  position: absolute;
+  right: 3px;
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .search-field .field {
+    height: 40px;
+    /* Anything smaller makes a phone zoom in on the field. */
+    font-size: 16px;
+  }
+}
+
+/* A line under the title, as soon as a list goes on above it. */
+@supports (animation-timeline: scroll()) {
+  .browser-list,
+  .browser-families,
+  .library-songs {
+    border-top: 1px solid transparent;
+    animation: goes-on linear both;
+    animation-timeline: scroll(self);
+    animation-range: 0 10px;
+  }
+  @keyframes goes-on {
+    to {
+      border-color: var(--edge);
+    }
+  }
+}

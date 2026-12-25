@@ -213,6 +213,10 @@ export const drumNames: Record<number, string> = {
   36: "Kick",
 }
 export const kitHits = [49, 51, 53, 46, 42, 44, 56, 48, 45, 41, 39, 37, 38, 36]
+// General MIDI has several numbers for the same piece of a kit.
+export const kitAlias: Record<number, number> = {
+  ...{ 35: 36, 40: 38, 43: 41, 47: 45, 50: 48, 52: 49, 55: 49, 57: 49, 59: 51 },
+}
 export const hitNames: Record<number, string> = {
   ...drumNames,
   31: "Snap",

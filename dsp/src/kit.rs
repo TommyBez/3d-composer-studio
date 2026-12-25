@@ -1,5 +1,5 @@
 use crate::math::{
-    pole, saturate, sine, step, Bank, Chunk, Filter, Modes, Noise, Stereo, INAUDIBLE,
+    pole, saturate, sine, step, Bank, Chunk, Filter, Modes, Noise, Stereo, CHUNK, INAUDIBLE,
 };
 use crate::simd::F4;
 use crate::{Driver, Note, Sound};
@@ -7,9 +7,14 @@ use crate::{Driver, Note, Sound};
 pub(crate) struct Kit {
     shell: Modes,
     jingles: Option<crate::jingles::Jingles>,
-    // Band, high, side and snare-wire filters of the same stick noise.
+    // Two plates pressed together stop each other, whatever the gate.
+    grip: f32,
+    grip_pole: f32,
+    // Band, high, side and snare-wire filters of the same stick noise. The
+    // last one is the lower wash of a cymbal instead.
     colors: Bank,
     damping: Filter,
+    skin: bool,
     snare: bool,
     rng: Noise,
     sweep: f32,
@@ -22,6 +27,8 @@ pub(crate) struct Kit {
     grain_pole: f32,
     edge: f32,
     edge_pole: f32,
+    wash: f32,
+    wash_pole: f32,
     width: f32,
     metallic: bool,
     pan: f32,
@@ -46,6 +53,7 @@ impl Kit {
         let (mut width, mut pan) = (0.11, 0.0);
         let (mut pressure, mut delta, mut sweep, mut glide, mut head) =
             (0.0, 0.0, 0.0, 0.021, 0.05);
+        let (mut wash, mut wash_length, mut grip) = (0., 1., f32::INFINITY);
         let mut second_hit = 0;
         let mut roll = 0.;
         let mut metallic = false;
@@ -59,8 +67,13 @@ impl Kit {
                         47.3 + variation * 1.52
                     };
                     pressure = if electronic { 1.08 } else { 0.787 };
-                    sweep = if electronic { 125. } else { 113. + 66. * v };
-                    glide = if electronic { 0.021 } else { 0.0098 };
+                    (sweep, glide) = (113. + 66. * v, 0.0098);
+                    if electronic {
+                        // A higher start falls sooner: whatever the drift, the
+                        // sub lands on the same phase of the bass line.
+                        let drift = 1. + 0.41 * variation;
+                        (sweep, glide) = (125. * drift, 0.021 / drift);
+                    }
                     head = if electronic { 0.125 } else { 0.05 };
                     shell.add(90. + 3. * variation, 0.27, 0.028, 0.0, 0.11);
                     shell.add(154. + 5. * variation, 0.355, 0.019, 0.0, 0.05);
@@ -70,12 +83,12 @@ impl Kit {
                         0.00052,
                         0.27,
                         if electronic { 0.6 } else { 0.531 },
-                        0.36,
-                        0.017,
-                        0.32 * v,
-                        0.0043,
-                        1850.,
-                        3640.,
+                        0.42,
+                        0.008,
+                        0.46 * v,
+                        0.0032,
+                        2100.,
+                        3100.,
                     )
                 }
                 38 => {
@@ -134,7 +147,16 @@ impl Kit {
                         }) as u32;
                     roll = if electronic { 0.82 } else { 0.615 * v };
                     (
-                        0.00039, 0.23, 0.590, 0.477, 0.034, 0.419, 0.0076, 4610., 6080.,
+                        0.00039,
+                        0.23,
+                        if electronic { 0.56 } else { 0.590 },
+                        // The snappy of a machine is as loud as its two tones.
+                        if electronic { 1.1 } else { 0.477 },
+                        if electronic { 0.041 } else { 0.034 },
+                        if electronic { 0.7 } else { 0.419 },
+                        0.0076,
+                        4610.,
+                        6080.,
                     )
                 }
                 37 => {
@@ -206,7 +228,7 @@ impl Kit {
                     let foot = n.midi == 44;
                     let crash = n.midi == 49;
                     metallic = true;
-                    width = if crash { 0.83 } else { 0.39 };
+                    width = if crash { 0.7 } else { 0.39 };
                     pan = if crash { 0.17 } else { -0.21 };
                     let sustain = if crash {
                         0.54
@@ -217,25 +239,46 @@ impl Kit {
                     } else {
                         0.032 + 0.009 * v
                     };
-                    // Close but non-harmonic modal pairs beat against each other.
+                    // Close but non-harmonic modal pairs beat against each
+                    // other, and the treble dies before the lower metal.
                     let brightness = 0.99 + 0.016 * variation;
                     for freq in [
                         1953., 3025., 3350., 4134., 4710., 5685., 6639., 7320., 9030., 10340.,
                         10660., 13750.,
                     ] {
                         let f = freq * brightness;
-                        let amp = if f < 4500. { 0.031 } else { 0.053 };
-                        let decay = sustain * (0.72 + 0.23 * rng.next());
+                        let amp = if f < 4500. { 0.019 } else { 0.042 };
+                        let amp = if electronic { 0.65 * amp } else { amp };
+                        let decay = sustain * (5200. / f).powf(0.4) * (0.72 + 0.23 * rng.next());
                         let pos = rng.next() * 0.51;
                         shell.add(f, amp, decay, pos, rng.next());
                         shell.add(f * 1.024, amp, decay * 1.31, -pos, rng.next());
                     }
-                    let volume = if crash {
-                        0.231
-                    } else if open {
-                        0.136
+                    (wash, wash_length) = if crash {
+                        (0.36, sustain * 1.7)
+                    } else if electronic {
+                        (0.4, sustain * 0.9)
                     } else {
-                        0.144
+                        (0.22, sustain * 1.1)
+                    };
+                    if !open && !crash {
+                        grip = 0.06;
+                    }
+                    let bright = if crash {
+                        9100.
+                    } else if foot {
+                        6900.
+                    } else {
+                        13270.
+                    };
+                    let volume = if crash {
+                        0.26
+                    } else if open {
+                        0.153
+                    } else if electronic {
+                        0.167
+                    } else {
+                        0.18
                     };
                     (
                         0.00067,
@@ -250,11 +293,11 @@ impl Kit {
                         },
                         volume,
                         0.488,
-                        sustain * 0.86,
+                        sustain * if crash { 0.6 } else { 0.7 },
                         if foot { 0.12 } else { 0.353 },
                         0.014,
-                        if foot { 6900. } else { 13270. },
-                        if foot { 5100. } else { 9770. },
+                        bright,
+                        if foot { 5100. } else { 0.735 * bright },
                     )
                 }
             };
@@ -269,22 +312,24 @@ impl Kit {
             } else {
                 None
             },
+            grip: 1.,
+            grip_pole: pole(grip * n.length, n.rate),
+            skin: matches!(n.midi, 36 | 38),
             snare: n.midi == 38,
             colors: Bank::new([
                 Filter::new(filter * tone, 1.15, n.rate),
                 Filter::new(highpass * tone, 0.71, n.rate),
                 Filter::new(highpass * tone * 1.25, 0.69, n.rate),
-                Filter::new(1210. * tone, 1.17, n.rate),
+                if metallic {
+                    let low = if electronic { 4100. } else { 2700. };
+                    Filter::new(low * tone, 0.6, n.rate)
+                } else {
+                    Filter::new(1210. * tone, 1.17, n.rate)
+                },
             ]),
             damping: Filter::new(5480. * tone, 0.83, n.rate),
             rng,
-            sweep: sweep
-                * if electronic {
-                    1. + 0.41 * variation
-                } else {
-                    1.
-                }
-                / n.rate,
+            sweep: sweep / n.rate,
             delta: delta / n.rate,
             sweep_pole: pole(glide, n.rate),
             phase: 0.0,
@@ -294,6 +339,8 @@ impl Kit {
             grain_pole: pole(grain_length * n.length, n.rate),
             edge: edge * tone,
             edge_pole: pole(edge_length, n.rate),
+            wash,
+            wash_pole: pole(wash_length * n.length, n.rate),
             width,
             metallic,
             pan,
@@ -304,16 +351,29 @@ impl Kit {
     }
 
     pub fn render(&mut self, left: &mut Chunk, right: &mut Chunk) {
+        // The short envelopes of a long stroke must reach zero: left to fade
+        // they become denormal numbers, a hundred times slower.
+        for level in [&mut self.edge, &mut self.grain, &mut self.wash] {
+            if *level < 1e-9 {
+                *level = 0.;
+            }
+        }
         self.shell.render(left, right);
         if let Some(jingles) = self.jingles.as_mut() {
-            jingles.render(left, right);
-            if jingles.is_silent() {
+            let (mut l, mut r) = ([0.; CHUNK], [0.; CHUNK]);
+            jingles.render(&mut l, &mut r);
+            for i in 0..CHUNK {
+                left[i] += l[i] * self.grip;
+                right[i] += r[i] * self.grip;
+                self.grip *= self.grip_pole;
+            }
+            if jingles.is_silent() || self.grip < INAUDIBLE {
                 self.jingles = None;
             }
         }
         // A long gate outlives most strikes: only the head, or nothing at all,
         // is left once the noise is below -140 dB.
-        if self.second_hit > 0 || self.grain + self.edge > INAUDIBLE {
+        if self.second_hit > 0 || self.grain + self.edge + self.wash > INAUDIBLE {
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                 let (center, side) = self.hiss();
                 *l += center - side;
@@ -359,13 +419,69 @@ impl Kit {
             0.85 * band + 0.34 * high
         };
         let mut center = self.grain * hiss + self.edge * high;
+        if self.metallic {
+            center += self.wash * bands.fourth();
+            self.wash *= self.wash_pole;
+        }
         if self.snare {
-            let transient = bands.fourth() * (1.33 * self.edge + 0.23 * self.grain);
-            center = self.damping.tick(center + transient).0;
+            center += bands.fourth() * (1.33 * self.edge + 0.23 * self.grain);
+        }
+        // A skin gives way under the stick: no contact is as short as noise.
+        if self.skin {
+            center = self.damping.tick(center).0;
         }
         let side = (self.grain + self.edge) * stereo;
         self.grain *= self.grain_pole;
         self.edge *= self.edge_pole;
         (center, side)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{init, note, Sound, ENGINE, SOUNDS};
+
+    // The mono output of one stroke at 48 kHz.
+    fn stroke(sound: Sound, key: u32, gate: f32, seed: u32, seconds: f32) -> Vec<f32> {
+        init(48000.);
+        let id = SOUNDS.iter().position(|s| *s == sound).unwrap() as u32;
+        note(id, key, 0.8, gate, 0., 0., seed, 0.5, 0.5, 0.5, 0.5);
+        ENGINE.with(|state| {
+            let mut e = state.borrow_mut();
+            let mut out = vec![];
+            while out.len() < (seconds * 48000.) as usize {
+                e.render(128);
+                out.extend((0..128).map(|i| 0.5 * (e.output[i] + e.output[i + 128])));
+            }
+            out
+        })
+    }
+    fn product(a: &[f32], b: &[f32]) -> f32 {
+        a.iter().zip(b).map(|(a, b)| a * b).sum()
+    }
+
+    #[test]
+    fn a_closed_hat_stops_whatever_its_gate() {
+        for sound in [Sound::Acoustic, Sound::Machine] {
+            let tail = |key| {
+                let out = stroke(sound, key, 0.5, 9, 0.6);
+                product(&out[9600..], &out[9600..]) / product(&out, &out)
+            };
+            let (closed, open) = (tail(42), tail(46));
+            assert!(closed < 1e-3 && open > 1e-2, "{sound:?} {closed} {open}");
+        }
+    }
+
+    #[test]
+    fn the_sub_of_every_stroke_has_the_same_phase() {
+        // The bass line adds to one kick as much as to the next.
+        let sub = |seed| stroke(Sound::Machine, 36, 0.3, seed, 0.3).split_off(2880);
+        let first = sub(1);
+        for seed in 2..12 {
+            let other = sub(seed);
+            let power = product(&first, &first) * product(&other, &other);
+            let likeness = product(&first, &other) / power.sqrt();
+            assert!(likeness > 0.95, "{seed} {likeness}");
+        }
     }
 }

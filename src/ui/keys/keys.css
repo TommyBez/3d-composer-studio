@@ -1,0 +1,253 @@
+/* The keys to play by hand, above the request bar. */
+.keys-bar {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr) auto;
+  gap: 12px;
+  height: 112px;
+  padding: 10px 10px 10px 14px;
+}
+.keys-track {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.keys-track > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.keys-track .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.keys-track b {
+  font-weight: 650;
+}
+.keys-track > small {
+  padding-left: 16px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.keys-octave {
+  display: flex;
+  align-items: center;
+  margin-top: auto;
+  margin-left: 6px;
+}
+.keys-octave b {
+  min-width: 4ch;
+  text-align: center;
+}
+.keys-none {
+  align-self: center;
+  color: var(--text-3);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.piano,
+.pads {
+  position: relative;
+  min-width: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.piano button,
+.pads button {
+  overflow: hidden;
+  background: #2c2c34;
+  color: var(--text-3);
+  transition: background var(--quick);
+}
+.piano button {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--at) * 100% / var(--whites));
+  width: calc(100% / var(--whites) - 1.5px);
+  border-radius: 3px 3px 5px 5px;
+}
+.piano .black {
+  bottom: 40%;
+  z-index: 1;
+  width: calc(62% / var(--whites));
+  border-radius: 0 0 4px 4px;
+  background: #0b0b0d;
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.piano kbd,
+.piano small {
+  position: absolute;
+  right: 0;
+  bottom: 5px;
+  left: 0;
+  font: 600 11px/1 var(--sans);
+  text-align: center;
+}
+.piano kbd + small {
+  bottom: 21px;
+  font-size: 9.5px;
+}
+.piano i {
+  position: absolute;
+  bottom: 37px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+}
+.piano .black i {
+  bottom: 20px;
+}
+.piano .tone i {
+  background: var(--accent);
+}
+.piano .sounding,
+.pads .sounding {
+  background: color-mix(in oklab, var(--accent) 45%, #2c2c34);
+  transition: none;
+}
+.piano .down,
+.pads .down {
+  background: var(--accent);
+  color: var(--on-accent);
+  transition: none;
+}
+.piano .down i {
+  background: var(--on-accent);
+}
+
+.pads {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+/* The pieces struck most often lie in the row nearer to the player. */
+.pads.kit {
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(7, minmax(0, 1fr));
+  grid-auto-flow: row;
+}
+.pads.kit button:nth-child(-n + 7) {
+  grid-row: 2;
+}
+.pads button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 11px;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pads kbd {
+  color: inherit;
+  font: 600 11px/1 var(--sans);
+  opacity: 0.6;
+}
+
+.keys-take {
+  display: grid;
+  grid-template: "record close" 34px "options options" 34px / minmax(0, 1fr) auto;
+  align-content: space-between;
+  gap: 6px;
+  width: 254px;
+}
+.keys-record {
+  grid-area: record;
+  justify-content: center;
+}
+.keys-record svg {
+  color: var(--record);
+}
+.keys-record.on,
+.keys-record.on:hover:not(:disabled) {
+  background: var(--record);
+  color: #fff;
+}
+.keys-record.on svg {
+  color: #fff;
+}
+.keys-close {
+  grid-area: close;
+}
+.keys-options {
+  display: flex;
+  grid-area: options;
+  align-items: center;
+  gap: 4px;
+}
+.keys-options .select {
+  flex: 1;
+}
+.with-keys .notices {
+  bottom: calc(184px + env(safe-area-inset-bottom));
+}
+
+.stage .keys-bar {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  background: rgb(16 16 19 / 0.92);
+}
+.medium .keys-bar {
+  grid-template-columns: 116px minmax(0, 1fr) auto;
+}
+.medium .keys-take {
+  width: 214px;
+}
+.narrow .keys-bar {
+  grid-template: "track take" auto "surface surface" 118px / minmax(0, 1fr) auto;
+  gap: 8px;
+  height: auto;
+  padding: 8px;
+}
+.narrow .keys-track {
+  display: grid;
+  grid-area: track;
+  grid-template: "name octave" "sound octave" / minmax(0, 1fr) auto;
+  align-items: center;
+  padding-left: 4px;
+}
+.narrow .keys-octave {
+  grid-area: octave;
+  margin: 0;
+}
+.narrow .keys-take {
+  display: flex;
+  grid-area: take;
+  gap: 2px;
+  width: auto;
+}
+.narrow .piano,
+.narrow .pads,
+.narrow .keys-none {
+  grid-area: surface;
+}
+.narrow.with-keys .notices {
+  bottom: calc(294px + env(safe-area-inset-bottom));
+}
+.popover .keys-options {
+  padding: 8px;
+}
+@media (hover: none) {
+  .piano kbd,
+  .pads kbd {
+    display: none;
+  }
+  .piano small {
+    bottom: 7px;
+  }
+}
+@media (max-height: 479px) {
+  .narrow .keys-bar {
+    grid-template-rows: auto 84px;
+  }
+}

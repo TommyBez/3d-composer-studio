@@ -20,6 +20,7 @@
   "dependencies": {
     "@fontsource-variable/manrope": "5.3.2",
     "@fontsource/ibm-plex-mono": "5.3.2",
+    "@mediabunny/mp3-encoder": "1.66.8",
     "lucide-react": "1.94.0",
     "mediabunny": "1.66.8",
     "pitchy": "4.1.0",

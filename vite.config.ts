@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => ({
   ],
   server: { fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.models/**"] } },
   optimizeDeps: {
-    include: ["pitchy", "lucide-react", "react-dom/client", "mediabunny"],
+    include: ["pitchy", "lucide-react", "react-dom/client", "mediabunny", "@mediabunny/mp3-encoder"],
   },
   build: {
     target: "es2023",
@@ -55,6 +55,9 @@ export default defineConfig(({ mode }) => ({
           groups: [
             { name: "interface", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
             { name: "project-format", test: /node_modules[\\/]zod[\\/]/ },
+            // What the first screen shares with the windows would otherwise
+            // arrive in dozens of tiny files.
+            { name: "studio", tags: ["$initial"] },
           ],
         },
       },

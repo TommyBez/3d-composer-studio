@@ -1,4 +1,14 @@
-import { test, expect } from "@playwright/test"
+import { test, expect, type Page } from "@playwright/test"
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+const bpm = (page: Page) => page.getByRole("spinbutton", { name: "BPM" })
+const nothingToUndo = (page: Page) => expect(button(page, "Undo")).toHaveAttribute("aria-disabled", "true")
+async function openActivity(page: Page) {
+  await button(page, "Details").click()
+  const activity = page.getByRole("dialog", { name: "Activity" })
+  await expect(activity).toBeVisible()
+  return activity
+}
 
 test("l’API rifiuta le richieste da altri siti", async ({ request }) => {
   const headers = { "X-Studio": "1" }
@@ -26,12 +36,12 @@ test("un errore del modello non fa partire musica sostitutiva", async ({ page })
   await page.getByLabel("Music request").press("Enter")
   await expect(page.getByRole("alert")).toHaveText("Compositore disconnesso")
   expect(calls).toEqual([{ prompt, state: expect.any(String) }])
-  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled()
-  await expect(page.getByRole("button", { name: "Play · Space" })).toBeVisible()
-  await expect(page.locator(".bpm")).toContainText("120")
-  await page.getByRole("button", { name: "Activity", exact: true }).click()
-  await expect(page.locator(".history")).toContainText(prompt)
-  await expect(page.locator(".history")).toContainText("Compositore disconnesso")
+  // Nothing has begun: the page still asks what to play.
+  await expect(page.getByRole("heading", { name: "What do you want to hear?" })).toBeVisible()
+  await expect(button(page, "Pause")).toHaveCount(0)
+  const activity = await openActivity(page)
+  await expect(activity).toContainText(prompt)
+  await expect(activity).toContainText("Compositore disconnesso")
 })
 
 test("una sequenza non valida non avvia mai un altro giro o una melodia automatica", async ({ page }) => {
@@ -48,17 +58,18 @@ test("una sequenza non valida non avvia mai un altro giro o una melodia automati
   const input = page.getByLabel("Music request")
   await input.fill("Un notturno sul piano")
   await input.press("Enter")
-  await expect(page.getByText("Song unchanged · See activity")).toBeVisible()
-  await expect(page.locator(".bpm")).toContainText("120")
-  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled()
-  await expect(page.getByRole("button", { name: "Play · Space" })).toBeVisible()
+  await expect(page.getByText("Song unchanged")).toBeVisible()
+  await expect(button(page, "Pause")).toHaveCount(0)
   await input.fill("Accendi il piano e alzalo")
   await input.press("Enter")
-  await expect(page.getByText("One change rejected · See activity")).toBeVisible()
-  await expect(page.locator(".bpm")).toContainText("94")
-  await page.getByRole("button", { name: "Activity", exact: true }).click()
-  await expect(page.locator(".history")).toContainText("Unrecognized chord · NonValido")
-  await page.locator(".history summary").first().click()
-  await expect(page.locator(".history pre").first()).toContainText("pitch piano high")
+  await expect(page.getByText("One change rejected")).toBeVisible()
+  await expect(bpm(page)).toHaveValue("94")
+  const activity = await openActivity(page)
+  await expect(activity).toContainText("Unrecognized chord · NonValido")
+  await expect(activity).toContainText("pitch piano high")
+  await page.keyboard.press("Escape")
+  // The first answer has left nothing behind, not even a step to take back.
+  await button(page, "Undo").click()
+  await nothingToUndo(page)
   expect(i).toBe(2)
 })

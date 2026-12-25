@@ -1,0 +1,135 @@
+.dialog.help-dialog {
+  width: min(960px, calc(100vw - 24px));
+}
+.help-dialog .contents {
+  container-type: inline-size;
+}
+.help-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px 36px;
+  outline: none;
+}
+.help-page h3 {
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.help-words,
+.help-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.help-words {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.help-words h3 {
+  color: var(--text);
+}
+.help-words p {
+  margin-bottom: 10px;
+  text-wrap: pretty;
+}
+
+.help-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.help-copy small {
+  color: var(--text-3);
+}
+
+.help-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  counter-reset: step;
+}
+.help-steps li {
+  position: relative;
+  padding-left: 22px;
+  counter-increment: step;
+  text-wrap: pretty;
+}
+.help-steps li::before {
+  position: absolute;
+  left: 0;
+  color: var(--text-3);
+  font-weight: 650;
+  content: counter(step);
+}
+
+.help-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.help-requests button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  background: var(--control);
+  text-align: left;
+  text-wrap: pretty;
+  transition:
+    background var(--quick),
+    color var(--quick);
+}
+.help-requests button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.help-requests span {
+  flex: 1;
+}
+.help-requests svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.help-keys dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.help-keys p {
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-wrap: pretty;
+}
+.help-keys dd {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+.help-keys dd > span {
+  color: var(--text-3);
+}
+
+@container (max-width: 780px) {
+  .help-page {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .help-words {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 520px) {
+  .help-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

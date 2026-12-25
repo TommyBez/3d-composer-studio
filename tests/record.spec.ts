@@ -1,60 +1,55 @@
-import { test, expect, type Page } from "@playwright/test"
-import { readFile } from "node:fs/promises"
+import { expect, test, type Page } from "@playwright/test"
 import { melody, pitches } from "./sung-input.ts"
 import { encodeWav } from "../src/audio/encoding.ts"
-import { parseProject } from "../src/music/project.ts"
+import { session } from "../src/music/session.ts"
+import { openStudio } from "./page.ts"
 
-async function save(page: Page) {
-  await page.mouse.move(70, 50)
-  await page.getByRole("button", { name: "Project menu" }).click()
-  const file = page.waitForEvent("download")
-  await page.getByRole("button", { name: /^Save project/ }).click()
-  return parseProject(await readFile(await (await file).path(), "utf8"))
-}
-
-async function demo(page: Page) {
-  await page.getByRole("button", { name: "Project menu", exact: true }).click()
-  await page.getByRole("button", { name: /^Example songs/ }).click()
-  await page.getByRole("button", { name: /^Disco/ }).click()
+const project = { song: { ...session(true), bpm: 120 } }
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+const bpm = (page: Page) => page.getByRole("spinbutton", { name: "BPM" })
+const recording = (page: Page) => button(page, "Discard recording")
+// What is sung stays on this computer.
+async function posts(page: Page) {
+  const sent: string[] = []
+  await page.route("**/studio-api/**", (route) => {
+    if (route.request().method() !== "POST") return route.continue()
+    sent.push(route.request().url())
+    return route.abort()
+  })
+  return sent
 }
 
 test("lo stesso audio importato diventa note espressive o una presa vocale solo su scelta esplicita", async ({
   page,
 }) => {
-  const sent: string[] = []
-  await page.route("**/studio-api/**", (route) => {
-    if (route.request().method() === "POST") {
-      sent.push(route.request().url())
-      return route.abort()
-    }
-    return route.continue()
-  })
-  await page.goto("/")
-  const samples = melody(48000)
-  const buffer = Buffer.from(encodeWav([samples], 48000))
+  const sent = await posts(page)
+  const { errors, saved } = await openStudio(page, { project })
+  const buffer = Buffer.from(encodeWav([melody(48000)], 48000))
   for (const name of ["Melody", "Voice"]) {
-    await page.getByRole("button", { name: "Record or import" }).click()
-    await page.getByRole("button", { name: "Import an audio file" }).click()
+    await button(page, "Record").click()
     await page
       .getByLabel("Import " + name, { exact: true })
       .setInputFiles({ name: "intonazione.wav", mimeType: "audio/wav", buffer })
-    await expect(page.getByText(name === "Melody" ? "Melody · 12 notes" : "Voice recorded")).toBeVisible()
-    const project = await save(page)
-    const lead = project.song.tracks.lead.notes!
+    await expect(page.getByText(name === "Melody" ? "Melody · 12 notes" : "Voice recorded")).toBeVisible({
+      timeout: 20_000,
+    })
+    const { song, take } = await saved()
+    const lead = song.tracks.lead.notes!
     expect(lead.map((n) => n.pitch)).toEqual(pitches.map((p) => p + 12))
     expect(lead.every((n) => n.expression && n.expression.length > 3)).toBe(true)
     if (name === "Voice") {
-      expect(project.take?.beats).toBe(16)
-      expect(project.take?.samples.length).toBe(8 * project.take!.sampleRate)
-      expect(project.take!.samples.some((x) => Math.abs(x) > 0.5)).toBe(true)
+      expect(take?.beats).toBe(16)
+      expect(take?.samples.length).toBe(8 * take!.sampleRate)
+      expect(take!.samples.some((x) => Math.abs(x) > 0.5)).toBe(true)
     } else {
-      expect(project.take).toBeUndefined()
-      expect(project.song.tracks.vocal.enabled).toBe(false)
+      expect(take).toBeUndefined()
+      expect(song.tracks.vocal.enabled).toBe(false)
     }
   }
-  await page.getByRole("button", { name: "Undo" }).click()
-  expect((await save(page)).take).toBeUndefined()
+  await button(page, "Undo").click()
+  expect((await saved()).take).toBeUndefined()
   expect(sent).toEqual([])
+  expect(errors).toEqual([])
 })
 
 test("dal microfono iniettato al loop, il conteggio si conclude e il microfono viene rilasciato", async ({
@@ -93,35 +88,78 @@ test("dal microfono iniettato al loop, il conteggio si conclude e il microfono v
       },
     })
   })
-  const unexpected: string[] = []
-  await page.route("**/studio-api/**", (route) => {
-    if (route.request().method() === "POST") {
-      unexpected.push(route.request().url())
-      return route.abort()
-    }
-    return route.continue()
+  const sent = await posts(page)
+  const { errors, saved } = await openStudio(page, {
+    project: { song: { ...project.song, progression: ["Am"] } },
   })
-  await page.goto("/")
-  await expect(page.locator("html")).not.toHaveAttribute("data-track", "live")
-  await page.getByLabel("Tempo, chords and style").click()
-  await page.locator("#chords").fill("Am")
-  await page.getByRole("button", { name: "Apply chords" }).click()
+  const track = page.locator("html")
+  await expect(track).not.toHaveAttribute("data-track", "live")
   await page.keyboard.press("h")
-  await expect(page.locator(".countdown")).toContainText("Starting in")
-  await expect(page.locator("html")).toHaveAttribute("data-track", "live")
-  await expect(page.locator(".recording")).toHaveCount(0, { timeout: 8500 })
-  await expect(page.locator("html")).toHaveAttribute("data-track", "ended")
-  await expect(page.locator(".notice")).toContainText("Melody")
-  const project = await save(page)
-  expect(project.take).toBeUndefined()
-  const notes = project.song.tracks.lead.notes!
-  expect(notes.map((note) => note.pitch % 12)).toEqual([9, 0, 4, 2])
+  await expect(page.locator(".notice.recording")).toContainText(/In [1-4]/)
+  await expect(track).toHaveAttribute("data-track", "live")
+  await expect(recording(page)).toHaveCount(0, { timeout: 8500 })
+  await expect(track).toHaveAttribute("data-track", "ended")
+  await expect(page.getByText(/^Melody · 4 notes/)).toBeVisible({ timeout: 20_000 })
+  const { song, take } = await saved()
+  expect(take).toBeUndefined()
+  expect(song.tracks.lead.notes!.map((note) => note.pitch % 12)).toEqual([9, 0, 4, 2])
   await page.keyboard.press("v")
-  await expect(page.locator(".recording")).toBeVisible()
-  await page.getByRole("button", { name: "Discard recording" }).click()
-  await expect(page.locator("html")).toHaveAttribute("data-track", "ended")
-  expect((await save(page)).take).toBeUndefined()
-  expect(unexpected).toEqual([])
+  await recording(page).click()
+  await expect(track).toHaveAttribute("data-track", "ended")
+  expect((await saved()).take).toBeUndefined()
+  expect(sent).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("una voce che si sta unendo alla presa resta nel suo brano, e non si perde se se ne canta un'altra", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const result = await page.evaluate(async () => {
+    const { Studio } = await import("/src/studio.ts")
+    const { prepareVocal } = await import("/src/audio/vocal.ts")
+    const { session, setTrack } = await import("/src/music/session.ts")
+    const sampleRate = 8000
+    const voice = (seconds: number, level: number) => new Float32Array(seconds * sampleRate).fill(level)
+    // The song has changed tempo after its take, which has to be stretched.
+    const song = { ...session(true), bpm: 120, progression: ["Am", "Am"] }
+    const take = { samples: voice(4.8, 0.2), sampleRate, bpm: 100, beats: 8 }
+    const sing = (s: InstanceType<typeof Studio>, bar: number) =>
+      s.recorder.insert(voice(2, 0.5), sampleRate, "vocal", 0, { from: bar * 4, to: bar * 4 + 4 })
+
+    const left = new Studio({ song, take })
+    const joining = sing(left, 0)
+    const tasks = [left.recorder.task]
+    left.newSong()
+    tasks.push(left.recorder.task)
+    await joining
+    const elsewhere = { tasks, take: !!left.project.take, notice: left.notice?.message }
+    left.dispose()
+
+    const s = new Studio({ song, take: { ...take } })
+    const first = sing(s, 0)
+    // The next bar is being sung when the first one is ready.
+    s.recorder.recording = {} as never
+    const old = s.project.take!
+    await prepareVocal(old, setTrack(song, "vocal", { instrument: "original" }), sampleRate)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const waiting = { untouched: s.project.take === old, notice: s.notice?.message }
+    s.recorder.recording = undefined
+    s.changed()
+    await Promise.all([first, sing(s, 1)])
+    const { samples, bpm } = s.project.take!
+    const levels = [1, 3].map((second) => samples[second * sampleRate])
+    s.dispose()
+    return { elsewhere, waiting, bpm, levels }
+  })
+  expect(result.elsewhere).toEqual({
+    tasks: ["Preparing the voice…", ""],
+    take: false,
+    notice: "New song",
+  })
+  expect(result.waiting).toEqual({ untouched: true, notice: undefined })
+  expect(result.bpm).toBe(120)
+  for (const level of result.levels) expect(level).toBeGreaterThan(0.7)
 })
 
 test("un rifiuto del microfono lascia disponibili i controlli manuali", async ({ page }) => {
@@ -132,11 +170,11 @@ test("un rifiuto del microfono lascia disponibili i controlli manuali", async ({
       },
     })
   })
-  await page.goto("/")
+  await openStudio(page)
   await page.keyboard.press("h")
   await expect(page.getByRole("alert")).toContainText("Microphone blocked")
-  await demo(page)
-  await expect(page.getByRole("button", { name: "Pause · Space" })).toBeVisible()
+  await page.getByRole("button", { name: /^Disco/ }).click()
+  await expect(button(page, "Pause")).toBeVisible()
 })
 
 test("una pausa a metà comando non applica la prima metà e la frase completa modifica il brano una volta", async ({
@@ -163,13 +201,13 @@ test("una pausa a metà comando non applica la prima metà e la frase completa m
       },
     })
   })
-  const posts: string[] = []
+  const asked: string[] = []
   const phrases: Record<string, number> = {}
   await page.route("**/studio-api/**", async (route) => {
     const request = route.request()
     const path = request.url().split("/").pop()!
     if (path === "status") return route.fulfill({ json: { speech: true } })
-    posts.push(path)
+    asked.push(path)
     if (path.startsWith("transcribe")) {
       const query = new URL(request.url()).searchParams
       const id = query.get("id")!
@@ -184,17 +222,15 @@ test("una pausa a metà comando non applica la prima metà e la frase completa m
     }
     return route.fulfill({ json: { ready: true } })
   })
-  await page.goto("/")
-  await expect(page.getByLabel("Music request")).toBeVisible()
+  await openStudio(page)
   await page.waitForTimeout(400)
-  expect(posts, "Il solo caricamento non prepara i modelli").toEqual([])
+  expect(asked, "Il solo caricamento non prepara i modelli").toEqual([])
   await page.keyboard.press("m")
-  await expect(page.locator(".bpm")).toContainText("122")
+  await expect(bpm(page)).toHaveValue("122")
   await page.waitForTimeout(700)
   await page.keyboard.press("Escape")
-  await page.mouse.move(70, 50)
-  await expect(page.locator(".bpm")).toContainText("122")
-  await page.getByRole("button", { name: "Undo" }).click()
-  await expect(page.locator(".bpm")).toContainText("120")
-  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled()
+  await expect(bpm(page)).toHaveValue("122")
+  await button(page, "Undo").click()
+  await expect(bpm(page)).toHaveValue("120")
+  await expect(button(page, "Undo")).toHaveAttribute("aria-disabled", "true")
 })

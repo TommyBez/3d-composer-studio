@@ -7,7 +7,7 @@ import {
   roleOf,
   roles,
   trackIds,
-  trackName,
+  usualName,
   type Song,
   type TrackId,
 } from "../music/session.ts"
@@ -25,9 +25,13 @@ function chunk(name: string, data: number[]) {
   return [...bytes(name), length >>> 24, (length >>> 16) & 255, (length >>> 8) & 255, length & 255, ...data]
 }
 type Event = { tick: number; bytes: number[] }
-function track(events: Event[], name: string, end: number) {
-  const label = bytes(name)
-  const stream = [0, 255, 3, ...variable(label.length), ...label]
+function words(type: number, text: string) {
+  const label = bytes(text)
+  return [0, 255, type, ...variable(label.length), ...label]
+}
+function track(events: Event[], name: string, end: number, instrument?: string) {
+  const stream = words(3, name)
+  if (instrument) stream.push(...words(4, instrument))
   let last = 0
   for (const event of events.sort((a, b) => a.tick - b.tick)) {
     stream.push(...variable(event.tick - last), ...event.bytes)
@@ -56,7 +60,9 @@ function seats(ids: TrackId[]) {
   })
 }
 
-function partEvents(song: Song, id: TrackId, notes: Score[TrackId], channel: number) {
+// The drums tracks share a channel, and so its fader: `full` is where it is,
+// and the tracks that are lower play softer.
+function partEvents(song: Song, id: TrackId, notes: Score[TrackId], channel: number, full: number) {
   const part = song.tracks[id]
   const end = loopBeats(song) * ppq
   const events: Event[] = []
@@ -66,14 +72,27 @@ function partEvents(song: Song, id: TrackId, notes: Score[TrackId], channel: num
       { tick: 0, bytes: [176 + channel, 7, Math.round(127 * part.volume)] },
       { tick: 0, bytes: [176 + channel, 10, Math.round(63.5 * (part.pan + 1))] },
     )
+  const level = channel === 9 && full ? part.volume / full : 1
+  const played = notes.map((note) => ({
+    note,
+    start: Math.round(note.at * ppq),
+    pitch: channel === 9 ? (standardHit[note.pitch] ?? note.pitch) : note.pitch,
+  }))
+  // A key goes up before it goes down again, or the end of the first note
+  // would stop the second.
+  const again = new Map<number, number>()
+  const limits = played.map(() => end)
+  for (let i = played.length - 1; i >= 0; i--) {
+    const { pitch, start } = played[i]
+    limits[i] = Math.min(end, again.get(pitch) ?? end)
+    again.set(pitch, start)
+  }
   // Sung hooks are monophonic. Use conventional +/- two semitone pitch
   // bend and CC 11, and reset both before the following note.
   const bends = roleOf(id) === "lead" || roleOf(id) === "bass"
-  for (const n of notes) {
-    const start = Math.round(n.at * ppq)
-    const stop = Math.min(end, Math.max(start + 1, Math.round((n.at + n.length) * ppq)))
-    const velocity = Math.max(1, Math.round(127 * n.velocity * (channel === 9 ? part.volume : 1)))
-    const pitch = channel === 9 ? (standardHit[n.pitch] ?? n.pitch) : n.pitch
+  for (const [i, { note: n, start, pitch }] of played.entries()) {
+    const stop = Math.max(start + 1, Math.min(limits[i], Math.round((n.at + n.length) * ppq)))
+    const velocity = Math.max(1, Math.round(127 * n.velocity * level))
     if (bends && n.expression) {
       const points = n.expression
       for (const [j, [cents, level]] of points.entries()) {
@@ -121,15 +140,19 @@ export function encodeMidi(song: Song) {
   // The drums tracks share one channel, and so the kit of the first. Zero is
   // the standard kit, already there.
   const kit = ids.find((id) => roleOf(id) === "drums")
+  const beaten = ids.filter((id) => !isPitched(id))
+  const full = Math.max(0, ...beaten.map((id) => song.tracks[id].volume))
   for (const [i, id] of ids.entries()) {
     const { port, channel } = places[i]
     const sound = song.tracks[id].instrument
     const program = entry(sound as SynthSound).gm
-    const events = partEvents(song, id, notes[id], channel)
+    const events = partEvents(song, id, notes[id], channel, full)
     if (id === kit && program) events.unshift({ tick: 0, bytes: [201, program] })
+    if (id === beaten[0]) events.unshift({ tick: 0, bytes: [185, 7, Math.round(127 * full)] })
     if (ports) events.unshift({ tick: 0, bytes: [255, 33, 1, port] })
-    const name = trackName(id) + (isExtra(id) ? " - " + instruments[sound] : "")
-    list.push(track(events, name, end))
+    const usual = usualName(id) + (isExtra(id) ? " - " + instruments[sound] : "")
+    const name = song.tracks[id].name ?? usual
+    list.push(track(events, name, end, instruments[sound]))
   }
   return new Uint8Array([...chunk("MThd", [0, 1, 0, list.length, ppq >> 8, ppq & 255]), ...list.flat()])
 }

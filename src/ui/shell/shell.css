@@ -1,0 +1,831 @@
+/* The page: one bar above, one below, the studio in tiles between them. */
+.app {
+  position: relative;
+  display: grid;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) max(var(--gap), env(safe-area-inset-right))
+    max(var(--gap), env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
+  gap: var(--gap);
+  overflow: hidden;
+  isolation: isolate;
+}
+.app.studio.wide {
+  grid-template:
+    "top top" 50px
+    "arranger monitor" auto
+    "arranger inspector" minmax(0, 1fr)
+    "dock inspector" auto
+    "bottom bottom" auto / minmax(0, 1fr) 312px;
+}
+.app.studio.medium {
+  grid-template:
+    "top" 50px
+    "arranger" minmax(0, 1fr)
+    "dock" auto
+    "bottom" auto / minmax(0, 1fr);
+}
+.app.studio.narrow {
+  grid-template:
+    "top" auto
+    "main" minmax(0, 1fr)
+    "bottom" auto / minmax(0, 1fr);
+}
+.app.stage,
+.app.starting {
+  grid-template:
+    "top" auto
+    "main" minmax(0, 1fr)
+    "bottom" auto / minmax(0, 1fr);
+}
+.top {
+  grid-area: top;
+  min-width: 0;
+}
+.bottom {
+  display: grid;
+  grid-area: bottom;
+  gap: var(--gap);
+  min-width: 0;
+}
+.arranger {
+  grid-area: arranger;
+}
+.dock {
+  grid-area: dock;
+}
+.inspector {
+  grid-area: inspector;
+}
+.narrow .arranger,
+.narrow .dock {
+  grid-area: main;
+}
+.tile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--tile);
+  background: var(--surface);
+}
+
+/* The three-dimensional score: a window of the studio, or the whole page. */
+.monitor {
+  position: relative;
+  grid-area: monitor;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--tile);
+  background: #000;
+}
+.monitor canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.monitor .icon-button {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  background: rgb(8 8 10 / 0.55);
+  opacity: 0;
+  transition: opacity var(--quick);
+}
+.monitor:hover .icon-button,
+.monitor .icon-button:focus-visible {
+  opacity: 1;
+}
+.app.medium.studio .monitor,
+.app.narrow.studio .monitor {
+  display: none;
+}
+.stage .monitor,
+.starting .monitor {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+.shading {
+  display: none;
+}
+.stage .shading,
+.starting .shading {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  display: block;
+  background: linear-gradient(rgb(8 8 10 / 0.72), transparent 110px calc(100% - 150px), rgb(8 8 10 / 0.78));
+  pointer-events: none;
+  transition: opacity var(--calm);
+}
+
+.stage .top,
+.stage .bottom {
+  transition:
+    opacity var(--calm),
+    translate var(--calm);
+}
+.clean .shading,
+.clean .top,
+.clean .bottom {
+  opacity: 0;
+  pointer-events: none;
+}
+.clean .top {
+  translate: 0 -8px;
+}
+.clean .bottom {
+  translate: 0 8px;
+}
+.clean {
+  cursor: none;
+}
+
+/* Top bar */
+.topbar {
+  display: grid;
+  /* A long name gives way to everything else. */
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: 14px;
+  height: 50px;
+  padding: 0 4px 0 2px;
+}
+.topbar-side {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.topbar-side.end {
+  gap: 8px;
+  justify-content: flex-end;
+}
+/* An icon has its own air around it. */
+.topbar-side.end .icon-button {
+  margin: 0 -6px;
+}
+.brand {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 7px 0 8px;
+  border-radius: var(--radius);
+  color: var(--text-3);
+  transition: background var(--quick);
+}
+.brand:hover,
+.brand[aria-expanded="true"] {
+  background: var(--control);
+}
+.project-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.project-name input {
+  width: 100%;
+  min-width: 60px;
+  height: 30px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  field-sizing: content;
+  font-size: 13.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  transition: background var(--quick);
+}
+.project-name input:hover {
+  background: var(--control);
+}
+.project-name input:focus {
+  background: var(--control);
+  outline: 1.5px solid var(--text-3);
+  outline-offset: -1.5px;
+}
+.save-light {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--good);
+}
+.save-light.saving {
+  background: var(--text-3);
+}
+.save-light.failed {
+  background: var(--hot);
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.play {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 34px;
+  margin: 0 3px;
+  border-radius: 9px;
+  background: var(--text);
+  color: var(--on-accent);
+  transition: background var(--quick);
+}
+.play:hover {
+  background: #fff;
+}
+.play:active {
+  background: #d9d8d4;
+}
+.armed .play {
+  background: var(--record);
+  color: #fff;
+}
+.icon-button.record svg {
+  width: 15px;
+  fill: var(--record);
+  stroke: none;
+}
+.icon-button.record.on {
+  background: var(--record);
+}
+.icon-button.record.on svg {
+  fill: #fff;
+}
+.icon-button.active[aria-pressed="true"] {
+  color: var(--good);
+}
+
+/* What a musician looks at from the other side of the room. */
+.display {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 4px 0 12px;
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.display > * + * {
+  margin-left: 2px;
+}
+.readout {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-right: 8px;
+  white-space: nowrap;
+}
+.readout b {
+  min-width: 5.4ch;
+  font-size: 17px;
+}
+.readout small {
+  min-width: 13ch;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.select.bare select {
+  background: none;
+}
+.select.bare select:hover:not(:disabled) {
+  background: var(--control);
+}
+.style-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 150px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background var(--quick);
+}
+.style-button:hover {
+  background: var(--control);
+}
+.style-button svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.master-meter {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius);
+  transition: background var(--quick);
+}
+.master-meter:hover,
+.master-meter[aria-expanded="true"] {
+  background: var(--control);
+}
+.master-meter > .digits {
+  min-width: 5ch;
+  font-size: 12px;
+  text-align: right;
+}
+.master-meter small {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.pair {
+  display: flex;
+  flex: none;
+}
+.stage .display,
+.stage .segmented {
+  background: rgb(14 14 17 / 0.82);
+  box-shadow: none;
+}
+
+/* The name of the song takes the room that is left: the middle of the bar gives
+   up the middle of the page, and a meter that the master has too its place. */
+@media (max-width: 1240px), (max-width: 1440px) and (pointer: coarse) {
+  .topbar {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+  .master-meter {
+    display: none;
+  }
+}
+@media (max-width: 1360px) {
+  .topbar {
+    gap: 8px;
+  }
+  .readout small {
+    display: none;
+  }
+}
+@media (max-width: 1079px) {
+  .medium .display .select {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .medium.stage .style-button {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .medium .style-button,
+  .medium .pair {
+    display: none;
+  }
+}
+@media (max-width: 860px), (max-width: 1023px) and (pointer: coarse) {
+  .medium .export {
+    gap: 0;
+    width: 38px;
+    padding: 0;
+    font-size: 0;
+  }
+}
+
+/* The request bar */
+.command {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-height: 46px;
+  padding: 7px 8px;
+  border-radius: 12px;
+  background: var(--surface);
+  transition: background var(--quick);
+}
+.command:focus-within {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.command .speak,
+.command .send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  transition: background var(--quick);
+}
+.command .speak {
+  background: var(--control);
+  color: var(--text);
+}
+.command .speak:hover:not(:disabled) {
+  background: var(--hover);
+}
+.command.listening .speak {
+  background: var(--record);
+  color: #fff;
+}
+.command .send {
+  background: var(--text);
+  color: var(--on-accent);
+}
+.command .send:disabled {
+  background: var(--control);
+  color: var(--text-3);
+  opacity: 1;
+}
+.command > .keys {
+  align-self: center;
+}
+.grow {
+  position: relative;
+  display: grid;
+  flex: 1;
+  align-self: center;
+  min-width: 0;
+  max-height: 168px;
+  overflow: auto;
+}
+.grow::after {
+  visibility: hidden;
+  content: attr(data-text) " ";
+}
+.grow::after,
+.grow textarea {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 2px;
+  font-size: 13.5px;
+  font-weight: 520;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.grow textarea {
+  overflow: hidden;
+  resize: none;
+  border: 0;
+  background: none;
+  outline: none;
+}
+.hearing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 13px;
+  pointer-events: none;
+}
+.happened {
+  align-self: center;
+  min-width: 0;
+  max-width: 60%;
+  color: var(--text-3);
+}
+.happened:empty {
+  margin-left: -8px;
+}
+.happened p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.happened b {
+  margin-right: 6px;
+  color: var(--text-2);
+  font-weight: 560;
+}
+.command .count {
+  align-self: center;
+  color: var(--text-3);
+  font-size: 11px;
+}
+.stage .command {
+  width: min(760px, 100%);
+  margin: 0 auto 10px;
+  background: rgb(16 16 19 / 0.9);
+}
+.mic-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+}
+.mic-level i {
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--record);
+  transform: scaleY(0.1);
+}
+.spin {
+  animation: spin 900ms linear infinite;
+}
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* What has just happened */
+.notices {
+  position: absolute;
+  right: 12px;
+  bottom: calc(66px + env(safe-area-inset-bottom));
+  left: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.notice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(100%, 640px);
+  min-height: 38px;
+  padding: 7px 14px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #26262d;
+  box-shadow: var(--float);
+  font-size: 13px;
+  font-weight: 620;
+  text-align: left;
+  pointer-events: auto;
+}
+/* What needs no answer stays out of the way of the finger. */
+.notice.passing {
+  pointer-events: none;
+}
+/* A long name on the button gives way to the words beside it. */
+.notice:has(.button) > span {
+  flex: none;
+  max-width: min(60vw, 420px);
+}
+.notice .button {
+  min-width: 0;
+  max-width: 280px;
+  background: var(--pressed);
+}
+.notice .button + .icon-button {
+  margin: 0 -7px 0 -4px;
+}
+.notice > svg {
+  flex: none;
+}
+.notice small {
+  display: block;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 520;
+}
+.notice.progress b {
+  display: inline-block;
+  min-width: 5ch;
+  text-align: right;
+}
+.notice.problem > svg {
+  color: var(--hot);
+}
+.notice.recording {
+  gap: 12px;
+  padding: 6px 8px 6px 16px;
+}
+.notice.recording b {
+  min-width: 7ch;
+  text-align: right;
+}
+.recording-light {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--record);
+  animation: blink 1.1s ease-in-out infinite alternate;
+}
+.recording-line {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--record);
+  scale: 0 1;
+  transform-origin: left;
+}
+@keyframes blink {
+  to {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .notice {
+    animation: rise 180ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+}
+
+/* Small screens */
+.narrow .topbar {
+  grid-template: "song song end" auto "transport display display" auto / auto minmax(0, 1fr) auto;
+  gap: 4px 6px;
+  height: auto;
+  padding: 6px 0 2px;
+}
+.narrow .topbar-side {
+  grid-area: song;
+}
+.narrow .topbar-side.end {
+  grid-area: end;
+}
+.narrow .transport {
+  grid-area: transport;
+  gap: 0;
+}
+.narrow .display {
+  grid-area: display;
+  justify-content: space-between;
+  min-width: 0;
+  padding-left: 10px;
+}
+.narrow .style-button {
+  min-width: 0;
+  padding: 0 6px;
+}
+.narrow .display .select,
+.narrow .topbar .segmented,
+.narrow .topbar .master-meter {
+  display: none;
+}
+.narrow .readout {
+  padding-right: 4px;
+}
+/* The playhead says where one is: the name of the style is worth more. */
+@media (max-width: 429px) {
+  .narrow .readout,
+  .narrow .display .caption {
+    display: none;
+  }
+  .narrow .display {
+    padding-left: 4px;
+  }
+}
+/* A phone on its side has the width for a single row, not the height for two. */
+@media (min-width: 700px) {
+  .narrow .topbar {
+    grid-template: "song transport display end" auto / minmax(0, 1fr) auto auto auto;
+  }
+}
+.narrow .export {
+  gap: 0;
+  width: 38px;
+  padding: 0;
+  font-size: 0;
+}
+.narrow .bottom {
+  gap: 4px;
+}
+.narrow.stage .command {
+  margin-bottom: 0;
+}
+.narrow .command > .keys {
+  display: none;
+}
+.panes {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+.panes button {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  height: 46px;
+  padding-top: 5px;
+  border-radius: 9px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 620;
+}
+.panes button[aria-current] {
+  color: var(--text);
+}
+.narrow .notices {
+  bottom: calc(112px + env(safe-area-inset-bottom));
+}
+
+/* A telephone enlarges the page around any smaller text that is written in. */
+@media (pointer: coarse) {
+  .grow::after,
+  .grow textarea,
+  .project-name input {
+    font-size: 16px;
+  }
+  .topbar-side .icon-button {
+    width: 34px;
+  }
+}
+
+.drop-area {
+  position: fixed;
+  inset: 10px;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 24px;
+  border: 1.5px dashed var(--text-3);
+  border-radius: 14px;
+  background: none;
+  color: var(--text);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--quick),
+    overlay var(--quick) allow-discrete,
+    display var(--quick) allow-discrete;
+}
+.drop-area::backdrop {
+  background: rgb(8 8 10 / 0.88);
+}
+.drop-area:popover-open {
+  display: grid;
+  place-items: center;
+  opacity: 1;
+}
+@starting-style {
+  .drop-area:popover-open {
+    opacity: 0;
+  }
+}
+.drop-area > div {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+}
+.drop-area strong {
+  margin-bottom: 6px;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.drop-area p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.fault {
+  display: grid;
+  gap: 12px;
+  place-content: center;
+  justify-items: center;
+  height: 100%;
+  min-height: 90px;
+  padding: 16px;
+  color: var(--text-2);
+  text-align: center;
+}
+.fault.page {
+  height: 100dvh;
+}
+.fault h1 {
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.fault p {
+  max-width: 46ch;
+  text-wrap: pretty;
+}
+.fault > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 6px;
+}

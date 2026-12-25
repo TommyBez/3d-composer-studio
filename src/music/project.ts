@@ -1,14 +1,17 @@
 // The small build: same rules and results, without the parts this page never uses.
 import * as z from "zod/mini"
 import {
+  echoes,
   feels,
   instruments,
   styles,
   isTrackId,
   maxBars,
+  maxTrackName,
   maxTracks,
   roleOf,
   roles,
+  spaces,
   tracks,
   validFigure,
   type Instrument,
@@ -21,8 +24,8 @@ import { maxNotes, maxStrokes } from "./notation.ts"
 import { parseChord } from "./theory.ts"
 
 const maxBeats = 4 * maxBars
-// The longest loop at the slowest tempo is over two minutes of voice.
-export const maxFile = 80_000_000
+// The longest song at the slowest tempo is over nine minutes of voice.
+export const maxFile = 150_000_000
 
 const pct = z.number().check(z.minimum(0), z.maximum(1))
 const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
@@ -39,6 +42,7 @@ const note = z.object({
 })
 const stroke = z.object({ at: start, length: z.number().check(z.gt(0), z.maximum(4)), velocity: pct })
 const channel = z.object({
+  name: z.optional(z.string().check(z.minLength(1), z.maxLength(maxTrackName))),
   enabled: z.boolean(),
   solo: z.boolean(),
   volume: pct,
@@ -50,6 +54,11 @@ const channel = z.object({
   release: z.optional(pct),
   touch: z.optional(pct),
   motion: z.optional(pct),
+  low: z.optional(pct),
+  mid: z.optional(pct),
+  high: z.optional(pct),
+  comp: z.optional(pct),
+  drive: z.optional(pct),
   octave: integer(-2, 2),
   // The players of a role start from different variations, one each.
   variant: integer(0, maxTracks - 1),
@@ -63,7 +72,21 @@ const channel = z.object({
       })
       .check(z.refine((p) => p.strokes.every((h) => h.at < p.period))),
   ),
+  rests: z.optional(
+    z
+      .array(integer(0, maxBars - 1))
+      .check(z.refine((bars) => bars.every((bar, i) => !i || bar > bars[i - 1]))),
+  ),
   instrument: z.enum(Object.keys(instruments) as Instrument[]),
+})
+const master = z.object({
+  low: z.optional(pct),
+  mid: z.optional(pct),
+  high: z.optional(pct),
+  glue: z.optional(pct),
+  warmth: z.optional(pct),
+  width: z.optional(pct),
+  loudness: z.optional(pct),
 })
 const chord = z.string().check(
   z.maxLength(18),
@@ -81,6 +104,10 @@ const songSchema = z
     volume: pct,
     leslie: z.boolean(),
     phaser: z.boolean(),
+    space: z.optional(z.enum(spaces)),
+    echo: z.optional(z.literal(echoes)),
+    repeats: z.optional(pct),
+    master: z.optional(master),
     tracks: z.record(z.string().check(z.refine(isTrackId)), channel),
   })
   .check(
@@ -98,9 +125,16 @@ const songSchema = z
         }),
     ),
   )
+export const maxName = 80
+export const validateSong = (song: unknown): Song => songSchema.parse(song)
+// A name that cannot be used is not worth losing the song.
+export function named(name: unknown): Pick<Project, "name"> {
+  const clean = typeof name === "string" && name.trim().slice(0, maxName).trim()
+  return clean ? { name: clean } : {}
+}
 const header = z.object({ sampleRate: integer(8000, 96000), bpm, beats: integer(1, maxBeats) })
 
-function validateTake(take: Take) {
+export function validateTake(take: Take) {
   header.parse(take)
   if (
     !(take.samples instanceof Float32Array) ||
@@ -112,104 +146,37 @@ function validateTake(take: Take) {
   return take
 }
 
-export function projectText({ song, take }: Project) {
+// The browser does it many times faster, where it can.
+type Native = { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> }
+function toBase64(bytes: Uint8Array & { toBase64?: () => string }) {
+  if (bytes.toBase64) return bytes.toBase64()
+  let base64 = ""
+  for (let i = 0; i < bytes.length; i += 12000)
+    base64 += btoa(String.fromCharCode(...bytes.subarray(i, i + 12000)))
+  return base64
+}
+function fromBase64(text: string) {
+  const native = (Uint8Array as Native).fromBase64
+  return native ? native.call(Uint8Array, text) : Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+}
+
+export function projectText({ song, take, name }: Project) {
   let vocal
   if (take) {
     const { samples, ...meta } = take
     const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)
-    let base64 = ""
-    for (let i = 0; i < bytes.length; i += 12000)
-      base64 += btoa(String.fromCharCode(...bytes.subarray(i, i + 12000)))
-    vocal = { ...meta, base64 }
+    vocal = { ...meta, base64: toBase64(bytes) }
   }
-  return JSON.stringify({ format: "helium-1", song, vocal })
+  return JSON.stringify({ format: "helium-1", name, song, vocal })
 }
 
 export function parseProject(text: string): Project {
   if (text.length > maxFile) throw new Error("The file is too large.")
   const data = JSON.parse(text)
   if (data?.format !== "helium-1") throw new Error("Unrecognized project format.")
-  const song: Song = songSchema.parse(data.song)
-  if (!data.vocal) return { song }
+  const song = validateSong(data.song)
+  if (!data.vocal) return { song, ...named(data.name) }
   const info = header.parse(data.vocal)
-  const raw = atob(data.vocal.base64)
-  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0))
-  const take = validateTake({ ...info, samples: new Float32Array(bytes.buffer) })
-  return { song, take }
-}
-
-let open: Promise<IDBDatabase> | undefined
-function database() {
-  open ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("helium-3d-composer", 1)
-    request.onupgradeneeded = () => request.result.createObjectStore("session")
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
-  })
-  return open
-}
-
-// A take weighs megabytes and never changes, while the song is saved after each
-// edit. Keep them in separate records and write the take only when the store
-// holds another one. The identifier is compared inside the same transaction:
-// a second tab may have replaced the take since our last save.
-const takeIds = new WeakMap<Take, string>()
-
-export async function saveProject({ song, take }: Project) {
-  const db = await database()
-  let takeId: string | undefined
-  const fresh = !!take && !takeIds.has(take)
-  if (take) {
-    takeId = takeIds.get(take) ?? crypto.randomUUID()
-    takeIds.set(take, takeId)
-  }
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("session", "readwrite")
-    const store = tx.objectStore("session")
-    store.put({ song, takeId }, "current")
-    if (fresh) {
-      // Often the last save of a page that is closing: queue everything now, as
-      // the answer to a read would come too late.
-      store.put(take, "take")
-      store.put(takeId, "takeId")
-      tx.commit()
-    } else if (take) {
-      const stored = store.get("takeId")
-      stored.onsuccess = () => {
-        if (stored.result === takeId) return
-        store.put(take, "take")
-        store.put(takeId, "takeId")
-      }
-    } else {
-      store.delete("take")
-      store.delete("takeId")
-    }
-    tx.oncomplete = () => resolve()
-    tx.onabort = () => reject(tx.error)
-  })
-}
-export async function loadProject() {
-  const db = await database()
-  return new Promise<Project | undefined>((resolve, reject) => {
-    const tx = db.transaction("session", "readonly")
-    const store = tx.objectStore("session")
-    const current = store.get("current")
-    const recording = store.get("take")
-    tx.onabort = () => reject(tx.error)
-    tx.oncomplete = () => {
-      try {
-        const data = current.result
-        if (!data) return resolve(undefined)
-        const song = songSchema.parse(data.song)
-        // Projects saved by earlier versions carry the take inside.
-        const saved = data.takeId ? recording.result : data.take
-        if (data.takeId && !saved) throw new Error("Invalid recording.")
-        const take = saved ? validateTake(saved) : undefined
-        if (take && data.takeId) takeIds.set(take, data.takeId)
-        resolve({ song, take })
-      } catch (error) {
-        reject(error)
-      }
-    }
-  })
+  const take = validateTake({ ...info, samples: new Float32Array(fromBase64(data.vocal.base64).buffer) })
+  return { song, take, ...named(data.name) }
 }

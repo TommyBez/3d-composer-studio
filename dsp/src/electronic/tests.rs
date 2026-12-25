@@ -1,5 +1,6 @@
-use super::osc::{chopped, pulses, saws, synced};
+use super::osc::{chopped, synced, Voice, Voices};
 use super::*;
+use crate::math::Edges;
 use crate::{init, note, Engine, ENGINE, SOUNDS};
 
 const RATES: [f32; 3] = [44100., 48000., 96000.];
@@ -129,6 +130,40 @@ fn the_highest_notes_survive_the_rate_of_a_headset() {
             }
         }
     }
+}
+
+#[test]
+fn no_circuit_leaves_an_offset() {
+    for (id, sound) in mine() {
+        for motion in [0.1, 0.9] {
+            let play = Play {
+                midi: range(sound)[1],
+                length: 3.,
+                motion,
+                ..PLAIN
+            };
+            for x in fresh(id, 48000., &play, 2.) {
+                let held = &x[24000..];
+                let window = |i: usize| 1. - (std::f64::consts::TAU * i as f64 / 72000.).cos();
+                let mean = held.iter().enumerate().map(|(i, x)| window(i) * *x as f64);
+                let mean = mean.sum::<f64>() / 72000.;
+                let power = held.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / 72000.;
+                let offset = 20. * (mean.abs() / power.sqrt()).log10();
+                assert!(offset < -55., "{sound:?} {motion} {offset}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_turning_speakers_come_to_rest() {
+    let id = SOUNDS.iter().position(|s| *s == Sound::Gospel).unwrap() as u32;
+    let play = Play {
+        length: 0.3,
+        ..PLAIN
+    };
+    let first = fresh(id, 48000., &play, 2.);
+    assert!(first.iter().all(|x| x[72000..].iter().all(|x| *x == 0.)));
 }
 
 const POINTS: usize = 120;
@@ -273,28 +308,88 @@ fn a_connected_note_starts_from_the_previous_pitch() {
     }
 }
 
-type Wave = fn(F4, F4) -> F4;
+// A wave alone at an exact number of cycles in the window, which leaves its
+// harmonics apart from everything that folds back.
+const CYCLES: usize = 257;
+fn wave(draw: impl Fn(usize, &mut Edges, &mut Voice, &Chunk)) -> Vec<f32> {
+    let mut key = Key::new(&Note {
+        gesture: Gesture::default(),
+        sound: Sound::Supersaw,
+        midi: 60,
+        hz: 1.,
+        v: 1.,
+        rate: 1.,
+        elapsed: 0.,
+        gate: 1.,
+        glide: 0.,
+        seed: 1,
+        touch: 0.5,
+        motion: 0.5,
+        length: 1.,
+    });
+    let mut voice = Voices::new(&mut key, 0., [(1., 1., 0.)]);
+    let mut out = vec![];
+    while out.len() < WINDOW + 64 {
+        let (mut left, mut right) = ([0.; CHUNK], [0.; CHUNK]);
+        let pitch = [CYCLES as f32 / WINDOW as f32; CHUNK];
+        voice.render(&pitch, &mut left, &mut right, &draw);
+        out.extend_from_slice(&left);
+    }
+    out.split_off(64)
+}
+
+#[test]
+fn the_highest_notes_add_nothing_between_their_partials() {
+    use Sound::*;
+    // Half the note at the top of the keyboard, for the sounds that carry an
+    // octave below it. At this rate what folds back falls between two partials.
+    let half = 1046.5023;
+    let rate = 42.5 * half;
+    let play = Play {
+        midi: 96,
+        length: 2.,
+        motion: 0.,
+        ..PLAIN
+    };
+    for sound in [
+        Organ,
+        Poly,
+        Pad,
+        Strings,
+        Pulse,
+        Supersaw,
+        Sync,
+        Synthstrings,
+    ] {
+        let id = SOUNDS.iter().position(|s| *s == sound).unwrap();
+        let [x, _] = fresh(id as u32, rate, &play, 1.);
+        let x = &x[x.len() - WINDOW..];
+        let strongest = (1..17)
+            .map(|k| power(x, k as f64 / 42.5))
+            .fold(0., f32::max);
+        for k in 1..17 {
+            let stray = power(x, (k as f64 + 0.5) / 42.5) / strongest;
+            assert!(stray < 1e-9, "{sound:?} {k} {}", 10. * stray.log10());
+        }
+    }
+}
 
 #[test]
 fn oscillators_do_not_fold_back() {
-    // An exact number of cycles in the window leaves the harmonics apart from
-    // everything that a jump between two samples would scatter around them.
-    let cycle = 257. / WINDOW as f64;
-    let dx = F4::splat(cycle as f32);
-    let waves: [(&str, Wave); 4] = [
-        ("saw", saws),
-        ("pulse", |p, dx| pulses(p, dx, F4::splat(0.25))),
-        ("chopped", |p, dx| chopped(p, dx, F4::splat(0.41))),
-        ("sync", |p, dx| synced(p, dx, F4::splat(2.7))),
+    let flat = |x: f32| [x; CHUNK];
+    let waves = [
+        ("saw", wave(|_, e, v, p| e.saw(&mut v.phase, p, v.levels))),
+        ("chopped", wave(|_, e, v, p| chopped(e, v, p, &flat(0.41)))),
+        ("sync", wave(|_, e, v, p| synced(e, v, p, &flat(2.7)))),
     ];
-    for (name, wave) in waves {
-        let x: Vec<f32> = (0..WINDOW)
-            .map(|i| wave(F4::splat((i as f64 * cycle).fract() as f32), dx).first())
-            .collect();
-        let first = power(&x, cycle);
-        for bin in (5..1100).filter(|bin| bin % 257 > 4 && bin % 257 < 253) {
-            let stray = 10. * (power(&x, bin as f64 / WINDOW as f64) / first).log10();
-            assert!(stray < -48., "{name} {bin} {stray}");
+    for (name, x) in waves {
+        // What the window makes of a tone as strong as the whole wave.
+        let whole = x[..WINDOW].iter().map(|x| x * x).sum::<f32>() / WINDOW as f32;
+        let whole = whole * 0.5 * (0.42 * WINDOW as f32).powi(2);
+        // Up to 18 kHz at 44.1 kHz.
+        for bin in (5..1670).filter(|bin| (5..CYCLES - 4).contains(&(bin % CYCLES))) {
+            let stray = power(&x[..WINDOW], bin as f64 / WINDOW as f64) / whole;
+            assert!(stray < 3e-9, "{name} {bin} {}", 10. * stray.log10());
         }
     }
 }

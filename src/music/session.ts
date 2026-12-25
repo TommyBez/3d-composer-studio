@@ -44,22 +44,41 @@ const first = (...best: SynthSound[]): Instrument[] => [...new Set([...best, ...
 export const tracks: Record<Role, Description> = {
   harmony: {
     name: "Chords",
-    color: "#ff976f",
+    color: "#ff8f6b",
     sounds: first("synth", "organ", "pad", "strings", "rhodes", "piano"),
   },
-  bass: { name: "Bass", color: "#31e4ff", sounds: first("analog", "electric", "sub") },
-  piano: { name: "Piano", color: "#ffe2bb", sounds: first("house", "piano", "rhodes", "organ", "synth") },
-  arp: { name: "Arpeggio", color: "#f7f78b", sounds: first("bell", "pluck", "square", "piano", "synth") },
-  percussion: { name: "Percussion", color: "#ffcb81", sounds: hands },
+  bass: { name: "Bass", color: "#48c6f7", sounds: first("analog", "electric", "sub") },
+  piano: { name: "Piano", color: "#ecd3a4", sounds: first("house", "piano", "rhodes", "organ", "synth") },
+  arp: { name: "Arpeggio", color: "#55d8a5", sounds: first("bell", "pluck", "square", "piano", "synth") },
+  percussion: { name: "Percussion", color: "#c6d05a", sounds: hands },
   lead: {
     name: "Melody",
-    color: "#b69aff",
+    color: "#b096ff",
     sounds: first("saw", "flute", "pluck", "square", "synth", "piano", "rhodes", "bell"),
   },
-  drums: { name: "Drums", color: "#ffb052", sounds: kits },
-  vocal: { name: "Voice", color: "#ffacdf", sounds: ["natural", "choir", "bright", "deep", "original"] },
+  drums: { name: "Drums", color: "#f7b23f", sounds: kits },
+  vocal: { name: "Voice", color: "#ff8fc0", sounds: ["natural", "choir", "bright", "deep", "original"] },
 }
-export const trackName = (id: TrackId) => tracks[roleOf(id)].name + (isExtra(id) ? " " + place(id) : "")
+export const usualName = (id: TrackId) => tracks[roleOf(id)].name + (isExtra(id) ? " " + place(id) : "")
+// The name somebody gave to a track, or the usual one.
+export const trackName = (id: TrackId, song: Song) => song.tracks[id]?.name ?? usualName(id)
+export const maxTrackName = 40
+// A copy of "Trumpet" is "Trumpet 2", or nobody could tell them apart.
+export function copyName(name: string, song: Song) {
+  const names = trackIds(song).map((id) => trackName(id, song))
+  const base = name.replace(/ \d+$/, "").slice(0, maxTrackName - 3)
+  let n = 2
+  while (names.includes(base + " " + n)) n++
+  return base + " " + n
+}
+// The same with its sound, for a file: without what a file system may refuse.
+export function stemName(id: TrackId, song: Song) {
+  const name = trackName(id, song)
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .trim()
+  const sound = instruments[song.tracks[id].instrument]
+  return id === "vocal" || name === sound ? name : name + " - " + sound
+}
 
 // All positions and lengths in a score are measured in quarter notes.
 // Uniform points along the sung note, in cents and percent of the sustained level.
@@ -81,10 +100,15 @@ export interface LivePart {
 }
 export const synthesis = { attack: "Attack", release: "Release", touch: "Touch", motion: "Motion" }
 export const synthParams = Object.keys(synthesis) as (keyof typeof synthesis)[]
+// The rest of a channel strip. The three bands are flat at one half; left out,
+// compression and drive are those that suit the part.
+export const strip = { low: "Low", mid: "Mid", high: "High", comp: "Compression", drive: "Drive" }
+export const stripParams = Object.keys(strip) as (keyof typeof strip)[]
 export function validFigure(grid: string) {
   return grid.length <= 16 * maxBars && /^(?:[1-8x.\-]{16})+$/.test(grid) && /[1-8x]/.test(grid)
 }
 export interface Channel {
+  name?: string
   enabled: boolean
   solo: boolean
   instrument: Instrument
@@ -97,12 +121,38 @@ export interface Channel {
   release?: number
   touch?: number
   motion?: number
+  low?: number
+  mid?: number
+  high?: number
+  comp?: number
+  drive?: number
   variant: number
   octave: number
   notes?: Note[]
   figure?: string
   pattern?: PianoPattern
+  // The bars in which the track is silent, from zero and in order. What is
+  // written in them stays.
+  rests?: number[]
 }
+// The room behind the reverb faders, from the closest to the largest.
+export const spaces = ["Room", "Plate", "Hall", "Cathedral"] as const
+export type Space = (typeof spaces)[number]
+// Between one repeat of the delay and the next, in beats.
+export const echoes = [0.25, 0.5, 0.75, 1, 1.5, 2] as const
+export type Echo = (typeof echoes)[number]
+// The finishing of the whole mix. Tone and width are neutral at one half.
+export const mastering = {
+  low: "Low",
+  mid: "Mid",
+  high: "Air",
+  glue: "Glue",
+  warmth: "Warmth",
+  width: "Width",
+  loudness: "Loudness",
+}
+export const masterParams = Object.keys(mastering) as (keyof typeof mastering)[]
+export type Master = Partial<Record<keyof typeof mastering, number>>
 export interface Song {
   bpm: number
   progression: string[]
@@ -116,15 +166,24 @@ export interface Song {
   volume: number
   leslie: boolean
   phaser: boolean
+  // Left out, a hall, a dotted eighth and the usual finishing.
+  space?: Space
+  echo?: Echo
+  repeats?: number
+  master?: Master
   tracks: Record<TrackId, Channel>
 }
 export type Take = { samples: Float32Array; sampleRate: number; bpm: number; beats: number }
-export type Project = { song: Song; take?: Take }
+// The identifier belongs to this browser: files do not have one.
+export type Project = { song: Song; take?: Take; name?: string; id?: string }
 
-export const maxBars = 32
+export const maxBars = 128
 export const swingsOf = (s: Song) => s.swings ?? styleInfo[s.style].swings
 export const feelOf = (s: Song) => s.feel ?? styleInfo[s.style].feel
 export const duckOf = (s: Song) => s.duck ?? styleInfo[s.style].duck
+export const spaceOf = (s: Song): Space => s.space ?? "Hall"
+export const echoOf = (s: Song): Echo => s.echo ?? 0.75
+export const repeatsOf = (s: Song) => s.repeats ?? 0.34
 export const loopBeats = (s: Song) => s.progression.length * 4
 export const secondsPerBeat = (s: Song) => 60 / s.bpm
 // Every track of the song, each role followed by its extras. Songs are edited
@@ -139,9 +198,10 @@ export function trackIds({ tracks }: Song) {
   }
   return list
 }
-export const anySolo = (s: Song) => trackIds(s).some((id) => s.tracks[id].solo && s.tracks[id].enabled)
+export const anySolo = (s: Song) => trackIds(s).some((id) => s.tracks[id].solo)
+// A track that is off is heard as long as it is alone, and is off again after.
 export const audible = (s: Song, id: TrackId) =>
-  s.tracks[id].enabled && s.tracks[id].volume > 0 && (!anySolo(s) || s.tracks[id].solo)
+  s.tracks[id].volume > 0 && (anySolo(s) ? s.tracks[id].solo : s.tracks[id].enabled)
 export function isPitched(id: TrackId) {
   const role = roleOf(id)
   return role !== "vocal" && role !== "percussion" && role !== "drums"
@@ -234,22 +294,35 @@ export function isNewProject(project: Project) {
     song.volume !== initial.volume ||
     song.swings !== undefined ||
     song.feel !== undefined ||
-    song.duck !== undefined
+    song.duck !== undefined ||
+    song.space !== undefined ||
+    song.echo !== undefined ||
+    song.repeats !== undefined ||
+    masterParams.some((p) => song.master?.[p] !== undefined)
   )
     return false
   if (trackIds(song).length > roles.length) return false
   return roles.every((id) => {
     const channel = song.tracks[id]
     return (
+      !channel.name &&
       !channel.notes &&
       !channel.figure &&
       !channel.pattern &&
+      !channel.rests?.length &&
       synthParams.every((p) => (channel[p] ?? 0.5) === 0.5) &&
+      stripParams.every((p) => channel[p] === undefined) &&
       (Object.keys(initial.tracks[id]) as (keyof Channel)[]).every(
         (key) => channel[key] === initial.tracks[id][key],
       )
     )
   })
+}
+
+// Each bar once, in order, and nothing at all for a track that always plays.
+function restsFrom(bars: number[]) {
+  const rests = [...new Set(bars)].filter((bar) => Number.isInteger(bar) && bar >= 0 && bar < maxBars)
+  return rests.length ? rests.sort((a, b) => a - b) : undefined
 }
 
 export function setTrack(song: Song, id: TrackId, patch: Partial<Channel>): Song {
@@ -266,9 +339,13 @@ export function setTrack(song: Song, id: TrackId, patch: Partial<Channel>): Song
     edited.figure = undefined
     edited.notes = undefined
   }
-  if (!edited.enabled) edited.solo = false
+  if (patch.rests) edited.rests = restsFrom(patch.rests)
+  if (patch.enabled === false) edited.solo = false
   if (!tracks[roleOf(id)].sounds.includes(edited.instrument)) throw new Error("Incompatible instrument")
-  return { ...song, tracks: { ...song.tracks, [id]: edited } }
+  const next = { ...song, tracks: { ...song.tracks, [id]: edited } }
+  // They are the same tracks: a drag does not sort them again at every step.
+  if (song.tracks[id]) lists.set(next.tracks, trackIds(song))
+  return next
 }
 
 // Another player for a role. It starts from the settings of the first one, on
@@ -279,14 +356,22 @@ export function addTrack(song: Song, role: PlayedRole, patch: Partial<Channel> =
   for (let n = 2; !id; n++) if (!song.tracks[`${role}${n}`]) id = `${role}${n}`
   if (song.tracks[id] || !isTrackId(id) || roleOf(id) !== role) throw new Error("Invalid track.")
   const count = trackIds(song).filter((other) => roleOf(other) === role).length
+  const { pan } = initial.tracks[role]
   const channel: Channel = {
     ...initial.tracks[role],
     enabled: true,
     variant: count % 12,
-    pan: count % 2 ? -0.32 * (initial.tracks[role].pan < 0 ? -1 : 1) : 0.32,
+    // Basses and drums stay in the middle, the others make room for each other.
+    pan: pan && (count % 2 ? -0.32 * Math.sign(pan) : 0.32),
   }
   const next = { ...song, tracks: { ...song.tracks, [id]: channel } }
   return { song: setTrack(next, id, patch), id }
+}
+
+// The first track of a role is free as long as nobody has used it.
+export function isFree(song: Song, id: Role) {
+  const channel = song.tracks[id]
+  return (Object.keys(channel) as (keyof Channel)[]).every((key) => channel[key] === initial.tracks[id][key])
 }
 
 export function removeTrack(song: Song, id: TrackId): Song {

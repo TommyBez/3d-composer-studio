@@ -1,47 +1,40 @@
 //! The amplifier and speaker shared by all the voices of an electric guitar.
 //! Distortion must act on the sum of the strings, never on one at a time:
 //! a power chord is made of the tones that its notes create together.
-use crate::math::{pole, saturate, sine, step, Bank, Filter};
+use crate::math::{pole, saturate, saturates_between, sine, step, Bank, Filter};
 use crate::simd::F4;
 use crate::{Note, Sound};
 use std::f32::consts::TAU;
 
-// Two chains of all-pass sections whose sum rejects the upper half of the band
-// by 70 dB. The same filter goes up and down between two rates.
-struct Halfband {
-    // Inputs and outputs of the sections of each chain.
-    state: [[f32; 3]; 2],
-    last: f32,
+// A door between a rate and its double. Two chains of all-pass sections, one
+// for each of the two samples, agree in the lower half of the band and cancel
+// in the upper one by 100 dB. The way up and the way down cost the same as one:
+// their four chains advance in the lanes of a register.
+struct Halfband<const N: usize> {
+    poles: [F4; N],
+    // What each section received last, and what the last one gave.
+    inputs: [F4; N],
+    output: F4,
 }
-impl Halfband {
-    const POLES: [[f32; 2]; 2] = [[0.079866426, 0.5453536], [0.28382935, 0.8344119]];
-    fn new() -> Self {
+impl<const N: usize> Halfband<N> {
+    fn new(poles: [[f32; 2]; N]) -> Self {
         Self {
-            state: [[0.; 3]; 2],
-            last: 0.,
+            poles: poles.map(|[a, b]| F4::new([a, b, a, b])),
+            inputs: [F4::splat(0.); N],
+            output: F4::splat(0.),
         }
     }
     #[inline(always)]
-    fn chain(&mut self, side: usize, mut x: f32) -> f32 {
-        let state = &mut self.state[side];
-        for (i, a) in Self::POLES[side].iter().enumerate() {
-            let y = state[i] + a * (x - state[i + 1]);
-            state[i] = x;
+    fn tick(&mut self, up: f32, down: [f32; 2]) -> ([f32; 2], f32) {
+        let mut x = F4::new([up, up, down[1], down[0]]);
+        for i in 0..N {
+            let before = self.inputs.get(i + 1).unwrap_or(&self.output);
+            let y = self.inputs[i] + self.poles[i] * (x - *before);
+            self.inputs[i] = x;
             x = y;
         }
-        state[2] = x;
-        x
-    }
-    #[inline(always)]
-    fn up(&mut self, x: f32) -> [f32; 2] {
-        [self.chain(0, x), self.chain(1, x)]
-    }
-    #[inline(always)]
-    fn down(&mut self, x: [f32; 2]) -> f32 {
-        let late = self.chain(1, x[0]);
-        let out = 0.5 * (self.chain(0, x[1]) + self.last);
-        self.last = late;
-        out
+        self.output = x;
+        ([x.first(), x.second()], 0.5 * (x.third() + x.fourth()))
     }
 }
 
@@ -82,8 +75,13 @@ pub struct Amp {
     recover: f32,
     input: Filter,
     tone: Filter,
-    up: [Halfband; 2],
-    down: [Halfband; 2],
+    // The doors to twice and four times the rate, and what waits to go back.
+    outer: Halfband<3>,
+    inner: Halfband<2>,
+    pair: [f32; 2],
+    four: [f32; 4],
+    // The last voltage on the grid of each tube.
+    grids: [f32; 2],
     coupling: [f32; 2],
     coupling_change: f32,
     plate: f32,
@@ -100,6 +98,14 @@ pub struct Amp {
 }
 
 const LINE: usize = 4096;
+// The first door stands close to the top of what can be heard, and needs to be
+// steeper than the second.
+const OUTER: [[f32; 2]; 3] = [
+    [0.039151598, 0.1473771],
+    [0.30264683, 0.48246854],
+    [0.6746159, 0.883005],
+];
+const INNER: [[f32; 2]; 2] = [[0.049551035, 0.19357033], [0.42673669, 0.76707007]];
 
 impl Amp {
     pub fn new(rate: f32) -> Self {
@@ -119,8 +125,11 @@ impl Amp {
             recover: 1. - pole(0.03, rate),
             input: flat,
             tone: flat,
-            up: [Halfband::new(), Halfband::new()],
-            down: [Halfband::new(), Halfband::new()],
+            outer: Halfband::new(OUTER),
+            inner: Halfband::new(INNER),
+            pair: [0.; 2],
+            four: [0.; 4],
+            grids: [0.; 2],
             coupling: [0.; 2],
             coupling_change: 1. - (-TAU * 24. / (4. * rate)).exp(),
             plate: 0.,
@@ -187,12 +196,17 @@ impl Amp {
                 filter(far, 1.25),
             ]),
         ];
-        self.up = [Halfband::new(), Halfband::new()];
-        self.down = [Halfband::new(), Halfband::new()];
+        self.outer = Halfband::new(OUTER);
+        self.inner = Halfband::new(INNER);
+        self.pair = [0.; 2];
+        self.four = [0.; 4];
+        self.grids = [0.; 2];
         self.coupling = [0.; 2];
         self.plate = 0.;
         self.follow = 0.;
         self.line.fill(0.);
+        self.cursor = 0;
+        self.swing = 0.;
     }
 
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -204,9 +218,10 @@ impl Amp {
             let x = 0.5 * (*l + *r);
             if x != 0. {
                 self.quiet = 0;
-            } else if self.quiet as f32 > 0.3 * self.rate {
-                // Counted in samples, so that it falls on the same one
-                // whatever the size of the blocks.
+            } else if self.quiet as f32 > 0.12 * self.rate {
+                // By now it is 200 dB down and on its way to denormal numbers,
+                // which cost ten times more. Counted in samples, so that it
+                // falls on the same one whatever the size of the blocks.
                 if self.quiet != u32::MAX {
                     self.clear();
                     self.quiet = u32::MAX;
@@ -259,22 +274,35 @@ impl Amp {
         let open = (self.follow / self.voicing.floor).powi(2);
         let gate = open / (1. + open);
         let x = self.front(x) * self.drive;
+        let ([early, late], y) = self.outer.tick(x, self.pair);
+        let [e, f, g, h] = self.four;
+        let ([a, b], first) = self.inner.tick(early, [e, f]);
+        let ([c, d], last) = self.inner.tick(late, [g, h]);
+        self.pair = [first, last];
         let Voicing { bias, second, .. } = self.voicing;
-        let rest = [saturate(bias), saturate(-0.6 * bias)];
-        let mut pairs = self.up[0].up(x);
-        for x in &mut pairs {
-            let mut four = self.up[1].up(*x);
-            for x in &mut four {
-                let y = saturate(*x + bias) - rest[0];
-                self.coupling[0] += self.coupling_change * (y - self.coupling[0]);
-                self.plate += self.plate_change * (y - self.coupling[0] - self.plate);
-                *x = saturate(second * self.plate - 0.6 * bias) - rest[1];
-            }
-            *x = self.down[1].down(four);
+        let mut four = self.valve(0, [a, b, c, d], bias);
+        for x in &mut four {
+            self.coupling[0] += self.coupling_change * (*x - self.coupling[0]);
+            self.plate += self.plate_change * (*x - self.coupling[0] - self.plate);
+            *x = second * self.plate;
         }
-        let y = self.down[0].down(pairs);
+        self.four = self.valve(1, four, -0.6 * bias);
         self.coupling[1] += 4. * self.coupling_change * (y - self.coupling[1]);
         (y - self.coupling[1]) * gate * self.volume
+    }
+
+    // A tube around its point of rest. The strings drive it so far that it
+    // turns them into squares: the mean between two samples rounds their edges,
+    // which would fold back even at this rate.
+    #[inline(always)]
+    fn valve(&mut self, stage: usize, x: [f32; 4], bias: f32) -> [f32; 4] {
+        let from = F4::new([self.grids[stage], x[0], x[1], x[2]]);
+        self.grids[stage] = x[3];
+        let rest = F4::splat(saturate(bias));
+        let bias = F4::splat(bias);
+        let mut out = [0.; 4];
+        (saturates_between(from + bias, F4::load(&x) + bias) - rest).store(&mut out);
+        out
     }
 
     // A paper cone in a wooden box: nothing under its resonance, a hollow
@@ -385,10 +413,15 @@ fn voicing(sound: Sound) -> Voicing {
 
 #[cfg(test)]
 mod tests {
-    use crate::{init, note, Sound, ENGINE};
+    use super::*;
+    use crate::{init, note, Gesture, ENGINE};
 
     fn play(sound: Sound, keys: &[u32], gate: f32, blocks: usize) -> Vec<f32> {
         init(48000.);
+        go_on(sound, keys, gate, blocks)
+    }
+
+    fn go_on(sound: Sound, keys: &[u32], gate: f32, blocks: usize) -> Vec<f32> {
         for key in keys {
             note(
                 sound as u32,
@@ -401,7 +434,7 @@ mod tests {
                 0.5,
                 0.5,
                 0.5,
-                0.,
+                0.5,
             );
         }
         let mut out = vec![];
@@ -426,6 +459,65 @@ mod tests {
         (re * re + im * im).sqrt() / 12000.
     }
 
+    // The energy outside the harmonics of a pure tone, in decibels: `cycles`
+    // of it fill the window exactly, and what folds falls between them.
+    fn strays(sound: Sound, touch: f32, cycles: usize) -> f64 {
+        const WINDOW: usize = 4096;
+        let mut amp = Amp::new(44100.);
+        amp.select(&Note {
+            gesture: Gesture::default(),
+            sound,
+            midi: 72,
+            hz: 1.,
+            v: 0.8,
+            rate: 44100.,
+            elapsed: 0.,
+            gate: 1.,
+            glide: 0.,
+            seed: 1,
+            touch,
+            motion: 0.,
+            length: 1.,
+        });
+        let tone = |i: usize| {
+            let phase = (i * cycles % WINDOW) as f64 / WINDOW as f64;
+            0.5 * (std::f64::consts::TAU * phase).sin() as f32
+        };
+        let mut left: Vec<f32> = (0..8 * WINDOW).map(tone).collect();
+        let mut right = left.clone();
+        amp.render(&mut left, &mut right);
+        let x = &left[7 * WINDOW..];
+        let (mut harmonic, mut stray) = (0., 0.);
+        for bin in 1..WINDOW / 2 {
+            let (s, c) = (std::f64::consts::TAU * bin as f64 / WINDOW as f64).sin_cos();
+            let (mut re, mut im) = (0., 0.);
+            for x in x {
+                (re, im) = (re * c - im * s + *x as f64, re * s + im * c);
+            }
+            let power = re * re + im * im;
+            *(if bin % cycles == 0 {
+                &mut harmonic
+            } else {
+                &mut stray
+            }) += power;
+        }
+        10. * (stray / harmonic).log10()
+    }
+
+    #[test]
+    fn distortion_adds_harmonics_and_nothing_else() {
+        // From the middle of the neck to above its end, at the usual gain and
+        // at the highest.
+        for cycles in [49, 97, 195] {
+            for sound in [Sound::Crunch, Sound::Distortion] {
+                for (touch, limit) in [(0.5, -80.), (1., -64.)] {
+                    let level = strays(sound, touch, cycles);
+                    assert!(level < limit, "{sound:?} {touch} {cycles} {level}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_strings_of_a_chord_distort_together() {
         // The sum of a fifth contains tones that neither note has alone.
@@ -441,6 +533,14 @@ mod tests {
         for sound in [Sound::Clean, Sound::Muted, Sound::Crunch, Sound::Distortion] {
             let x = play(sound, &[52], 0.4, 1125);
             assert!(x[96000..].iter().all(|x| *x == 0.), "{sound:?}");
+        }
+    }
+
+    #[test]
+    fn a_rested_amplifier_plays_like_a_new_one() {
+        for sound in [Sound::Clean, Sound::Muted, Sound::Crunch, Sound::Distortion] {
+            let first = play(sound, &[52], 0.3, 400);
+            assert!(first == go_on(sound, &[52], 0.3, 400), "{sound:?}");
         }
     }
 

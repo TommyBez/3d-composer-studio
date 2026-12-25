@@ -1,16 +1,27 @@
 use crate::math::{
-    cents, harmonic, pole, pulse, saturate, saw, saws, sine, sines, step, Chunk, Filter, Lowpass,
-    Noise, CHUNK,
+    cents, harmonic, pole, saturate, saturates, sine, sines, step, travel, Chunk, Edges, Filter,
+    Lowpass, Noise, CHUNK,
 };
 use crate::simd::F4;
 use crate::{Driver, Note, Sound};
 
+// Halves the rate of the organ: flat to 16 kHz, 41 dB down from 28. The middle
+// coefficient is one half and every other one around it is zero.
+const HALVE: [f32; 4] = [0.3125016, -0.0859847, 0.0367243, -0.0132413];
+// The samples that this filter still needs from the last chunk.
+const LATE: usize = 8;
+
 pub(crate) struct Synth {
     gesture: crate::Gesture,
     sound: Sound,
-    // Seven oscillators. The last lane of an ensemble is muted.
-    phases: [f32; 8],
-    detune: [f32; 8],
+    // Seven oscillators: phases, intervals and levels on the two sides. Some
+    // have a second edge that moves on its own.
+    phases: [f32; 7],
+    seconds: [f32; 3],
+    detune: [f32; 7],
+    levels: [[f32; 2]; 7],
+    edges: Edges,
+    late: [[f32; LATE]; 2],
     lfo: f32,
     lfo_speed: f32,
     increment: f32,
@@ -26,6 +37,7 @@ pub(crate) struct Synth {
     motion: f32,
     breath: Noise,
     filter: Lowpass,
+    capacitor: Filter,
     color: Filter,
     rate: f32,
     cutoff: f32,
@@ -39,8 +51,9 @@ impl Synth {
     pub fn play(n: &Note) -> (Driver, f32, f32, f32) {
         use Sound::*;
         let mut rand = Noise(n.seed);
-        let mut phases = [0.; 8];
-        let mut detune = [1.; 8];
+        let mut phases = [0.; 7];
+        let mut detune = [1.; 7];
+        let mut levels = [[0.; 2]; 7];
         let mut lfo_speed = 4.95;
         let mut scoop = 0.;
         let mut slide_time = 0.019;
@@ -96,9 +109,23 @@ impl Synth {
         };
         let width = (0.24 + n.motion * 1.52) * spread;
         let inc = n.hz.min(n.rate * 0.43) / n.rate;
+        let mut mask = [0.; 6];
+        for (i, m) in mask.iter_mut().enumerate() {
+            *m = ((0.476 - (i as f32 + 1.) * inc) * 18.).clamp(0., 1.);
+        }
+        // The last two voices of an ensemble double it at the octaves.
+        let (outer, upper, stage) = match n.sound {
+            Poly => ([2., 0.5], 0.397 * mask[1], 0.51),
+            Pad => ([0.5, 0.5], 0.237, 1.),
+            _ => ([1., 1.], 0.237, 1.),
+        };
+        let lower = if n.sound == Poly { 0.189 } else { 0.237 };
         for i in 0..7 {
             let ratio = [0.0, -0.75, 0.81, -1.32, 1.18, 0.39, -0.28][i];
-            detune[i] = cents(width * ratio);
+            let pan = [0., -0.77, 0.77, 0.57, -0.57, 0.24, -0.24][i] * stage;
+            let level = [0.43, 0.345, 0.345, 0.345, 0.345, upper, lower][i];
+            levels[i] = [level * (1. - pan), level * (1. + pan)];
+            detune[i] = cents(width * ratio) * if i > 4 { outer[i - 5] } else { 1. };
             let initial = if matches!(n.sound, Pad | Poly | Strings | Organ) {
                 rand.next().abs()
             } else {
@@ -107,15 +134,15 @@ impl Synth {
             phases[i] = (n.elapsed * n.hz * detune[i] + initial).fract();
         }
         let edge = cutoff * (0.39 + energy * 1.12);
-        let mut mask = [0.; 6];
-        for (i, m) in mask.iter_mut().enumerate() {
-            *m = ((0.476 - (i as f32 + 1.) * inc) * 18.).clamp(0., 1.);
-        }
         let model = Synth {
             gesture: n.gesture,
             sound: n.sound,
             phases,
+            seconds: [0.; 3],
             detune,
+            levels,
+            edges: Edges::new(),
+            late: [[0.; LATE]; 2],
             increment: inc,
             lfo: (rand.next() + 1.) * 0.5,
             lfo_speed: lfo_speed / n.rate,
@@ -143,6 +170,7 @@ impl Synth {
             wind: rand.next().abs(),
             wind_rate: (0.36 + rand.next() * 0.16) / n.rate,
             filter: Lowpass::new(Filter::new(edge, 0.68, n.rate)),
+            capacitor: Filter::capacitor(n.rate),
             color: Filter::new(
                 if n.sound == Organ { 2950. } else { n.hz * 3.4 },
                 1.6,
@@ -206,13 +234,15 @@ impl Synth {
                     + (1.0 - decay[i]) * depth * vibrato[i] * motion * vibrato_amount);
             amp[i] = pressure[i] * (self.fixed + (1. - self.fixed) * decay[i]);
         }
+        let way = travel(&rate);
         match self.sound {
-            Organ => self.organ(&rate, &accent, left),
-            Lead | Pulse => self.lead(&rate, &wind, &vibrato, &decay, left, right),
-            Analog | Sub => self.bass(&rate, &wind, &decay, left),
-            Pad => self.ensemble::<true, false>(&rate, &wind, &vibrato, left, right),
-            Poly => self.ensemble::<false, true>(&rate, &wind, &vibrato, left, right),
-            _ => self.ensemble::<false, false>(&rate, &wind, &vibrato, left, right),
+            Organ => self.organ(&rate, &way, &accent, left),
+            Analog | Sub => self.bass(&way, &wind, &decay, left),
+            Lead | Pulse => self.lead(&way, &wind, &vibrato, &decay),
+            _ => self.ensemble(&way, &wind, &vibrato),
+        }
+        if !matches!(self.sound, Organ | Analog | Sub) {
+            self.edges.flush(left, right);
         }
         if matches!(self.sound, Organ | Analog | Sub) {
             *right = *left;
@@ -293,12 +323,10 @@ impl Synth {
         shift
     }
 
-    fn organ(&mut self, rate: &Chunk, accent: &Chunk, out: &mut Chunk) {
-        let (mut wheel, mut bass) = ([0.; CHUNK], [0.; CHUNK]);
-        for i in 0..CHUNK {
-            wheel[i] = step(&mut self.phases[0], rate[i] * 0.5);
-            bass[i] = step(&mut self.phases[2], rate[i] * self.detune[2]);
-        }
+    fn organ(&mut self, rate: &Chunk, way: &Chunk, accent: &Chunk, out: &mut Chunk) {
+        let (wheels, bass) = (self.line(0, 0.5, way), self.line(2, 1., way));
+        self.phases[0] = wheels[CHUNK - 1].fract();
+        self.phases[2] = bass[CHUNK - 1].fract();
         let mut click = [0.; CHUNK];
         // The square of this envelope is below -140 dB after the key click.
         if accent[0] > 0.0003 {
@@ -307,110 +335,125 @@ impl Synth {
                 click[i] = accent[i] * accent[i] * 0.134 * self.color.tick(noise).1;
             }
         }
-        let energy = self.level;
-        let mask = self.mask;
-        for i in 0..CHUNK {
-            let (p, b) = (wheel[i], bass[i]);
+        let (energy, mask, all) = (self.level, self.mask, F4::splat);
+        let (four_foot, percussion) = (all(0.426 * mask[1]), all(0.39 * energy * mask[2]));
+        let (held, two_foot) = (all(0.222 * energy * mask[2]), all(1.32 * energy * mask[3]));
+        let (top, upper) = (all(0.071 * energy * mask[5]), all(0.44 * energy * mask[3]));
+        let detune = all(self.detune[2]);
+        // Four samples, or what lies this part of a sample before them.
+        let tone = |i: usize, part: f32| {
+            let ago = all(part) * F4::load(&rate[i..]);
+            let p = F4::load(&wheels[i..]) - all(0.5) * ago;
+            let b = F4::load(&bass[i..]) - detune * ago;
             // Tonewheel drawbars referenced to the 16' rotor. Key percussion
             // uses the third harmonic, leaving the held tone softer.
-            let one = (sine(p), sine(p + 0.25));
+            let one = (sines(p), sines(p + all(0.25)));
             let two = harmonic(one, one);
             let three = harmonic(one, two);
             let four = harmonic(two, two);
             let six = harmonic(three, three);
-            let wheel = one.0 * 0.12
-                + 0.72 * two.0
-                + 0.085 * three.0
-                + 0.426 * four.0 * mask[1]
-                + (0.222 + accent[i] * 0.39) * energy * six.0 * mask[2]
-                + 1.32 * energy * harmonic(four, four).0 * mask[3]
-                + 0.071 * energy * harmonic(six, six).0 * mask[5]
-                + click[i];
-            let tone = wheel + sine(b) * 0.205 + energy * 0.44 * sine(4. * b) * mask[3];
-            out[i] = 0.65 * tone + 0.62 * saturate(tone * 0.65);
+            let wheel = one.0 * all(0.12)
+                + two.0 * all(0.72)
+                + three.0 * all(0.085)
+                + four.0 * four_foot
+                + six.0 * (held + percussion * F4::load(&accent[i..]))
+                + harmonic(four, four).0 * two_foot
+                + harmonic(six, six).0 * top
+                + F4::load(&click[i..]);
+            let tone = wheel + sines(b) * all(0.205) + sines(all(4.) * b) * upper;
+            all(0.65) * tone + all(0.62) * saturates(tone * all(0.65))
+        };
+        // The valve makes new harmonics. Only those of a high note reach half of
+        // the rate and fold back: it is computed twice per sample.
+        if self.increment < 0.025 {
+            for i in (0..CHUNK).step_by(4) {
+                tone(i, 0.).store(&mut out[i..]);
+            }
+            return;
+        }
+        let mut halves = [[0.; CHUNK + LATE]; 2];
+        for ((line, late), part) in halves.iter_mut().zip(&mut self.late).zip([0., 0.5]) {
+            line[..LATE].copy_from_slice(late);
+            for i in (0..CHUNK).step_by(4) {
+                tone(i, part).store(&mut line[LATE + i..]);
+            }
+            late.copy_from_slice(&line[CHUNK..]);
+        }
+        let [now, before] = halves;
+        for i in (0..CHUNK).step_by(4) {
+            let mut y = all(0.5) * F4::load(&now[i + 4..]);
+            for (k, h) in HALVE.into_iter().enumerate() {
+                let pair = F4::load(&before[i + 4 - k..]) + F4::load(&before[i + 5 + k..]);
+                y = y + all(h) * pair;
+            }
+            y.store(&mut out[i..]);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn lead(
-        &mut self,
-        rate: &Chunk,
-        wind: &Chunk,
-        vibrato: &Chunk,
-        decay: &Chunk,
-        left: &mut Chunk,
-        right: &mut Chunk,
-    ) {
+    // The phase of a voice over the chunk, not folded.
+    fn line(&self, voice: usize, bend: f32, way: &Chunk) -> Chunk {
+        // Nothing is left of a voice close to the rate itself.
+        let highest = 0.9 * CHUNK as f32 / way[CHUNK - 1];
+        let ratio = (self.detune[voice] * bend).min(highest);
+        way.map(|x| self.phases[voice] + ratio * x)
+    }
+
+    fn lead(&mut self, way: &Chunk, wind: &Chunk, vibrato: &Chunk, decay: &Chunk) {
         let lead = self.sound == Sound::Lead;
-        let center = if lead { 0.94 } else { 0.77 };
-        let spread = if lead { 0.296 } else { 0.45 };
-        let (motion, energy, mask) = (self.motion, self.level, self.mask);
-        let mut phases = [[0.; CHUNK]; 3];
-        let (mut running, detune) = (F4::load(&self.phases), F4::load(&self.detune));
-        for i in 0..CHUNK {
-            let phase = running.step(F4::splat(rate[i]) * detune);
-            phases[0][i] = phase.first();
-            phases[1][i] = phase.second();
-            phases[2][i] = phase.third();
-        }
-        running.store(&mut self.phases);
-        *left = [0.; CHUNK];
-        *right = [0.; CHUNK];
-        for (voice, (l, r)) in [
-            (center, center),
-            (spread, spread * 0.17),
-            (spread * 0.17, spread),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let phase = &phases[voice];
-            for i in 0..CHUNK {
-                let (p, dx) = (phase[i], rate[i] * self.detune[voice]);
-                let wave = if lead {
-                    let one = (sine(p), sine(p + 0.25));
-                    let two = harmonic(one, one);
-                    let three = harmonic(one, two);
-                    one.0
-                        + energy
-                            * (0.273 + 0.38 * decay[i] + 0.1 * motion * wind[i])
-                            * two.0
-                            * mask[1]
-                        + energy * 0.207 * three.0 * mask[2]
-                        + energy * 0.147 * harmonic(two, two).0 * mask[3]
-                        - 0.30 * saw(p, dx)
-                } else {
-                    pulse(p, dx, 0.40 + 0.082 * vibrato[i] * motion)
-                };
-                left[i] += wave * l;
-                right[i] += wave * r;
+        let (center, spread) = if lead { (0.94, 0.296) } else { (0.77, 0.45) };
+        let (motion, energy) = (self.motion, self.level);
+        let [_, two, three, four, ..] = self.mask.map(|x| energy * x);
+        let second: Chunk =
+            std::array::from_fn(|i| two * (0.273 + 0.38 * decay[i] + 0.1 * motion * wind[i]));
+        let (three, four) = (F4::splat(0.207 * three), F4::splat(0.147 * four));
+        let width = vibrato.map(|x| 0.40 + 0.082 * x * motion);
+        let sides = [
+            [center, center],
+            [spread, spread * 0.17],
+            [spread * 0.17, spread],
+        ];
+        for (voice, levels) in sides.into_iter().enumerate() {
+            let line = self.line(voice, 1., way);
+            if lead {
+                self.edges.draw(levels, |i| {
+                    let p = F4::load(&line[i..]);
+                    sines(p)
+                        + F4::load(&second[i..]) * sines(p + p)
+                        + three * sines(p + p + p)
+                        + four * sines(F4::splat(4.) * p)
+                });
+                let quiet = levels.map(|x| -0.3 * x);
+                self.edges.saw(&mut self.phases[voice], &line, quiet);
+            } else {
+                let last = [&mut self.phases[voice], &mut self.seconds[voice]];
+                self.edges.pulse(last, &line, &width, &[1.; CHUNK], levels);
             }
         }
     }
 
-    fn bass(&mut self, rate: &Chunk, wind: &Chunk, decay: &Chunk, out: &mut Chunk) {
-        let (mut main, mut second) = ([0.; CHUNK], [0.; CHUNK]);
-        let analog = self.sound == Sound::Analog;
+    fn bass(&mut self, way: &Chunk, wind: &Chunk, decay: &Chunk, out: &mut Chunk) {
         let level = 0.94 + 0.59 * self.level;
-        for i in 0..CHUNK {
-            main[i] = step(&mut self.phases[0], rate[i]);
-        }
-        if analog {
-            let mut sub = [0.; CHUNK];
-            for i in 0..CHUNK {
-                sub[i] = step(&mut self.phases[1], rate[i] * 0.5);
-                second[i] = step(&mut self.phases[2], rate[i] * self.detune[2]);
-            }
-            for i in 0..CHUNK {
-                let p = main[i];
-                let bass = -0.39 * saw(p, rate[i])
-                    + 0.24 * pulse(second[i], rate[i] * self.detune[2], 0.41)
-                    + 0.59 * sine(p)
-                    + 0.27 * sine(sub[i])
-                    + 0.24 * sine(2. * p) * decay[i];
-                out[i] = saturate(bass * level);
+        let main = self.line(0, 1., way);
+        if self.sound == Sound::Analog {
+            let sub = self.line(1, 0.5 / self.detune[1], way);
+            let second = self.line(2, 1., way);
+            self.edges.draw([1.; 2], |i| {
+                let (p, sub) = (F4::load(&main[i..]), F4::load(&sub[i..]));
+                F4::splat(0.59) * sines(p)
+                    + F4::splat(0.27) * sines(sub)
+                    + F4::splat(0.24) * sines(p + p) * F4::load(&decay[i..])
+            });
+            self.phases[1] = sub[CHUNK - 1].fract();
+            self.edges.saw(&mut self.phases[0], &main, [-0.39; 2]);
+            let last = [&mut self.phases[2], &mut self.seconds[0]];
+            let (width, volume) = ([0.41; CHUNK], [1.; CHUNK]);
+            self.edges.pulse(last, &second, &width, &volume, [0.24; 2]);
+            self.edges.flush(out, &mut [0.; CHUNK]);
+            for x in out {
+                *x = self.capacitor.tick(saturate(*x * level)).2;
             }
         } else {
+            self.phases[0] = main[CHUNK - 1].fract();
             for i in 0..CHUNK {
                 let p = main[i];
                 // Modulate the upper partials while leaving the sub's
@@ -424,76 +467,30 @@ impl Synth {
         }
     }
 
-    // Oscillators advance side by side and feed the stereo filter directly.
-    fn ensemble<const PAD: bool, const POLY: bool>(
-        &mut self,
-        rate: &Chunk,
-        wind: &Chunk,
-        vibrato: &Chunk,
-        left: &mut Chunk,
-        right: &mut Chunk,
-    ) {
-        let mut pitch = self.detune;
-        let mut gain = [0.43, 0.345, 0.345, 0.345, 0.345, 0.237, 0.237, 0.];
-        if POLY {
-            gain[5] = 0.397 * self.mask[1];
-            gain[6] = 0.189;
-            pitch[5] *= 2.;
-            pitch[6] *= 0.5;
-        } else if PAD {
-            pitch[5] *= 0.5;
-            pitch[6] *= 0.5;
-        }
-        let (mut gain_l, mut gain_r) = (gain, gain);
-        for (i, pan) in [0., -0.77, 0.77, 0.57, -0.57, 0.24, -0.24, 0.]
-            .into_iter()
-            .enumerate()
-        {
-            let pan = pan * if POLY { 0.51 } else { 1. };
-            gain_l[i] *= 1. - pan;
-            gain_r[i] *= 1. + pan;
-        }
-        // Two voices of the pad are pure tones, of the poly double saws. Keep
-        // both kinds in the second register, away from the five plain saws.
-        const ORDER: [usize; 8] = [0, 3, 5, 6, 1, 2, 4, 7];
-        let pair = |x: [f32; 8]| {
-            let x = ORDER.map(|i| x[i]);
-            [F4::load(&x), F4::load(&x[4..])]
-        };
-        let (pitch, gain_l, gain_r) = (pair(pitch), pair(gain_l), pair(gain_r));
-        let wander = pair([0., -0.003, 0.003, -0.002, 0.002, 0.001, -0.001, 0.]);
-        let mut phases = pair(self.phases);
-        let doubles = F4::new([1., 1., 0., 0.]);
-        let tones = F4::new([1., 0., 1., 0.]);
-        let (one, limit) = (F4::splat(1.), F4::splat(0.47));
-        for i in 0..CHUNK {
-            let base = F4::splat(rate[i]);
-            let (wind, motion) = (F4::splat(wind[i]), F4::splat(self.motion));
-            let delta =
-                [0, 1].map(|k| (base * pitch[k] * (one + wander[k] * wind * motion)).min(limit));
-            let plain = saws(phases[0].step(delta[0]), delta[0]);
-            let phase = phases[1].step(delta[1]);
-            let mut other = saws(phase, delta[1]);
-            if PAD {
-                let tone = sines(phase - F4::splat(0.055 * vibrato[i]));
-                other = other + (tone - other) * tones;
-            } else if POLY {
-                let moved = phase + F4::splat(0.28) + F4::splat(0.076) * wind * motion;
-                let twin = saws(moved - moved.floor(), delta[1]);
-                let double = F4::splat(0.59) * other + F4::splat(0.48) * twin;
-                other = other + (double - other) * doubles;
+    // Seven saws around the note. Two of them are pure tones in the pad and
+    // double saws, half open, in the poly.
+    fn ensemble(&mut self, way: &Chunk, wind: &Chunk, vibrato: &Chunk) {
+        const WANDER: [f32; 7] = [0., -0.003, 0.003, -0.002, 0.002, 0.001, -0.001];
+        for (i, wander) in WANDER.into_iter().enumerate() {
+            let line = self.line(i, 1. + wander * wind[0] * self.motion, way);
+            let levels = self.levels[i];
+            match (self.sound, i) {
+                (Sound::Pad, 1 | 4) => {
+                    self.phases[i] = line[CHUNK - 1].fract();
+                    self.edges.draw(levels, |i| {
+                        let sway = F4::splat(0.055) * F4::load(&vibrato[i..]);
+                        sines(F4::load(&line[i..]) - sway)
+                    });
+                }
+                (Sound::Poly, 1 | 2) => {
+                    let twin: Chunk =
+                        std::array::from_fn(|k| line[k] + 0.28 + 0.076 * wind[k] * self.motion);
+                    let (first, second) = (levels.map(|x| 0.59 * x), levels.map(|x| 0.48 * x));
+                    self.edges.saw(&mut self.phases[i], &line, first);
+                    self.edges.saw(&mut self.seconds[i], &twin, second);
+                }
+                _ => self.edges.saw(&mut self.phases[i], &line, levels),
             }
-            let l = plain * gain_l[0] + other * gain_l[1];
-            let r = plain * gain_r[0] + other * gain_r[1];
-            let out = l.sums(r);
-            left[i] = out.first();
-            right[i] = out.second();
-        }
-        let mut stored = [0.; 8];
-        phases[0].store(&mut stored);
-        phases[1].store(&mut stored[4..]);
-        for (from, to) in ORDER.into_iter().enumerate() {
-            self.phases[to] = stored[from];
         }
     }
 }

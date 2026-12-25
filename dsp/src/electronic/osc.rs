@@ -1,60 +1,135 @@
 //! Band-limited oscillators and the filters behind them.
 use super::Key;
-use crate::math::{Chunk, Filter, Lowpass, CHUNK};
+use crate::math::{crossings, folded, resume, travel, Chunk, Edges, Filter, Lowpass, CHUNK};
 use crate::simd::F4;
 use std::f32::consts::{PI, SQRT_2};
 
-// What a cubic B-spline step of height two still misses `a` samples away from
-// its edge. Four samples wide, it buries the images that two would let through.
-#[inline(always)]
-fn rest(a: F4) -> F4 {
-    let square = |x: F4| x * x;
-    let far = square(square((F4::splat(2.) - a).max(F4::splat(0.))));
-    let near = square(square((F4::splat(1.) - a).max(F4::splat(0.))));
-    (far - F4::splat(4.) * near) * F4::splat(1. / 12.)
+// One oscillator with sharp edges: its interval, its levels on the two sides,
+// its phase and that of the wave inside it, if it has one.
+#[derive(Clone, Copy)]
+pub struct Voice {
+    ratio: f32,
+    pub levels: [f32; 2],
+    pub phase: f32,
+    pub inner: f32,
 }
 
-// One where x is positive, zero elsewhere.
-#[inline(always)]
-fn positive(x: F4) -> F4 {
-    (x * F4::splat(1e9)).max(F4::splat(0.)).min(F4::splat(1.))
+// A few of them on the same note, each drawn over a whole chunk at once.
+pub struct Voices<const N: usize> {
+    voices: [Voice; N],
+    edges: Edges,
+}
+impl<const N: usize> Voices<N> {
+    // Each voice is a ratio, a level and a pan. The starts are scattered over
+    // a part of the cycle: zero gives the same attack to every note.
+    pub fn new(key: &mut Key, scatter: f32, voices: [(f32, f32, f32); N]) -> Self {
+        let voices = voices.map(|(ratio, level, pan)| {
+            let start = key.noise.next().abs() * scatter;
+            Voice {
+                ratio,
+                levels: [level * (1. - pan), level * (1. + pan)],
+                phase: (key.elapsed * key.hz * ratio + start).fract(),
+                inner: 0.,
+            }
+        });
+        Self {
+            voices,
+            edges: Edges::new(),
+        }
+    }
+
+    pub fn detune(&mut self, voice: usize, ratio: f32) {
+        self.voices[voice].ratio = ratio;
+    }
+
+    // The wave receives the number of the voice, the voice and its phase, which
+    // grows without folding over the chunk.
+    #[inline(always)]
+    pub fn render(
+        &mut self,
+        pitch: &Chunk,
+        left: &mut Chunk,
+        right: &mut Chunk,
+        wave: impl Fn(usize, &mut Edges, &mut Voice, &Chunk),
+    ) {
+        let way = travel(pitch);
+        // Nothing is left of a voice close to the rate itself.
+        let highest = 0.9 * CHUNK as f32 / way[CHUNK - 1];
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            let ratio = voice.ratio.min(highest);
+            let line = way.map(|x| voice.phase + ratio * x);
+            wave(i, &mut self.edges, voice, &line);
+        }
+        self.edges.flush(left, right);
+    }
+
+    pub fn saws(&mut self, pitch: &Chunk, left: &mut Chunk, right: &mut Chunk) {
+        self.render(pitch, left, right, |_, edges, voice, line| {
+            edges.saw(&mut voice.phase, line, voice.levels)
+        });
+    }
 }
 
+// A saw silenced for the rest of the cycle beyond a moving width, around its
+// own mean: the width can move without moving the whole wave.
 #[inline(always)]
-pub fn saws(p: F4, dx: F4) -> F4 {
-    let (one, slope) = (F4::splat(1.), dx.recip());
-    p + p - one + rest(p * slope) - rest((one - p) * slope)
+pub fn chopped(edges: &mut Edges, voice: &mut Voice, line: &Chunk, width: &Chunk) {
+    let (one, levels) = (F4::splat(1.), voice.levels);
+    let closing: Chunk = std::array::from_fn(|i| line[i] - width[i]);
+    edges.draw(levels, |i| {
+        let (p, w) = (F4::load(&line[i..]), F4::load(&width[i..]));
+        let open = p.floor() - F4::load(&closing[i..]).floor();
+        let p = folded(p);
+        (p + p - one) * open - w * (w - one)
+    });
+    // Silence is flat: its two ends are also corners of the slope.
+    let slope = levels.map(|x| x * 2. * (line[CHUNK - 1] - line[0]) / (CHUNK - 1) as f32);
+    crossings(resume(&mut voice.phase, line), line, |i, since| {
+        edges.jump(i, since, levels.map(|x| -x));
+        edges.turn(i, since, slope);
+    });
+    crossings(resume(&mut voice.inner, &closing), &closing, |i, since| {
+        edges.jump(i, since, levels.map(|x| x * (1. - 2. * width[i])));
+        edges.turn(i, since, slope.map(|x| -x));
+    });
 }
 
+// A saw restarted at every cycle of a slower one, around its own mean. The time
+// of each edge follows from the phase of the master, before and after the
+// restart.
 #[inline(always)]
-pub fn pulses(p: F4, dx: F4, width: F4) -> F4 {
-    let q = p + F4::splat(1.) - width;
-    saws(q - q.floor(), dx) - saws(p, dx)
-}
-
-// A saw silenced for the rest of the cycle beyond a moving width.
-#[inline(always)]
-pub fn chopped(p: F4, dx: F4, width: F4) -> F4 {
-    let (one, half, slope) = (F4::splat(1.), F4::splat(0.5), dx.recip());
-    let open = positive(width - p);
-    let edge = rest((p - width).abs() * slope) * (open + open - one) * (half - width);
-    (p + p - one) * open + half * (rest(p * slope) - rest((one - p) * slope)) + edge
-}
-
-// A saw restarted at every cycle of a slower one. All its edges are known
-// from the phase of the master, on both sides of the restart.
-#[inline(always)]
-pub fn synced(p: F4, dx: F4, ratio: F4) -> F4 {
-    let (zero, one, slope) = (F4::splat(0.), F4::splat(1.), dx.recip());
-    let fast = (dx * ratio).recip();
-    let turns = (p * ratio).floor();
-    let phase = p * ratio - turns;
-    let whole = ratio.floor();
-    let cut = ratio - whole;
-    let restart = cut * (rest(p * slope) - rest((one - p) * slope));
-    let after = turns.min(one) * rest(phase * fast) + rest((p + cut * ratio.recip()) * slope);
-    let before = (whole - turns).max(zero).min(one) * rest((one - phase) * fast);
-    phase + phase - one + restart + after - before
+pub fn synced(edges: &mut Edges, voice: &mut Voice, line: &Chunk, ratio: &Chunk) {
+    let levels = voice.levels;
+    let mut wave = [0.; CHUNK];
+    for i in 0..CHUNK {
+        let phase = line[i] - line[i].floor();
+        let (ratio, cycle) = (ratio[i], 1. / ratio[i]);
+        let turns = phase * ratio;
+        let whole = ratio.ceil() - 1.;
+        let cut = ratio - whole;
+        let restarted = phase < voice.phase;
+        let speed = phase - voice.phase + if restarted { 1. } else { 0. };
+        let mut fall = |at: f32, height: f32| {
+            let since = ((phase - at) / speed).clamp(0., 1.);
+            edges.jump(i, since, levels.map(|x| -height * x));
+        };
+        let mut next = voice.inner.floor() + 1.;
+        if restarted {
+            while next <= whole {
+                fall(next * cycle - 1., 2.);
+                next += 1.;
+            }
+            fall(0., 2. * cut);
+            next = 1.;
+        }
+        while next <= turns {
+            fall(next * cycle, 2.);
+            next += 1.;
+        }
+        (voice.phase, voice.inner) = (phase, turns);
+        wave[i] = 2. * (turns - turns.floor()) - 1. + cut * (1. - cut) * cycle;
+    }
+    edges.draw(levels, |i| F4::load(&wave[i..]));
 }
 
 // Groups of four oscillators, each with its interval, level and position.
@@ -81,10 +156,6 @@ impl<const N: usize> Stack<N> {
             left: pack(&mut |i| voice(i).1 * (1. - voice(i).2)),
             right: pack(&mut |i| voice(i).1 * (1. + voice(i).2)),
         }
-    }
-
-    pub fn detune(&mut self, group: usize, ratios: F4) {
-        self.ratios[group] = ratios;
     }
 
     // The wave receives the sample, the group, its phases and its steps.

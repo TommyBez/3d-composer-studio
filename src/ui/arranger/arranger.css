@@ -1,0 +1,582 @@
+.arranger {
+  display: flex;
+}
+.arranger-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* What comes into view is not under the heads of rows and columns. */
+  scroll-padding: 63px 0 0 var(--heads);
+}
+.arranger-page {
+  position: relative;
+  min-width: calc(var(--heads) + var(--lanes));
+  min-height: 100%;
+  padding-bottom: 10px;
+}
+.arranger-top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template: 32px 30px / var(--heads) auto;
+  background: var(--surface);
+  box-shadow: 0 1px 0 var(--line);
+}
+.corner,
+.chords-head,
+.track-head {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+.corner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 0 7px;
+}
+.add-instrument {
+  height: 26px;
+  padding: 0 10px 0 8px;
+}
+.zoom {
+  display: flex;
+}
+.chords-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px 0 14px;
+}
+.link {
+  position: relative;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 620;
+  transition: color var(--quick);
+}
+.link::after {
+  position: absolute;
+  inset: -7px -8px;
+  content: "";
+}
+.link:hover {
+  color: var(--text);
+}
+
+.ruler-lane {
+  position: relative;
+  width: var(--lanes);
+  height: 32px;
+}
+.ruler {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  background: linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / var(--tick) 100%;
+  touch-action: none;
+}
+.ruler span {
+  flex: none;
+  width: calc(var(--bar) * var(--every));
+  padding: 14px 0 0 7px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1;
+  pointer-events: none;
+}
+.ruler span.strong {
+  color: var(--text-2);
+}
+.ruler:hover span {
+  color: var(--text-2);
+}
+.ruler:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The bars that go round, on the upper edge of the ruler. */
+.cycle {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 12px;
+  touch-action: none;
+}
+.cycle-band {
+  position: absolute;
+  top: 3px;
+  height: 7px;
+  border-radius: 3px;
+  background: var(--pressed);
+  cursor: grab;
+  transition: background var(--quick);
+}
+.cycle-band:hover {
+  background: var(--text-3);
+}
+.cycle-band.on {
+  background: var(--accent);
+}
+/* Easier to catch than it looks. */
+.cycle-band::before {
+  position: absolute;
+  inset: -3px 0 -2px;
+  content: "";
+}
+.cycle-band span {
+  position: absolute;
+  top: -3px;
+  bottom: -2px;
+  width: 10px;
+  border-radius: 3px;
+  cursor: ew-resize;
+}
+.cycle-band span:first-child {
+  left: -4px;
+}
+.cycle-band span:last-child {
+  right: -4px;
+}
+.cycle-area {
+  position: absolute;
+  top: 62px;
+  bottom: 0;
+  left: var(--heads);
+  z-index: 1;
+  border: solid rgb(255 255 255 / 0.28);
+  border-width: 0 1px;
+  background: rgb(255 255 255 / 0.03);
+  pointer-events: none;
+}
+/* A finger takes the ends, and leaves the rest of the ruler as it is. */
+@media (pointer: coarse) {
+  .cycle {
+    pointer-events: none;
+  }
+  .cycle-band {
+    pointer-events: auto;
+  }
+  .cycle-band span {
+    top: -3px;
+    bottom: -22px;
+    width: 34px;
+  }
+  .cycle-band span::after {
+    position: absolute;
+    top: 0;
+    left: calc(50% - 5.5px);
+    width: 11px;
+    height: 13px;
+    border-radius: 3px;
+    background: var(--text-3);
+    content: "";
+  }
+  .cycle-band.on span::after {
+    background: var(--accent);
+  }
+  .cycle-band span:first-child {
+    left: -17px;
+  }
+  .cycle-band span:last-child {
+    right: -17px;
+  }
+}
+
+.chords {
+  display: flex;
+  align-items: center;
+  height: 30px;
+}
+.chord {
+  flex: none;
+  width: calc(var(--bar) - 2px);
+  height: 24px;
+  margin-right: 2px;
+  padding: 0 7px;
+  overflow: hidden;
+  border-radius: var(--radius-s);
+  background: var(--control);
+  font-size: 12px;
+  font-weight: 640;
+  text-align: left;
+  transition: background var(--quick);
+}
+.chord span {
+  display: block;
+}
+.chord.same {
+  color: var(--text-3);
+}
+/* Without room a chord that lasts is a single box, with its name written once. */
+.chord.tight {
+  width: calc(var(--bar) - 1px);
+  margin-right: 1px;
+  padding: 0 min(4px, var(--bar) / 4);
+  border-radius: min(var(--radius-s), var(--bar) / 4);
+  font-size: 11px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.chord.tight.lasts {
+  z-index: 1;
+  width: var(--bar);
+  margin-right: 0;
+  overflow: visible;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.chord.tight.lasts.same {
+  z-index: 0;
+}
+.chord.tight.same {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.chord:hover:not(:disabled),
+.chord[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.add-bar {
+  margin-left: 3px;
+}
+.chord-editor {
+  width: 292px;
+}
+.chord-editor form {
+  display: grid;
+  gap: 9px;
+}
+.chord-editor .field {
+  font-size: 16px;
+}
+.chord-editor .field[aria-invalid="true"] {
+  outline-color: var(--hot);
+}
+.chord-ideas {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+}
+.chord-ideas button {
+  height: 27px;
+  overflow: hidden;
+  border-radius: var(--radius-s);
+  background: var(--control);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 640;
+  transition: background var(--quick);
+}
+.chord-ideas button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.chord-ideas button[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--on-accent);
+}
+.chord-editor footer {
+  display: flex;
+  gap: 4px;
+}
+.chord-editor footer .button {
+  padding: 0 9px;
+}
+.chord-editor footer .primary {
+  margin-left: auto;
+}
+
+/* A track: its head on the left, its part along the bars. */
+.track {
+  display: flex;
+  min-width: max-content;
+  height: 52px;
+}
+.track-head {
+  display: grid;
+  grid-template: 1fr 1fr / minmax(0, 1fr) auto 4px;
+  flex: none;
+  align-items: center;
+  width: var(--heads);
+  padding: 6px 8px 5px 14px;
+  column-gap: 8px;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.track-head::before {
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  left: 5px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  content: "";
+}
+.track-name {
+  grid-row: 1 / 3;
+  align-self: stretch;
+  min-width: 0;
+  text-align: left;
+}
+.track-name::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.track-name:focus-visible {
+  outline: none;
+}
+.track-name:focus-visible::after {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+  border-radius: var(--radius);
+}
+.track-name b,
+.track-name small {
+  display: block;
+}
+.track-name b {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.track-name small {
+  color: var(--text-3);
+  font-size: 11px;
+}
+/* The name while it is being written, where it was. */
+.track-field {
+  z-index: 2;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 5px;
+  border-radius: var(--radius-s);
+}
+.track-head .track-field {
+  grid-row: 1 / 3;
+  margin-left: -5px;
+}
+:is(.track-head, .strip) .track-field ~ .track-menu {
+  visibility: hidden;
+}
+.track-lamps {
+  z-index: 1;
+  display: flex;
+  gap: 3px;
+}
+.track-head .lamp {
+  width: 24px;
+  height: 18px;
+}
+.track-head .slider {
+  z-index: 1;
+  grid-column: 2;
+  width: 78px;
+  height: 16px;
+}
+.track-head .track-menu {
+  position: absolute;
+  z-index: 1;
+  top: 5px;
+  right: 100px;
+  background: var(--raised);
+  opacity: 0;
+}
+.track-head:hover .track-menu,
+.track-head .track-menu:focus-visible,
+.track-head .track-menu[aria-expanded="true"] {
+  opacity: 1;
+}
+.track.selected .track-head {
+  background: var(--raised);
+}
+.track.selected .track-head::before {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 0;
+}
+.track.silent .track-name b {
+  color: var(--text-3);
+}
+.track.silent .track-head::before {
+  background: var(--pressed);
+}
+.lane {
+  width: var(--lanes);
+  padding: 4px 1px 4px 0;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.lane canvas {
+  position: sticky;
+  left: var(--heads);
+  display: block;
+  border-radius: 5px;
+}
+.lane:hover canvas {
+  filter: brightness(1.12);
+}
+.track.selected .lane {
+  background: var(--raised);
+}
+
+.levels {
+  position: absolute;
+  top: 62px;
+  left: 0;
+  z-index: 2;
+  width: 100%;
+  pointer-events: none;
+}
+.levels .level-bars {
+  position: sticky;
+  left: calc(var(--heads) - 12px);
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--heads);
+  z-index: 1;
+  width: 1px;
+  background: #fff;
+  pointer-events: none;
+  will-change: transform;
+}
+.playhead.marker {
+  top: 20px;
+  z-index: 3;
+}
+.playhead.marker::before {
+  position: absolute;
+  left: -4px;
+  width: 9px;
+  height: 11px;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 0, 100% 45%, 50% 100%, 0 45%);
+  content: "";
+}
+
+.arranger-empty {
+  position: sticky;
+  left: 0;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 72px 20px 40px;
+  text-align: center;
+}
+.arranger-empty h2 {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+.arranger-empty p {
+  max-width: 40ch;
+  color: var(--text-2);
+}
+.arranger-empty > div {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.narrow .track-head {
+  grid-template-columns: minmax(0, 1fr) auto 4px;
+}
+.narrow .track-head .track-field {
+  grid-column: 1 / -1;
+}
+.narrow .track-lamps {
+  flex-direction: column;
+  grid-row: 1 / 3;
+}
+.narrow .track-head .lamp {
+  width: 28px;
+  height: 19px;
+}
+/* On a phone its place is next to the sound of the track. */
+.narrow .track-head .track-menu {
+  display: none;
+}
+@media (hover: none) {
+  .track-head .track-menu {
+    opacity: 1;
+  }
+  .track-head {
+    padding-right: 6px;
+  }
+  .levels .level-bars {
+    left: calc(var(--heads) - 10px);
+  }
+  .track-name {
+    padding-right: 34px;
+  }
+  .narrow .track-name {
+    padding-right: 0;
+  }
+}
+@media (pointer: coarse) {
+  .track {
+    height: 64px;
+  }
+  .lane {
+    padding: 10px 1px 10px 0;
+  }
+  .track-lamps {
+    gap: 6px;
+  }
+  /* They answer to 36 px both ways, a little more than one sees. */
+  .track-head .lamp {
+    position: relative;
+    width: 36px;
+    height: 28px;
+  }
+  .track-head .lamp::after {
+    position: absolute;
+    inset: -4px 0;
+    content: "";
+  }
+  /* On a phone they stand side by side under the name, which keeps the width. */
+  .narrow .track {
+    height: 76px;
+  }
+  .narrow .track-head {
+    grid-template: 31px 1fr / minmax(0, 1fr) 4px;
+  }
+  .narrow :is(.track-name, .track-field) {
+    grid-row: 1;
+  }
+  .narrow .track-lamps {
+    flex-direction: row;
+    grid-row: 2;
+    gap: 8px;
+  }
+  .narrow .track-head .lamp {
+    flex: 1;
+    height: 28px;
+  }
+  .narrow .lane {
+    padding: 8px 1px 8px 0;
+  }
+  .chord-editor {
+    width: 320px;
+  }
+  .chord-ideas {
+    gap: 6px;
+  }
+  .chord-ideas button {
+    height: 40px;
+  }
+  .link::after {
+    inset: -13px -12px;
+  }
+  /* The first track begins right below it. */
+  .chords-head .link::after {
+    bottom: -8px;
+  }
+}

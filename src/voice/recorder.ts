@@ -8,6 +8,7 @@ import {
   type Song,
   type Take,
 } from "../music/session.ts"
+import { songOf, type Section } from "../music/section.ts"
 import { clamp, mod } from "../music/theory.ts"
 import { PitchDetector } from "pitchy"
 import { captureWindow, connectMic, intensity, prepareRecording, SpeechGate, type Chunk } from "./input.ts"
@@ -28,6 +29,8 @@ type Recording = {
   rolling: boolean
   monitor: TakeMonitor
   target: CaptureTarget
+  // The bars that are being sung, and the song as if there were no others.
+  lap: Section
   song: Song
 }
 type Callbacks = {
@@ -36,10 +39,29 @@ type Callbacks = {
   phrase: (data: Float32Array, rate: number, endAt: number, heard?: Promise<Transcript>) => void
   // Optional head start while listening. It may not change the session.
   listen?: (rate: number, signal: AbortSignal) => Listener
-  cancelSpeech: () => void
-  take: (take: Take) => void
-  piano: (phrase: PianoPattern) => void
-  melody: (target: MelodyTrack, notes: Note[]) => void
+  // What was heard after that moment, on the clock of the audio, is not speech.
+  cancelSpeech: (after: number) => void
+  // Until the song can be written: another recording may have begun meanwhile.
+  unlocked: (signal: AbortSignal) => Promise<void>
+  // What has been recorded, and the bars it belongs to, if not to all of them.
+  // A voice takes a while to join the one of the song.
+  take: (take: Take, signal: AbortSignal, section?: Section) => void | Promise<void>
+  piano: (phrase: PianoPattern, section?: Section) => void
+  melody: (target: MelodyTrack, notes: Note[], section?: Section) => void
+}
+
+// Some audio devices work at four times the usual rate. A voice has nothing up
+// there, and would weigh four times as much.
+const highestRate = 96000
+const usualRate = 48000
+async function resampled(data: Float32Array, from: number, to: number) {
+  const context = new OfflineAudioContext(1, Math.max(1, Math.round((data.length * to) / from)), to)
+  const source = context.createBufferSource()
+  source.buffer = context.createBuffer(1, data.length, from)
+  source.buffer.getChannelData(0).set(data)
+  source.connect(context.destination)
+  source.start()
+  return (await context.startRendering()).getChannelData(0)
 }
 
 // A take can start on any beat. Rotate it back to the timeline's origin so
@@ -55,7 +77,6 @@ function align(take: Float32Array, offset: number, beats: number) {
 
 export class Recorder {
   listening = false
-  analysing = false
   opening = false
   recording?: Recording
   level = 0
@@ -71,9 +92,10 @@ export class Recorder {
   private revision = 0
   private callbacks: Callbacks
   private engine: Engine
-  private detector = PitchDetector.forFloat32Array(2048)
+  private detector?: PitchDetector<Float32Array>
   private window = new Float32Array(2048)
-  private analysis?: AbortController
+  // What has been recorded and is not in the song yet, one beside the other.
+  private arrivals = new Map<AbortController, CaptureTarget>()
   private recent: Chunk[] = []
   private live?: {
     controller: AbortController
@@ -87,6 +109,12 @@ export class Recorder {
     this.engine = engine
   }
 
+  // What is being done with it.
+  get task() {
+    const targets = [...this.arrivals.values()]
+    if (targets.some((target) => target !== "vocal")) return "Finding the notes…"
+    return targets.length ? "Preparing the voice…" : ""
+  }
   get status() {
     const rec = this.recording
     if (!rec) return undefined
@@ -250,6 +278,7 @@ export class Recorder {
       this.window.copyWithin(0, latest.length)
       this.window.set(latest, this.window.length - latest.length)
     }
+    this.detector ??= PitchDetector.forFloat32Array(2048)
     const [pitch, clarity] = this.detector.findPitch(this.window, rate)
     if (clarity < 0.77 || pitch < 72 || pitch > 950) return
     for (const click of rec.clicks) click.stop()
@@ -265,8 +294,9 @@ export class Recorder {
     } else {
       rec.offset = 0
       this.engine.seek(
-        Math.max(0, this.engine.context!.currentTime + this.engine.monitorDelay - rec.start) /
-          secondsPerBeat(rec.song),
+        rec.lap.from +
+          Math.max(0, this.engine.context!.currentTime + this.engine.monitorDelay - rec.start) /
+            secondsPerBeat(rec.song),
       )
     }
     for (const captured of rec.chunks) rec.monitor.push(captured, rec.song, rec.start, rec.offset)
@@ -277,18 +307,19 @@ export class Recorder {
     if (this.recording || !(await this.open())) return
     this.gate?.reset()
     this.forget()
-    this.callbacks.cancelSpeech()
+    if (afterPhrase !== undefined) this.callbacks.cancelSpeech(afterPhrase)
     const ticket = this.revision
     try {
       const rolling = this.engine.playing
-      if (!rolling) {
-        this.engine.seek()
-        await this.engine.play(4)
-      }
+      // Nobody sings along with the part that is about to go.
+      this.engine.withhold(target)
+      if (!rolling || this.engine.away) this.engine.seek(this.engine.home)
+      if (!rolling) await this.engine.play(4)
       if (ticket !== this.revision) return
-      const song = this.engine.song
+      const { lap } = this.engine
+      const song = songOf(this.engine.song, lap)
       const step = secondsPerBeat(song)
-      const beat = rolling ? Math.ceil(this.engine.position + 0.03 / step) + 4 : 0
+      const beat = rolling ? Math.ceil(this.engine.elapsed + 0.03 / step) + 4 : 0
       const downbeat = this.engine.beatTime(beat)
       // Input is timestamped when received. Align it with the downbeat the
       // musician hears, accounting for output buffering on the current device.
@@ -306,10 +337,11 @@ export class Recorder {
         target,
         chunks: [],
         clicks,
+        lap,
         song,
         rolling,
         pending: carry ? [] : undefined,
-        monitor: new TakeMonitor(target, this.engine.context!.sampleRate),
+        monitor: new TakeMonitor(target, this.engine.context!.sampleRate, lap.from),
       }
       this.recording = rec
       if (carry)
@@ -335,51 +367,66 @@ export class Recorder {
     this.endRecording()
     if (!rec.chunks.length) {
       if (!rec.rolling) this.engine.pause(true)
+      this.engine.withhold()
       return
     }
     const rate = this.engine.context!.sampleRate
     const samples = captureWindow(rec.chunks, rate, rec.start, rec.duration)
-    void this.insert(samples, rate, rec.target, rec.offset)
+    // The old part comes back only if there is nothing to take its place.
+    void this.insert(samples, rate, rec.target, rec.offset, rec.lap).finally(() => {
+      if (!this.recording) this.engine.withhold()
+    })
   }
 
-  async insert(data: Float32Array, rate: number, target: CaptureTarget, offset = 0) {
-    this.analysis?.abort()
-    const controller = (this.analysis = new AbortController())
+  async insert(data: Float32Array, rate: number, target: CaptureTarget, offset = 0, lap?: Section) {
+    const controller = new AbortController()
+    const { signal } = controller
+    this.arrivals.set(controller, target)
+    this.callbacks.changed()
     try {
-      const song = this.engine.song
+      const { song: whole } = this.engine
+      const song = lap ? songOf(whole, lap) : whole
+      const section = song === whole ? undefined : lap
       const beats = loopBeats(song)
+      if (rate > highestRate) {
+        data = await resampled(data, rate, usualRate)
+        rate = usualRate
+      }
       const length = Math.round(beats * secondsPerBeat(song) * rate)
       const samples = new Float32Array(length)
       samples.set(data.subarray(0, length))
       const clean = prepareRecording(samples, rate)
       if (target === "vocal") {
-        this.callbacks.take({ samples: align(clean, offset, beats), sampleRate: rate, bpm: song.bpm, beats })
+        const sung = { samples: align(clean, offset, beats), sampleRate: rate, bpm: song.bpm, beats }
+        await this.callbacks.take(sung, signal, section)
         return
       }
-      this.analysing = true
-      this.callbacks.changed()
-      const { notes: raw, strikes } = await analysePhrase(clean, rate, controller.signal)
-      if (controller.signal.aborted) return
+      const { notes: raw, strikes } = await analysePhrase(clean, rate, signal)
+      await this.callbacks.unlocked(signal)
+      if (signal.aborted) return
       if (target === "piano") {
         const chords = pianoPattern(strikes, song, offset)
         if (chords) {
-          this.callbacks.piano(chords)
+          this.callbacks.piano(chords, section)
           return
         }
       }
       const notes = quantize(raw, song, target)
       if (!notes.length) throw new Error("No steady notes detected. Try humming closer to the microphone.")
-      this.callbacks.melody(target, placeInLoop(notes, offset, beats))
+      this.callbacks.melody(target, placeInLoop(notes, offset, beats), section)
     } catch (error) {
-      if (!controller.signal.aborted)
-        this.callbacks.error(error instanceof Error ? error.message : "Invalid recording.")
+      if (!signal.aborted) this.callbacks.error(error instanceof Error ? error.message : "Invalid recording.")
     } finally {
-      if (this.analysis === controller) {
-        this.analysis = undefined
-        this.analysing = false
-        this.callbacks.changed()
-      }
+      this.arrivals.delete(controller)
+      this.callbacks.changed()
     }
+  }
+  dropArrivals() {
+    if (!this.arrivals.size) return
+    for (const controller of this.arrivals.keys()) controller.abort()
+    this.arrivals.clear()
+    // Nothing takes the place of the old part any more.
+    if (!this.recording) this.engine.withhold()
   }
 
   private endRecording() {
@@ -391,12 +438,17 @@ export class Recorder {
     this.callbacks.changed()
   }
 
+  // The recording, or the microphone. What has been recorded before, and asked
+  // before, goes on.
   cancel(keepListening = false) {
     if (this.recording && !this.recording.rolling) this.engine.pause(true)
-    this.analysis?.abort()
     this.recent = []
-    this.callbacks.cancelSpeech()
     if (!keepListening) this.listening = false
     this.endRecording()
+    this.engine.withhold()
+  }
+  reset() {
+    this.dropArrivals()
+    this.cancel()
   }
 }

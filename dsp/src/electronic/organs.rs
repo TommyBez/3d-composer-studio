@@ -1,7 +1,7 @@
 //! Two organs: the wind of a church and the wheels of a gospel choir.
 use super::osc::Stack;
 use super::{ease, fall, Key, Lanes};
-use crate::math::{saturate, sine, sines, step, Chunk, Filter, CHUNK};
+use crate::math::{saturate, settle, sine, sines, step, Chunk, Filter, CHUNK};
 use crate::simd::F4;
 use crate::{Note, Sound};
 
@@ -88,7 +88,7 @@ impl Church {
         });
         let blow = key.line(|t| 1. + 1.6 * wind(key, t));
         let from = self.silence;
-        let to = [0, 1].map(|k| from[k] * self.pace[k]);
+        let to = [0, 1].map(|k| settle(from[k] * self.pace[k]));
         let slope = [0, 1].map(|k| (to[k] - from[k]) * F4::splat(1. / CHUNK as f32));
         self.silence = to;
         let (levels, one) = (&self.levels, F4::splat(1.));
@@ -205,29 +205,34 @@ impl Gospel {
 pub struct Rotary {
     on: bool,
     rate: f32,
+    capacitor: Filter,
+    split: Filter,
     // The horn moves towards the microphones and away from them.
     path: Box<[f32]>,
     cursor: usize,
-    split: Filter,
     horn: f32,
     drum: f32,
     fast: f32,
     speed: f32,
     depth: f32,
+    // Samples of digital silence before the speaker is considered still.
+    quiet: u32,
 }
 impl Rotary {
     pub fn new(rate: f32) -> Self {
         Self {
             on: false,
             rate,
+            capacitor: Filter::capacitor(rate),
+            split: Filter::new(800., 0.6, rate),
             path: vec![0.; (rate * 0.002) as usize + 4].into_boxed_slice(),
             cursor: 0,
-            split: Filter::new(800., 0.6, rate),
             horn: 0.,
             drum: 0.,
             fast: 0.,
             speed: 0.,
             depth: 0.,
+            quiet: u32::MAX,
         }
     }
     pub fn select(&mut self, n: &Note) {
@@ -250,7 +255,23 @@ impl Rotary {
             self.speed += (self.fast - self.speed) * inertia;
             let horn = step(&mut self.horn, self.speed / self.rate);
             let drum = step(&mut self.drum, 0.84 * self.speed / self.rate);
-            let (low, band, high) = self.split.tick(saturate(*l * DRIVE + BIAS) - rest);
+            if *l != 0. {
+                self.quiet = 0;
+            } else if self.quiet as f32 > 0.4 * self.rate {
+                // The motors go on, but nothing is left to be heard, and the
+                // filters would never quite reach zero by themselves.
+                if self.quiet != u32::MAX {
+                    self.quiet = u32::MAX;
+                    self.path.fill(0.);
+                    self.capacitor = Filter::capacitor(self.rate);
+                    self.split = Filter::new(800., 0.6, self.rate);
+                }
+                continue;
+            } else {
+                self.quiet += 1;
+            }
+            let valve = saturate(*l * DRIVE + BIAS) - rest;
+            let (low, band, high) = self.split.tick(self.capacitor.tick(valve).2);
             self.path[self.cursor] = high + band;
             let ear = |side: f32| {
                 let near = sine(horn + side);
@@ -258,10 +279,17 @@ impl Rotary {
                 let whole = delay as usize;
                 let part = delay - whole as f32;
                 let tap = |k: usize| {
-                    let at = self.cursor + size - whole - k;
+                    let at = self.cursor + size + 1 - whole - k;
                     self.path[if at >= size { at - size } else { at }]
                 };
-                let treble = tap(0) + part * (tap(1) - tap(0));
+                // A cubic through four samples: a line between two of them
+                // would dull the treble in time with the motion.
+                let (a, b, c, d) = (tap(0), tap(1), tap(2), tap(3));
+                let slope = 0.5 * (c - a);
+                let (rise, bend) = (c - b, 0.5 * (d - b));
+                let curve = 3. * rise - 2. * slope - bend;
+                let cubic = slope + bend - 2. * rise;
+                let treble = b + part * (slope + part * (curve + part * cubic));
                 let bass = low * (1. + 0.22 * self.depth * sine(drum - side));
                 (bass + treble * (1. + 0.42 * self.depth * near)) / DRIVE
             };

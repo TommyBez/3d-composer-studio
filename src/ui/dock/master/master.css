@@ -1,0 +1,330 @@
+.master {
+  flex: 1 0 auto;
+  display: flex;
+  container: master / inline-size;
+}
+.master-page {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(216px, 1fr) minmax(202px, 2fr) minmax(236px, 1.25fr) minmax(262px, 1.05fr);
+  min-width: 0;
+  min-height: 262px;
+}
+.master-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 11px 14px 12px;
+}
+.master-part + .master-part {
+  border-left: 1px solid var(--line);
+}
+/* Two and two on a tablet, one after the other on a phone. The names of the second
+   two show at the bottom of the editor. */
+@container master (max-width: 915px) {
+  .master-page {
+    grid-template-rows: repeat(2, minmax(230px, auto));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .master-part:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .master-part.loudness {
+    border-left: 0;
+  }
+}
+@container master (max-width: 559px) {
+  .master-page {
+    grid-template-rows: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .master-part + .master-part {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .master-part {
+    gap: 10px;
+    padding-block: 14px 16px;
+  }
+  .character-sound {
+    flex: none;
+    min-height: 0;
+  }
+  .master-part.spectrum {
+    height: 300px;
+  }
+  .master-part.loudness {
+    height: 270px;
+  }
+}
+.master-title {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.master-part > header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 14px;
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.choice .toggle {
+  padding: 0 2px;
+}
+/* As wide as their words, so that all of these have the same air around them. */
+.space .choice {
+  grid-template-columns: repeat(3, auto);
+}
+.space .toggle {
+  font-size: 11.5px;
+}
+/* The first decision, and for many the only one. */
+.finish .choice .toggle {
+  height: 36px;
+  font-size: 12.5px;
+}
+/* On one line, or on a touch screen the page would be higher than the editor. */
+.space .choice:first-of-type {
+  grid-template-columns: repeat(4, auto);
+}
+.character-sound,
+.verdict {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+  text-wrap: pretty;
+}
+/* Pushes the knobs down to those of the tone. */
+.character-sound {
+  flex: 1;
+  min-height: 32px;
+}
+.master-knobs {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  padding-top: 2px;
+}
+.space .master-knobs {
+  margin-top: auto;
+}
+.master-knob {
+  display: grid;
+  justify-items: center;
+}
+
+/* What plays, and the curve of the three tone knobs over it */
+.spectrum-view {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--void);
+}
+.spectrum-view canvas,
+.spectrum-view svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.spectrum-view .grid {
+  stroke: var(--line);
+}
+.spectrum-view .tone {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.spectrum-view i {
+  position: absolute;
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-style: normal;
+  line-height: 12px;
+  pointer-events: none;
+}
+.spectrum-view .hz {
+  bottom: 3px;
+  padding-left: 4px;
+}
+.spectrum-view .hz.last {
+  padding-right: 4px;
+  translate: -100% 0;
+}
+.spectrum-view .db {
+  left: 5px;
+  translate: 0 2px;
+}
+.tone-point {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  cursor: ns-resize;
+  touch-action: none;
+  translate: -50% -50%;
+}
+.tone-point::before {
+  position: absolute;
+  inset: 11.5px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px var(--void);
+  content: "";
+  transition: scale var(--quick);
+}
+.tone-point:hover::before,
+.tone-point:active::before {
+  scale: 1.35;
+}
+.tone-point.disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.tone-knobs {
+  position: relative;
+  height: 52px;
+}
+.tone-knobs > span {
+  position: absolute;
+  left: calc(var(--at) * 100%);
+  translate: -50% 0;
+}
+
+.loudness-now {
+  white-space: nowrap;
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px;
+}
+.loudness-whole b {
+  margin-right: 8px;
+  font-size: 26px;
+  font-weight: 560;
+  letter-spacing: -0.04em;
+  line-height: 30px;
+}
+.loudness-whole span {
+  position: relative;
+}
+/* Over the unit, where there is room at every width. */
+.loudness-whole .icon-button {
+  position: absolute;
+  bottom: 9px;
+  left: 50%;
+  color: var(--text-3);
+  translate: -50% 0;
+}
+.loudness-whole span .icon-button:hover:not(:disabled) {
+  background: none;
+}
+.loudness small,
+.loudness dt {
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+.loudness-now dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.verdict {
+  min-height: 16px;
+}
+.history {
+  position: relative;
+  flex: 1;
+  min-height: 52px;
+  overflow: hidden;
+  border-radius: var(--radius-s);
+  background: var(--void);
+}
+.history canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.history .target {
+  position: absolute;
+  top: calc(var(--target) * 100%);
+  right: 0;
+  left: 0;
+  padding: 1px 5px;
+  border-top: 1.5px dashed var(--text-3);
+  color: var(--text-2);
+  font-size: 9.5px;
+  line-height: 12px;
+  pointer-events: none;
+}
+.history .ago {
+  position: absolute;
+  bottom: 3px;
+  left: 5px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 12px;
+  pointer-events: none;
+}
+.history .cross {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--text-3);
+  opacity: 0;
+  pointer-events: none;
+}
+.history:hover .cross {
+  opacity: 1;
+}
+.reductions {
+  display: grid;
+  gap: 4px;
+}
+.reductions dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  font-size: 11.5px;
+}
+.reductions canvas {
+  width: 100%;
+  height: 5px;
+}
+.reductions dd {
+  line-height: 15px;
+}
+
+/* Fingers */
+@media (pointer: coarse) {
+  .choice {
+    gap: 6px;
+  }
+  .choice .toggle {
+    height: 38px;
+  }
+  .loudness-whole .icon-button {
+    bottom: 4px;
+  }
+  .tone-point {
+    width: 46px;
+    height: 46px;
+  }
+  .tone-point::before {
+    inset: 16px;
+  }
+}

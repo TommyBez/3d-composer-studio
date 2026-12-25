@@ -2,13 +2,13 @@ import type { Note } from "../music/session.ts"
 
 // Enumerate the half-open interval [from,to), including the wrap to beat zero.
 // When seeking, notes already held at the playhead are resumed at their offset.
-export function occurrences(
-  notes: Note[],
+export function occurrences<T extends Pick<Note, "at" | "length">>(
+  notes: T[],
   size: number,
   from: number,
   to: number,
   resume: boolean,
-  emit: (note: Note, beat: number, offset: number) => void,
+  emit: (note: T, beat: number, offset: number) => void,
 ) {
   const base = Math.floor(from / size) * size
   const epsilon = 1e-8

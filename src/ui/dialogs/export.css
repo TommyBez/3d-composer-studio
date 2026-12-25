@@ -1,0 +1,428 @@
+/* The same size for every file, so that the choices stay under the pointer. */
+.dialog.export-dialog {
+  width: min(760px, calc(100vw - 24px));
+  height: min(696px, calc(100dvh - 24px));
+}
+.export-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  outline: none;
+}
+
+/* A choice that says what it is for: the larger brother of a segmented control */
+.export-choices {
+  display: grid;
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--void);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.export-choices > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px 11px;
+  border-radius: 7px;
+  color: var(--text-2);
+  text-align: left;
+  transition:
+    background var(--quick),
+    color var(--quick);
+}
+.export-choices > button:hover:not(:disabled) {
+  color: var(--text);
+}
+.export-choices > button[aria-checked="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.export-choices svg {
+  flex: none;
+}
+.export-choices span {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 6px;
+  min-width: 0;
+}
+.export-choices b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-choices em {
+  color: var(--text-2);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 18px;
+}
+.export-choices small {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-choices [aria-checked="true"] small {
+  color: var(--text-2);
+}
+.export-choices .export-shape {
+  flex: none;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.export-kinds > button {
+  min-height: 50px;
+}
+
+/* The file before it is written */
+.export-analysis,
+.export-holds {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.export-analysis > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+}
+.export-analysis h3,
+.export-holds h3 {
+  font-size: 13px;
+}
+.export-analysis .export-status {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.export-analysis .export-status.problem {
+  color: #ff8d86;
+}
+.export-wave {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: crosshair;
+}
+.export-wave canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: opacity var(--calm);
+}
+.stale .export-wave canvas,
+.stale .export-figures {
+  opacity: 0.45;
+}
+.export-wave .wave-scale {
+  position: absolute;
+  right: 6px;
+  translate: 0 -50%;
+  padding: 0 3px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 12px;
+}
+.export-wave .wave-part {
+  position: absolute;
+  inset: auto auto 0 0;
+  height: 2px;
+  background: var(--text-2);
+  transition: width var(--quick);
+}
+.export-wave .wave-cross,
+.export-wave .wave-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.5px;
+  width: 1px;
+  background: var(--text-2);
+  pointer-events: none;
+}
+.export-wave .wave-head {
+  width: 1.5px;
+  background: #fff;
+}
+.export-wave .wave-reading {
+  position: absolute;
+  top: 5px;
+  display: flex;
+  gap: 8px;
+  padding: 2px 7px;
+  translate: -50% 0;
+  border-radius: var(--radius-s);
+  background: #26262d;
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.export-wave .wave-reading b {
+  color: var(--text);
+  font-weight: 600;
+}
+.export-wave > p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+.wave-times {
+  position: relative;
+  height: 16px;
+  margin-top: 5px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+.wave-times span {
+  position: absolute;
+}
+.wave-times .wave-end {
+  right: 0;
+  color: var(--text-2);
+}
+.export-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 16px;
+  transition: opacity var(--calm);
+}
+.export-figures dt {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.export-figures dd:nth-child(2) {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.export-figures b {
+  color: var(--text);
+  font-size: 19px;
+  line-height: 26px;
+}
+.export-figures.none b {
+  color: var(--text-3);
+}
+.export-verdict {
+  display: flex;
+  gap: 8px;
+  min-height: 18px;
+  font-size: 12.5px;
+  text-wrap: pretty;
+}
+.export-verdict i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 5.5px;
+  border-radius: 50%;
+  background: var(--good);
+}
+.export-verdict.careful i {
+  background: var(--warm);
+}
+.export-verdict.bad i {
+  background: var(--hot);
+}
+
+.export-files {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 48px;
+}
+.export-files li,
+.export-contents li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 27px;
+  font-size: 12.5px;
+}
+.export-files i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.export-files .cut {
+  flex: 1;
+}
+.export-files li {
+  border-bottom: 1px solid var(--line);
+}
+.export-files small {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.export-contents svg {
+  color: var(--good);
+}
+
+/* What it will be called, or how far it is */
+.export-footer {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  min-height: 53px;
+}
+.export-footer > div {
+  flex: 1;
+  min-width: 0;
+}
+.export-footer b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 620;
+}
+.export-footer small {
+  display: block;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.export-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 16px;
+}
+.export-file > .button {
+  grid-area: 1 / 2;
+}
+.export-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-2);
+}
+.export-file > small,
+.export-file .problem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.export-file > small svg {
+  flex: none;
+  color: var(--good);
+}
+.export-file .problem,
+.export-file .problem svg {
+  color: #ff8d86;
+}
+.export-footer .export-line {
+  position: absolute;
+  inset: -13px -20px auto;
+  height: 2px;
+  background: var(--text);
+  transform-origin: left;
+  transition: scale var(--calm);
+}
+
+/* A phone: names above their controls, everything as wide as the window. */
+.export-dialog {
+  container-type: inline-size;
+}
+@container (max-width: 600px) {
+  .export-page {
+    gap: 18px;
+  }
+  .export-kinds > button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 54px;
+    padding: 6px 2px;
+    text-align: center;
+  }
+  .export-kinds span {
+    display: block;
+    flex: none;
+  }
+  .export-kinds b {
+    font-size: 11.5px;
+  }
+  .export-kinds small {
+    display: none;
+  }
+  .export-choices.export-targets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .export-choices.export-shapes > button {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: 7px;
+    padding: 9px 10px;
+  }
+  .export-choices.export-shapes span {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+  .export-choices.export-shapes small {
+    display: none;
+  }
+  .export-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .export-files {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .export-footer {
+    gap: 10px;
+  }
+  .export-name {
+    grid-column: 1 / -1;
+  }
+  .export-file > .button {
+    grid-area: 2 / 2;
+  }
+}
+@container (max-width: 340px) {
+  .export-choices.export-targets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .dialog.export-dialog {
+    height: calc(100dvh - 24px);
+  }
+}
+@media (pointer: coarse) {
+  .export-name .field {
+    height: 38px;
+  }
+  .export-wave {
+    touch-action: pan-y;
+  }
+}
